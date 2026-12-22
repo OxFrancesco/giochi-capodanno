@@ -1,0 +1,899 @@
+/* Colours, sizes and motion come from these tokens. The artwork on the table keeps its own colours. */
+
+@font-face {
+  font-family: "Inter";
+  src: url("./fonts/inter.woff2") format("woff2");
+  font-weight: 400 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/plex-mono.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Patrick Hand";
+  src: url("./fonts/patrick-hand.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --radius: 0.625rem;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --background: #111214;
+  --foreground: #eeeff1;
+  --card: #191a1e;
+  --primary: #e8654f;
+  --primary-foreground: #0f1012;
+  --secondary: #232429;
+  --accent: #26272c;
+  --muted-foreground: #9a9ca3;
+  --destructive: #f0607e;
+  --destructive-foreground: #111214;
+  --border: #27282d;
+  --input: #313238;
+  --ring: #e8654f;
+  --overlay: rgb(0 0 0 / 0.6);
+  --shadow-lg: 0 16px 40px -12px rgb(0 0 0 / 0.7), 0 0 0 1px rgb(255 255 255 / 0.05);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-press: 160ms;
+  --duration-fast: 180ms;
+  --duration-ui: 200ms;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font: 400 0.9375rem / 1.55 var(--font-sans);
+  overscroll-behavior: none;
+  overflow: hidden;
+}
+
+h1,
+h2 {
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.lead {
+  color: var(--muted-foreground);
+  text-wrap: balance;
+}
+.row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.row:empty {
+  display: none;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.full {
+  width: 100%;
+}
+
+/* ---------- controls ---------- */
+
+.btn,
+.chip,
+.game,
+.card,
+.swatch {
+  position: relative;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+:is(.btn, .chip, .game, .card, .swatch):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--duration-press) var(--ease-out), transform var(--duration-press) var(--ease-out);
+}
+.btn.grow {
+  flex-shrink: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+/* A finger's worth of room around the control, while what is drawn keeps its size. */
+@media (pointer: coarse) {
+  .btn::after,
+  .chip::after {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 2.75rem);
+    height: max(100%, 2.75rem);
+    translate: -50% -50%;
+  }
+  .btn.grow {
+    overflow: visible;
+  }
+}
+.btn-size-sm {
+  height: 2rem;
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+}
+.btn-size-default {
+  height: 2.25rem;
+  padding: 0 1rem;
+}
+.btn-size-icon {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+}
+.btn-default {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.btn-secondary {
+  background: var(--secondary);
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.btn-destructive {
+  background: var(--destructive);
+  color: var(--destructive-foreground);
+}
+.btn:disabled {
+  pointer-events: none;
+  opacity: 0.5;
+}
+.btn-default:disabled {
+  background: var(--secondary);
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn-default:hover {
+    background: color-mix(in srgb, var(--primary) 90%, transparent);
+  }
+  .btn-secondary:hover,
+  .btn-ghost:hover,
+  .chip:hover,
+  .game:hover {
+    background: var(--accent);
+    color: var(--foreground);
+  }
+}
+
+.icon {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.icon-detail {
+  color: var(--primary);
+  stroke: var(--primary);
+}
+
+.field {
+  display: grid;
+  gap: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.input {
+  width: 100%;
+  min-width: 0;
+  height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-out), box-shadow var(--duration-fast) var(--ease-out);
+}
+.input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgb(232 101 79 / 0.25);
+}
+.input::placeholder {
+  color: var(--muted-foreground);
+}
+.code-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.12em;
+}
+
+.dot {
+  width: 0.625rem;
+  height: 0.625rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem 0.5rem;
+  max-height: 9.5rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  margin: -0.375rem 0;
+  padding: 0.375rem 2px;
+}
+/* A few fixed choices are all shown. Only lists of people scroll. */
+.whole {
+  max-height: none;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 2rem;
+  padding: 0 0.75rem;
+  border-radius: 999px;
+  background: var(--secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  transition: background-color var(--duration-press) var(--ease-out);
+}
+.chip.on {
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border-radius: 999px;
+  background: var(--background);
+}
+.tab {
+  position: relative;
+  height: 2.25rem;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color var(--duration-press) var(--ease-out);
+}
+.tab.on {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.tints {
+  display: flex;
+  gap: 0.75rem;
+  margin: 0 -1rem;
+  padding: 0.25rem 1.125rem;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.tint {
+  position: relative;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tint::after {
+  content: "";
+  position: absolute;
+  inset: -0.375rem;
+}
+.tint.on {
+  outline: 2px solid var(--foreground);
+  outline-offset: 2px;
+}
+.tint:disabled {
+  opacity: 0.18;
+}
+:is(.tab, .tint):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.options {
+  display: grid;
+  gap: 0.5rem;
+}
+.beside {
+  grid-template-columns: 1fr 1.6fr;
+  align-items: center;
+}
+.beside .tabs {
+  grid-template-columns: 1fr 1fr;
+}
+
+/* ---------- house rules: one setting per line ---------- */
+
+.settings {
+  display: grid;
+  gap: 0.25rem;
+}
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+.count {
+  width: 2ch;
+  text-align: center;
+}
+.setting-open {
+  display: grid;
+  padding: 0.375rem 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.switch {
+  position: relative;
+  width: 2.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--input);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--duration-fast) var(--ease-out);
+}
+.switch[data-checked] {
+  background: var(--foreground);
+}
+.thumb {
+  position: absolute;
+  top: 0.1875rem;
+  left: 0.1875rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 999px;
+  background: var(--foreground);
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+.thumb[data-checked] {
+  background: var(--background);
+  transform: translateX(1rem);
+}
+:is(.switch, .setting-open):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* ---------- the screen ---------- */
+
+/* In the page before any script. It shows only when loading takes a moment. */
+.loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted-foreground);
+  animation: late var(--duration-ui) var(--ease-out) 600ms both;
+}
+@keyframes late {
+  from {
+    opacity: 0;
+  }
+}
+
+.app {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+}
+.stage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+.bar {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: calc(0.75rem + env(safe-area-inset-top, 0px)) 1rem 0.75rem;
+  pointer-events: none;
+}
+/* The table fades out under the bar, so its words stay readable over a white board. */
+.bar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -2.75rem;
+  z-index: -1;
+  background: linear-gradient(var(--background) 45%, transparent);
+}
+.bar h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 1.0625rem;
+  line-height: 2rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar .btn {
+  pointer-events: auto;
+}
+
+.toasts {
+  position: absolute;
+  top: calc(3.75rem + env(safe-area-inset-top, 0px));
+  left: 1rem;
+  right: 1rem;
+  z-index: 2;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  pointer-events: none;
+}
+.toasts p {
+  padding: 0.5rem 0.875rem;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  background: var(--card);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.875rem;
+  animation: drop var(--duration-ui) var(--ease-out);
+}
+@keyframes drop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+.dock {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  gap: 0.875rem;
+  max-height: 66dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1.125rem 1rem calc(1.125rem + env(safe-area-inset-bottom, 0px));
+  border-radius: var(--radius) var(--radius) 0 0;
+  corner-shape: squircle;
+  background: var(--card);
+  box-shadow: var(--shadow-lg);
+}
+/* The main action stays in reach when a small phone has to scroll the panel. */
+.foot {
+  position: sticky;
+  bottom: calc(-1.125rem - env(safe-area-inset-bottom, 0px));
+  z-index: 1;
+  margin: -0.5rem -1rem calc(-1.125rem - env(safe-area-inset-bottom, 0px));
+  padding: 0.5rem 1rem calc(1.125rem + env(safe-area-inset-bottom, 0px));
+  background: var(--card);
+}
+.dock > div:empty {
+  display: none;
+}
+.heading h2 {
+  overflow-wrap: anywhere;
+  font-size: 1.375rem;
+  line-height: 1.2;
+}
+.heading p {
+  margin-top: 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.log {
+  position: absolute;
+  z-index: 1;
+  top: calc(3.25rem + env(safe-area-inset-top, 0px));
+  left: 1rem;
+  right: 1rem;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.invite {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+}
+.invite-text {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.qr {
+  display: block;
+  width: 8.5rem;
+  height: 8.5rem;
+  flex-shrink: 0;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  background: #fff;
+}
+.code {
+  font-size: 1.75rem;
+  line-height: 1.15;
+  letter-spacing: 0.12em;
+}
+
+.games {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+.game {
+  display: grid;
+  align-content: start;
+  gap: 0.125rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  background: var(--secondary);
+  text-align: left;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  transition: background-color var(--duration-press) var(--ease-out), box-shadow var(--duration-press) var(--ease-out);
+}
+.game strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.game span {
+  color: var(--muted-foreground);
+}
+.game.on {
+  box-shadow: inset 0 0 0 2px var(--foreground);
+}
+
+/* The move left the phone and the answer isn't back yet. */
+.sending .dock .btn-default,
+.sending .hand {
+  opacity: 0.6;
+}
+.dock .btn-default,
+.hand {
+  transition: opacity var(--duration-fast) var(--ease-out), transform var(--duration-press) var(--ease-out);
+}
+
+/* ---------- the hand of cards ---------- */
+
+.dock-uno {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow: hidden;
+}
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+.status .row {
+  flex-wrap: wrap;
+}
+.hand {
+  display: flex;
+  margin: 0 -1rem;
+  padding: 0.875rem 1.25rem 1.125rem;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.hand::-webkit-scrollbar {
+  display: none;
+}
+.card {
+  width: 4.5rem;
+  height: 6.75rem;
+  flex-shrink: 0;
+  margin-right: -1.125rem;
+  padding: 0;
+  border: 4px solid #fff;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  background: var(--ink);
+  box-shadow: -2px 0 8px rgb(0 0 0 / 0.35);
+  color: #fff;
+  font-weight: 800;
+  filter: brightness(0.5);
+  transition: transform var(--duration-fast) var(--ease-out), filter var(--duration-fast) var(--ease-out);
+}
+.card:last-child {
+  margin-right: 1.25rem;
+}
+.card.can {
+  filter: none;
+  transform: translateY(-6px);
+}
+.card.can:active,
+.card.drawn {
+  transform: translateY(-14px);
+}
+.card-corner {
+  position: absolute;
+  top: 0.125rem;
+  left: 0.3125rem;
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+.card-face {
+  position: absolute;
+  inset: 0.875rem 0.5rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--ink);
+  font-size: 1.75rem;
+  letter-spacing: -0.04em;
+  transform: rotate(14deg);
+}
+.wild .card-face {
+  background: conic-gradient(#f4b400 25%, #1c7ed6 0 50%, #2f9e44 0 75%, #e5322d 0);
+  color: #fff;
+  text-shadow: 0 0 4px #000, 0 0 4px #000;
+}
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+.swatch {
+  height: 4rem;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  transition: transform var(--duration-press) var(--ease-out);
+}
+.swatch:active {
+  transform: scale(0.97);
+}
+
+/* ---------- sheets and the call to drink ---------- */
+
+dialog {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  max-width: none;
+  max-height: none;
+}
+dialog::backdrop {
+  background: var(--overlay);
+}
+.sheet {
+  width: 100%;
+  max-width: 28rem;
+  max-height: 80dvh;
+  margin: auto auto 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius) var(--radius) 0 0;
+  corner-shape: squircle;
+  background: var(--card);
+  box-shadow: var(--shadow-lg);
+}
+.sheet[open] {
+  animation: rise var(--duration-ui) var(--ease-drawer);
+}
+@keyframes rise {
+  from {
+    transform: translateY(100%);
+  }
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1rem 1rem 0;
+}
+.sheet-head h2 {
+  font-size: 1.0625rem;
+}
+.sheet-body {
+  display: grid;
+  gap: 1rem;
+  padding: 1rem 1rem calc(1.25rem + env(safe-area-inset-bottom, 0px));
+}
+.people {
+  padding: 0;
+  list-style: none;
+}
+.people li {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  min-height: 2.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.people .mono {
+  min-width: 2ch;
+  text-align: right;
+}
+
+.drink {
+  width: 100vw;
+  height: 100dvh;
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.drink[open] {
+  animation: pour var(--duration-ui) var(--ease-out);
+}
+@keyframes pour {
+  from {
+    clip-path: inset(100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+.drink-body {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+  max-width: 24rem;
+  height: 100%;
+  margin: auto;
+  padding: 1.5rem;
+  text-align: center;
+  font-size: 1.0625rem;
+}
+.drink h2 {
+  font-size: 5.5rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.05em;
+}
+.times {
+  font-size: 1.75rem;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.drink .muted {
+  color: inherit;
+}
+/* The screen itself is coral here, so its one main button takes the dark. */
+.drink .btn-default {
+  margin-top: 1rem;
+  background: var(--primary-foreground);
+  color: #eeeff1;
+}
+
+/* ---------- big screens ---------- */
+
+@media (min-width: 900px) {
+  .dock {
+    inset: auto auto 1.5rem 1.5rem;
+    width: 25rem;
+    border-radius: var(--radius);
+  }
+  .dock-uno {
+    inset: auto 1.5rem 1.5rem;
+    width: auto;
+    max-width: 60rem;
+    margin: auto;
+  }
+  .toasts {
+    left: auto;
+    justify-items: end;
+  }
+  .sheet {
+    margin: auto;
+    border-radius: var(--radius);
+  }
+}
+.tv .bar h1 {
+  font-size: 1.75rem;
+}
+.tv .log {
+  top: 4rem;
+  font-size: 1.375rem;
+}
+.tv .heading h2 {
+  font-size: 1.75rem;
+}
+.tv .heading p {
+  font-size: 1.0625rem;
+}
+.tv-invite {
+  position: absolute;
+  right: 1.5rem;
+  bottom: 1.5rem;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  font-size: 1.375rem;
+  letter-spacing: 0.12em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::backdrop {
+    animation-duration: 1ms !important;
+    transition-duration: 1ms !important;
+  }
+}

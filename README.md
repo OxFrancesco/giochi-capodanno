@@ -1,0 +1,86 @@
+# Giochi di Capodanno
+
+Four drinking games for a New Year's Eve party, in 3D, one phone each, in Italian and English. Nothing to install: one
+person opens a room and the others scan a code. Drinks are sips, water counts, and whoever just drank gets a rest.
+
+![Four phone screens: the hand-drawn board, a square being rewritten, a rule for one Uno card, and a game of Uno in Italian](docs/screens.webp)
+
+Live at https://giochi.oddofrancesco.com, as the Cloudflare Worker `giochi-capodanno`.
+
+- `src/shared` the two boards, the messages between phone and server, and what people can change
+  - `i18n.ts` every word, in both languages. The server says what happened, and each screen puts it in its own language
+  - `mods.ts` house rules: custom squares, Uno and Battle Shots settings. `style.ts` pieces, cards and drinks
+- `src/game` the rules, with no I/O. `bot.ts` plays for the computer, `replay.ts` plays a finished game again
+- `src/server/worker.ts` one Durable Object per room, asleep between moves, and one per signed-in person
+- `src/server/auth.ts` signing in with WorkOS, for browsers and for the terminal
+- `src/client/App.ts` the interface, in Effect UI. `ui/rules.ts` is the panel for house rules
+- `src/client/gpu` the renderer: WebGPU, and WebGL2 for phones without it
+- `src/client/scenes` the four tables, the lobby and the turntable for choosing a style
+- `src/cli` the terminal version
+- `cloudflare.config.ts` the Worker, its domain, its settings and its Durable Objects
+
+Up to 30 players a room. The boards use two dice above 8 players, or whatever the host picks. A room and its finished
+games stay for 30 days after the last move.
+
+A room link is the code: `/BKQT` to play, `/BKQT/tv` for a TV, `/BKQT/tv?lang=en` for a TV in English.
+
+## House rules
+
+The host changes them in the lobby. They save themselves: on the phone for a guest, in the account after signing in.
+On the boards every square can be rewritten except the first and the last. After sending the same player back 10 times,
+custom squares let them through, so every board can be finished.
+
+## In the terminal
+
+```sh
+curl -fsSL https://giochi.oddofrancesco.com/cli | sh   # needs Node 22
+giochi                      # a menu
+giochi new                  # a room, with a link for the phones
+giochi solo uno --bots 3    # alone, without a network
+giochi replay BKQT          # any finished game of a room, move by move
+giochi rules show > mine.json && giochi rules save mine.json "Mine" && giochi rules use Mine
+```
+
+It keeps everything in `~/.giochi`. Set `GIOCHI_SERVER` to use another server.
+
+## Signing in
+
+The WorkOS project is "Giochi". Only its client ID is needed, in `cloudflare.config.ts`: the exchange uses PKCE, so there
+is no WorkOS secret. Without a client ID the site hides signing in and everybody plays as a guest. `SESSION_SECRET` signs
+the game's own cookie, and changing it signs everybody out.
+
+## Hosting your own
+
+It runs on Cloudflare Workers. Change these to yours:
+
+- `cloudflare.config.ts`: the Worker's name, its domain and the WorkOS client ID. An empty client ID turns signing in off
+- `SITE` for `scripts/release.sh`, and the address in `public/cli` and `src/cli/main.ts`
+
+For sign-in, add `https://your-domain/auth/callback` to the redirect URIs in WorkOS. The first release needs a file with
+`SESSION_SECRET=` and a long random value, passed as `SECRETS_FILE`. Keep that file out of git.
+
+## Working on it
+
+```sh
+bun install
+bun run build        # the terminal version, then .cloudflare/output and the types for the server
+bun run typecheck    # after a build
+bun run test         # the rules, over thousands of random games
+CLOUDFLARE_ACCOUNT_ID=... bash scripts/release.sh "What changed"   # needs a `cf auth login`
+```
+
+Use `scripts/release.sh`, not a plain `cf deploy`: for a minute or two Cloudflare mixes the old and new version, and the
+script keeps the page working meanwhile. It needs `.cloudflare/live`, a copy of what is online now.
+
+`cf build --mode test` and `npx vite preview --mode test` run it on a machine, with `test/e2e/workos.mjs` standing in for
+WorkOS. The checks in `test/e2e`: `full.mjs` (a whole game, start to finish, in either language, with any number of phones),
+`rules.mjs` (house rules, languages, accounts), `server.mjs`, `cli.mjs`, `room.mjs`, `skip.mjs`, `draw.mjs`, `follow.mjs`,
+`styles.mjs`, `party.mjs`, `phones.mjs` and `look.mjs`.
+
+## License
+
+The code is [MIT](LICENSE). The fonts in `src/client/fonts` are Inter, IBM Plex Mono and Patrick Hand, cut down to the
+letters used here, each under the SIL Open Font License (the texts are next to them).
+
+The squares of the two boards come from paper drinking games that go around at parties. UNO is a trademark of Mattel, and
+this project has nothing to do with Mattel or with the makers of any other game named here.

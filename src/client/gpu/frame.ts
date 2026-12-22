@@ -1,0 +1,117 @@
+import type { Mat4, Quat, Vec3 } from "./math.ts"
+import type { MeshId } from "./mesh.ts"
+
+export type Rect = readonly [number, number, number, number]
+
+/** One thing on the table. */
+export interface Item {
+  mesh: MeshId
+  p: Vec3
+  s: Vec3
+  q: Quat
+  /** Linear light and opacity. Below 1 it is drawn after the solid things. */
+  c: [number, number, number, number]
+  /** Where its texture is in the atlas, or null for a plain colour. */
+  uv: Rect | null
+  shine: number
+  glow: number
+  /** 1: the table top, which fades into the background. */
+  mat: 0 | 1
+  shadow: boolean
+  hidden: boolean
+}
+
+export const item = (mesh: MeshId, part: Partial<Item> = {}): Item => ({
+  mesh,
+  p: [0, 0, 0],
+  s: [1, 1, 1],
+  q: [0, 0, 0, 1],
+  c: [1, 1, 1, 1],
+  uv: null,
+  shine: 0.25,
+  glow: 0,
+  mat: 0,
+  shadow: true,
+  hidden: false,
+  ...part
+})
+
+const NONE: Rect = [0, 0, 0, 0]
+
+/** position 3, scale 3, rotation 4, colour 4, uv 4, params 4 */
+export const INSTANCE_FLOATS = 22
+
+export interface Batch {
+  readonly mesh: MeshId
+  readonly first: number
+  readonly count: number
+  readonly shadow: boolean
+}
+
+export interface Frame {
+  data: Float32Array<ArrayBuffer>
+  count: number
+  solid: Array<Batch>
+  glass: Array<Batch>
+  camera: Mat4
+  light: Mat4
+  eye: Vec3
+}
+
+export interface Renderer {
+  readonly kind: "webgpu" | "webgl2"
+  resize(width: number, height: number): void
+  atlas(source: HTMLCanvasElement): void
+  draw(frame: Frame): void
+  destroy(): void
+}
+
+export const frame: Frame = {
+  data: new Float32Array(256 * INSTANCE_FLOATS),
+  count: 0,
+  solid: [],
+  glass: [],
+  camera: new Float32Array(16),
+  light: new Float32Array(16),
+  eye: [0, 0, 0]
+}
+
+/** Sorts the items into as few draw calls as it can and writes them into one buffer. */
+export const pack = (items: ReadonlyArray<Item>, eye: Vec3) => {
+  const solid: Array<Item> = [], glass: Array<Item> = []
+  for (const it of items) if (!it.hidden) (it.c[3] < 1 ? glass : solid).push(it)
+  const rank = (it: Item) => `${it.mesh}${it.shadow ? 1 : 0}`
+  solid.sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))
+  const far = (it: Item) => (it.p[0] - eye[0]) ** 2 + (it.p[1] - eye[1]) ** 2 + (it.p[2] - eye[2]) ** 2
+  glass.sort((a, b) => far(b) - far(a))
+  const n = solid.length + glass.length
+  if (n * INSTANCE_FLOATS > frame.data.length) frame.data = new Float32Array(n * 2 * INSTANCE_FLOATS)
+  let k = 0
+  const write = (list: Array<Item>, out: Array<Batch>) => {
+    out.length = 0
+    let start = 0
+    list.forEach((it, i) => {
+      const o = (k + i) * INSTANCE_FLOATS
+      const d = frame.data
+      d.set(it.p, o)
+      d.set(it.s, o + 3)
+      d.set(it.q, o + 6)
+      d.set(it.c, o + 10)
+      d.set(it.uv ?? NONE, o + 14)
+      d[o + 18] = it.uv ? 1 : 0
+      d[o + 19] = it.shine
+      d[o + 20] = it.glow
+      d[o + 21] = it.mat
+      const next = list[i + 1]
+      if (!next || next.mesh !== it.mesh || next.shadow !== it.shadow) {
+        out.push({ mesh: it.mesh, first: k + start, count: i + 1 - start, shadow: it.shadow })
+        start = i + 1
+      }
+    })
+    k += list.length
+  }
+  write(solid, frame.solid)
+  write(glass, frame.glass)
+  frame.count = n
+  frame.eye = eye
+}

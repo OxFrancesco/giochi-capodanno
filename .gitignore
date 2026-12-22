@@ -1,0 +1,5 @@
+node_modules
+.cloudflare
+public/giochi.cjs
+.env*
+*.secrets

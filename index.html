@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#111214" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta property="og:title" content="Giochi di Capodanno" />
+    <meta property="og:description" content="Entra nella stanza e gioca dal telefono." />
+    <script>
+      // Right after an update some places don't have the new files yet. Try again for about a minute.
+      ;(function () {
+        function again() {
+          try {
+            var n = Number(sessionStorage.getItem("giochi:retry") || 0)
+            if (n >= 40) return
+            sessionStorage.setItem("giochi:retry", String(n + 1))
+          } catch (e) {
+            return
+          }
+          setTimeout(function () { location.reload() }, 1200)
+        }
+        addEventListener("error", function (e) { if (e.target && e.target.tagName === "SCRIPT") again() }, true)
+        addEventListener("vite:preloadError", again)
+      })()
+    </script>
+    <title>Giochi di Capodanno</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="/app.webmanifest" />
+  </head>
+  <body>
+    <div id="app"><p class="loading">Sto apparecchiando il tavolo.</p></div>
+    <script>
+      if (!/^it/i.test(navigator.language)) document.querySelector(".loading").textContent = "Setting the table."
+    </script>
+    <script type="module" src="/src/client/main.ts"></script>
+  </body>
+</html>

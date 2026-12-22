@@ -1,0 +1,35 @@
+import { Effect, Layer } from "effect"
+import { BrowserHost } from "effect/ui/html"
+import { pickLang, words } from "../shared/i18n.ts"
+import { App } from "./App.ts"
+import { kept } from "./keep.ts"
+import { memory } from "./net.ts"
+import "./style.css"
+
+// A room link is the code itself: /BKQT to play, /BKQT/tv for a big screen. ?lang=en chooses the language of a TV.
+const [, code = "", tv] = location.pathname.toUpperCase().match(/^\/([A-Z]{4})(\/TV)?\/?$/) ?? []
+const search = new URLSearchParams(location.search)
+const mine = kept()
+const lang = search.has("lang") ? pickLang(search.get("lang")) : mine.lang ?? pickLang(navigator.language)
+document.documentElement.lang = lang
+document.title = words(lang).title
+const signin = search.get("signin")
+if (signin !== null) {
+  search.delete("signin")
+  history.replaceState(null, "", `${location.pathname}${search.size > 0 ? `?${search}` : ""}`)
+}
+
+const Main = Layer.suspend(() =>
+  BrowserHost.mount(App, {
+    code,
+    tv: tv !== undefined,
+    name: memory.get("name") ?? "",
+    known: code !== "" && memory.get(code) !== null,
+    origin: location.origin,
+    lang,
+    variants: mine.variants,
+    failed: signin === "failed"
+  }, document.getElementById("app")!)
+)
+
+Layer.launch(Main).pipe(Effect.runFork)

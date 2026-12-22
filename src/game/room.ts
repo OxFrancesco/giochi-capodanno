@@ -1,0 +1,307 @@
+import type { Action, Alert, GameId, Snapshot } from "../shared/protocol.ts"
+import { type Said, said } from "../shared/i18n.ts"
+import { cleanMods, type Mods, ORIGINAL } from "../shared/mods.ts"
+import { BIG_TABLE, COLORS, LEVEL_COUNT, MAX_PLAYERS, sips } from "../shared/protocol.ts"
+import { cleanStyle, defaultStyle, type Look, type Style } from "../shared/style.ts"
+import * as Battle from "./battle.ts"
+import * as Board from "./board.ts"
+import * as Uno from "./uno.ts"
+
+export interface Player {
+  id: string
+  token: string
+  name: string
+  color: number
+  online: boolean
+  drinks: number
+  seen: number
+  style?: Style // missing in rooms saved before styles existed
+  /** Sips this player can still take right now. It fills up again with time. */
+  pace?: { left: number; at: number }
+}
+
+export type Game = Board.State | Uno.State | Battle.State
+
+export interface Room {
+  code: string
+  seq: number
+  nextId: number
+  host: string
+  players: Array<Player>
+  game: Game | null
+  level?: number
+  /** What the host chose. Without a choice it depends on how many people there are. */
+  dice?: number
+  alerts: Array<{ -readonly [K in keyof Alert]: Alert[K] }>
+  log: Array<{ id: number; text: Said | Array<Said>; roll: number }>
+  touched: number
+  /** House rules, and a number that goes up when they change. */
+  mods?: Mods
+  rules?: number
+  notice?: { id: number; text: Said } | null
+  /** Where this room's dice and shuffles are, so a recorded game plays out the same again. */
+  rng?: number
+}
+
+/** A move the rules don't allow, and what to tell the player. */
+export class Refused extends Error {
+  constructor(readonly said: Said) {
+    super(typeof said === "string" ? said : said.k)
+  }
+}
+export const refuse = (...why: Parameters<typeof said>): never => {
+  throw new Refused(said(...why))
+}
+
+export const random = { next: () => Math.random() }
+export const clock = { now: () => Date.now() }
+
+/** Until the next call, chance comes from this room's own seed and the time is `at`. */
+export const using = (room: Room, at: number) => {
+  random.next = () => {
+    const seed = room.rng = ((room.rng ?? 1) + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  clock.now = () => at
+}
+export const int = (n: number) => Math.floor(random.next() * n)
+export const d6 = () => int(6) + 1
+export const shuffle = <A>(xs: Array<A>): Array<A> => {
+  for (let i = xs.length - 1; i > 0; i--) {
+    const j = int(i + 1)
+    ;[xs[i], xs[j]] = [xs[j], xs[i]]
+  }
+  return xs
+}
+
+export const makeRoom = (code: string, now: number): Room => ({
+  code,
+  seq: 0,
+  nextId: 1,
+  host: "",
+  players: [],
+  game: null,
+  alerts: [],
+  log: [],
+  touched: now
+})
+
+export const player = (room: Room, id: string) => room.players.find((p) => p.id === id)
+export const nameOf = (room: Room, id: string) => player(room, id)?.name ?? "?"
+
+const rollOf = (room: Room) => room.game?.kind === "board" ? room.game.roll?.n ?? 0 : 0
+
+export const modsOf = (room: Room): Mods => room.mods ?? ORIGINAL
+
+export const log = (room: Room, ...text: Array<Said>) => {
+  room.log.push({ id: room.nextId++, text, roll: rollOf(room) })
+  if (room.log.length > 12) room.log.shift()
+}
+
+/** The most sips in a row, and how long until the next one: about 20 an hour at the first level, 48 at the second. */
+const PACE = [{ most: 2, every: 180_000 }, { most: 4, every: 75_000 }]
+
+/** Takes sips from what a player has left. 0 means they drank a moment ago, so this one is skipped. */
+const pour = (room: Room, p: Player, n: number): number => {
+  const level = room.level ?? 0
+  const want = sips(level, n)
+  const pace = PACE[level]
+  if (pace) {
+    const now = clock.now()
+    const had = p.pace ?? { left: pace.most, at: now }
+    const left = Math.min(pace.most, had.left + (now - had.at) / pace.every)
+    const got = Math.min(want, Math.floor(left + 1e-9))
+    p.pace = { left: left - got, at: now }
+    p.drinks += got
+    return got
+  }
+  p.drinks += want
+  return want
+}
+
+export const drink = (room: Room, ids: ReadonlyArray<string>, n: number, why: Said) => {
+  const to = [...new Set(ids)].filter((id) => player(room, id))
+  if (to.length === 0 || n <= 0) return
+  const drinking = new Map<number, Array<string>>()
+  const spared: Array<string> = []
+  for (const id of to) {
+    const got = pour(room, player(room, id)!, n)
+    if (got === 0) spared.push(nameOf(room, id))
+    else drinking.set(got, [...(drinking.get(got) ?? []), id])
+  }
+  for (const [got, who] of drinking) room.alerts.push({ id: room.nextId++, to: who, n: got, why, roll: rollOf(room) })
+  while (room.alerts.length > 12) room.alerts.shift()
+  const text = [...drinking].map(([got, who]) =>
+    who.length === room.players.length && who.length > 2
+      ? said("drinksAll", got)
+      : who.length > 3
+      ? said("drinksMany", who.length, got)
+      : said("drinks_", who.map((id) => nameOf(room, id)), got)
+  )
+  if (spared.length > 3) text.push(said("restsMany", spared.length))
+  else if (spared.length > 0) text.push(said("rests", spared))
+  log(room, ...text)
+}
+
+/** A drink someone takes by their own judgement, such as "beve chi ha gli occhi chiari". */
+export const drinkAlone = (room: Room, id: string, n: number) => {
+  const got = pour(room, player(room, id)!, n)
+  log(room, got === 0 ? said("rests", [nameOf(room, id)]) : said("drinks_", [nameOf(room, id)], got))
+}
+
+/** Something a house rule wants everyone to hear. */
+export const announce = (room: Room, text: Said) => {
+  room.notice = { id: room.nextId++, text }
+}
+
+export const cleanName = (raw: string) => raw.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, 14).trim()
+
+const isFree = (room: Room, color: number, id: string) =>
+  Number.isInteger(color) && color >= 0 && color < COLORS.length && !room.players.some((p) => p.id !== id && p.color === color)
+
+export const addPlayer = (room: Room, name: string, id: string, token: string, now: number, look?: Look): Player => {
+  if (room.players.length >= MAX_PLAYERS) refuse("roomFull")
+  const used = new Set(room.players.map((p) => p.color))
+  let color = 0
+  while (used.has(color)) color++
+  if (look && isFree(room, look.color, id)) color = look.color
+  let unique = name
+  for (let i = 2; room.players.some((p) => p.name.toLowerCase() === unique.toLowerCase()); i++) {
+    unique = `${name.slice(0, 12)} ${i}`
+  }
+  const p: Player = { id, token, name: unique, color, online: true, drinks: 0, seen: now, style: look ? cleanStyle(look.style) : defaultStyle(color) }
+  room.players.push(p)
+  if (room.host === "") room.host = id
+  log(room, said("sits", unique))
+  if (room.game?.kind === "board") Board.join(room, room.game, id)
+  else if (room.game?.kind === "uno") Uno.join(room, room.game, id)
+  else if (room.game?.kind === "battle") Battle.join(room, room.game, id)
+  return p
+}
+
+export const removePlayer = (room: Room, id: string) => {
+  const name = nameOf(room, id)
+  if (room.game?.kind === "board") Board.leave(room, room.game, id)
+  else if (room.game?.kind === "uno") Uno.leave(room, room.game, id)
+  else if (room.game?.kind === "battle") Battle.leave(room, room.game, id)
+  room.players = room.players.filter((p) => p.id !== id)
+  log(room, said("leaves", name))
+  if (room.players.length < 2) room.game = null
+  if (room.host === id) passHost(room)
+}
+
+export const passHost = (room: Room) => {
+  const next = room.players.find((p) => p.online && p.id !== room.host) ?? room.players.find((p) => p.id !== room.host)
+  if (next) {
+    room.host = next.id
+    log(room, said("hostNow", next.name))
+  } else if (!player(room, room.host)) room.host = ""
+}
+
+export const currentTurn = (room: Room): string | null => {
+  const g = room.game
+  if (!g || g.phase === "over") return null
+  if (g.kind === "battle") return g.phase === "play" ? Battle.shooter(g) : null
+  if (g.kind === "uno" && g.phase === "shots") return g.winner
+  if (g.kind === "board" && g.cell && g.phase === "cell") return g.cell.chooser
+  return g.turn
+}
+
+export const diceOf = (room: Room) => room.dice ?? (room.players.length > BIG_TABLE ? 2 : 1)
+
+const start = (room: Room, game: GameId) => {
+  if (room.players.length < 2) refuse("needTwo")
+  room.alerts = []
+  room.log = []
+  room.notice = null
+  room.game = null
+  const ids = room.players.map((p) => p.id)
+  if (game === "uno") room.game = Uno.start(room, ids)
+  else if (game === "battle") room.game = Battle.start(ids)
+  else room.game = Board.start(room, game, ids)
+}
+
+export const act = (room: Room, by: string, a: Action): void => {
+  if (!player(room, by)) refuse("notInRoom")
+  const host = room.host === by
+  const g = room.game
+  switch (a.t) {
+    case "start":
+      return host ? start(room, a.game) : refuse("hostOnly")
+    case "lobby":
+      if (!host) refuse("hostOnly")
+      room.game = null
+      room.alerts = []
+      return
+    case "kick":
+      if (!host || a.id === by) refuse("hostOnly")
+      return player(room, a.id) ? removePlayer(room, a.id) : undefined
+    case "leave":
+      return removePlayer(room, by)
+    case "level":
+      if (!host) refuse("hostOnly")
+      if (!Number.isInteger(a.level) || a.level < 0 || a.level >= LEVEL_COUNT) refuse("badValue")
+      room.level = a.level
+      return
+    case "dice":
+      if (!host) refuse("hostOnly")
+      if (a.dice !== 1 && a.dice !== 2) refuse("badValue")
+      room.dice = a.dice
+      return
+    case "mods":
+      if (!host) refuse("hostOnly")
+      if (g && g.phase !== "over") refuse("rulesInLobby")
+      room.mods = cleanMods(a.mods)
+      room.rules = (room.rules ?? 0) + 1
+      return
+    case "style": {
+      if (!isFree(room, a.look.color, by)) refuse("colorTaken")
+      const p = player(room, by)!
+      p.color = a.look.color
+      p.style = cleanStyle(a.look.style)
+      return
+    }
+    case "skipTurn": {
+      const turn = currentTurn(room)
+      if (!g || turn === null) return
+      if (!host && player(room, turn)?.online) refuse("waitTurn")
+      if (g.kind === "board") return Board.skipTurn(room, g)
+      if (g.kind === "uno") return Uno.skipTurn(room, g)
+      return Battle.skipTurn(g)
+    }
+    default:
+      if (!g) return refuse("noGame")
+      if (g.kind === "board") return Board.act(room, g, by, a)
+      if (g.kind === "uno") return Uno.act(room, g, by, a)
+      return Battle.act(room, g, by, a)
+  }
+}
+
+export const view = (room: Room, you: string | null): Snapshot => ({
+  code: room.code,
+  seq: room.seq,
+  host: room.host,
+  level: room.level ?? 0,
+  dice: diceOf(room),
+  rules: room.rules ?? 0,
+  notice: room.notice ?? null,
+  players: room.players.map(({ id, name, color, online, drinks, style }) => ({
+    id,
+    name,
+    color,
+    online,
+    drinks,
+    style: style ?? defaultStyle(color)
+  })),
+  game: room.game === null
+    ? null
+    : room.game.kind === "board"
+    ? Board.view(room.game)
+    : room.game.kind === "uno"
+    ? Uno.view(room.game, you)
+    : Battle.view(room.game, you),
+  alerts: room.alerts,
+  log: room.log
+})

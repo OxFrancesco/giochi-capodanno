@@ -1,0 +1,52 @@
+// Drawn for this game on a 24 by 24 grid. `detail` is the part in colour.
+export type Part = readonly [string, Readonly<Record<string, string>>]
+export type Icon = { readonly body?: ReadonlyArray<Part>; readonly detail: ReadonlyArray<Part> }
+const icons = <K extends string>(all: Record<K, Icon>) => all
+
+export const ICONS = icons({
+  qr: {
+    body: [["rect", { x: "4", y: "4", width: "6", height: "6", rx: "1.25" }], ["rect", { x: "14", y: "4", width: "6", height: "6", rx: "1.25" }], ["rect", { x: "4", y: "14", width: "6", height: "6", rx: "1.25" }]],
+    detail: [["path", { d: "M14 14h2.5v2.5M20 14v.01M14 20v.01M20 17.5V20h-2.5" }]]
+  },
+  users: {
+    body: [["circle", { cx: "9", cy: "8", r: "3" }], ["path", { d: "M3.5 19.5c0-3 2.4-5 5.5-5s5.5 2 5.5 5" }]],
+    detail: [["path", { d: "M15.5 5.2a3 3 0 0 1 0 5.6M17 14.9c2.1.7 3.5 2.4 3.5 4.6" }]]
+  },
+  x: {
+    detail: [["path", { d: "M7 7l10 10M17 7L7 17" }]]
+  },
+  copy: {
+    body: [["rect", { x: "9", y: "9", width: "11", height: "11", rx: "2" }]],
+    detail: [["path", { d: "M5.5 15A1.5 1.5 0 0 1 4 13.5v-8A1.5 1.5 0 0 1 5.5 4h8A1.5 1.5 0 0 1 15 5.5" }]]
+  },
+  forward: {
+    body: [["path", { d: "M4 18v-1a6 6 0 0 1 6-6h9" }]],
+    detail: [["path", { d: "M14.5 6.5L19 11l-4.5 4.5" }]]
+  },
+  maximize: {
+    body: [["path", { d: "M14 4h6v6M10 20H4v-6" }]],
+    detail: [["path", { d: "M20 4l-6 6M4 20l6-6" }]]
+  },
+  minimize: {
+    body: [["path", { d: "M20 10h-6V4M4 14h6v6" }]],
+    detail: [["path", { d: "M14 10l6-6M10 14l-6 6" }]]
+  },
+  logout: {
+    body: [["path", { d: "M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4" }]],
+    detail: [["path", { d: "M15.5 8l4 4-4 4M19.5 12H10" }]]
+  },
+  rotate: {
+    body: [["path", { d: "M19 12a7 7 0 1 1-2.2-5.1" }]],
+    detail: [["path", { d: "M17.5 3v4.2h-4.2" }]]
+  },
+  refresh: {
+    body: [["path", { d: "M5 11a7 7 0 0 1 12-3.8L19 9M19 13a7 7 0 0 1-12 3.8L5 15" }]],
+    detail: [["path", { d: "M19 4.5V9h-4.5M5 19.5V15h4.5" }]]
+  },
+  plus: {
+    detail: [["path", { d: "M12 6v12M6 12h12" }]]
+  },
+  minus: {
+    detail: [["path", { d: "M6 12h12" }]]
+  }
+})

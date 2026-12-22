@@ -1,0 +1,1077 @@
+import { Effect, Queue, Schema, Stream } from "effect"
+import { Command, Component, Mount, Subscription } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { type BoardId, cellAt, cellWords, draftOf } from "../shared/boards.ts"
+import { type Lang, words } from "../shared/i18n.ts"
+import { type CustomCell, isOriginal, MAX_VARIANTS, Mods, ORIGINAL, sameMods, Variant } from "../shared/mods.ts"
+import {
+  Action,
+  type BattleView,
+  type BoardView,
+  cellName,
+  COLORS,
+  drawing,
+  GameId,
+  GRID,
+  playable,
+  shipCells,
+  SHIPS,
+  sips,
+  Snapshot,
+  UNO_GRACE,
+  type UnoView
+} from "../shared/protocol.ts"
+import { say, sayAll } from "../shared/say.ts"
+import { DRINKS, Look, type Style } from "../shared/style.ts"
+import { keep, loadMe, signIn, signOut } from "./keep.ts"
+import { drinkFor, type Editing, Lang as LangSchema, lookOf, Message, Model, myTurn, nameIn, Props, rollOf, settledYet, StyleTab, turnKey } from "./model.ts"
+import { memory, Net, type NetEvent, stayAwake } from "./net.ts"
+import type { Stage, StageArgs, StageEvent } from "./scenes/stage.ts"
+import { cardName, faceOf, UNO_COLORS } from "./ui/cards.ts"
+import { Button, Icon, Input, PlainButton, Qr } from "./ui/kit.ts"
+import { boardOf, rulesDock } from "./ui/rules.ts"
+
+const GAMES = GameId.literals
+const gameOf = (snap: Snapshot): GameId | null =>
+  snap.game === null ? null : snap.game.kind === "board" ? snap.game.board : snap.game.kind
+
+// ---------- side effects ----------
+
+class SendAction extends Command.Service<SendAction>()("giochi/SendAction", {
+  args: { action: Action },
+  success: Schema.Union([Message, Component.Noop])
+}) {
+  static readonly layer = this.toLayer(Effect.gen(function*() {
+    const net = yield* Net
+    return ({ action }) => Effect.sync(() => net.send(action) ? Component.noop : Message.FailedSend())
+  }))
+}
+
+const EnterRoom = Command.make("EnterRoom", { args: { code: Schema.String, tv: Schema.Boolean } }, ({ code, tv }) =>
+  Effect.sync(() => {
+    history.replaceState(null, "", `/${code}${tv ? "/tv" : ""}${location.search}`)
+    stayAwake()
+    return Component.noop
+  }))
+
+const LeaveRoom = Command.make("LeaveRoom", {}, () =>
+  Effect.sync(() => {
+    history.replaceState(null, "", `/${location.search}`)
+    return Component.noop
+  }))
+
+const RememberName = Command.make("RememberName", { args: { name: Schema.String } }, ({ name }) =>
+  Effect.sync(() => {
+    memory.set("name", name)
+    return Component.noop
+  }))
+
+const RememberLook = Command.make("RememberLook", { args: { look: Look } }, ({ look }) =>
+  Effect.sync(() => {
+    keep({ look })
+    return Component.noop
+  }))
+
+const RememberRules = Command.make("RememberRules", { args: { variants: Schema.Array(Variant) } }, ({ variants }) =>
+  Effect.sync(() => {
+    keep({ variants })
+    return Component.noop
+  }))
+
+const UseLang = Command.make("UseLang", { args: { lang: LangSchema, save: Schema.Boolean } }, ({ lang, save }) =>
+  Effect.sync(() => {
+    document.documentElement.lang = lang
+    document.title = words(lang).title
+    if (save) keep({ lang })
+    return Component.noop
+  }))
+
+const SignIn = Command.make("SignIn", {}, () => Effect.sync(() => (signIn(), Component.noop)))
+const SignOut = Command.make("SignOut", {}, () => Effect.promise(() => signOut().then(() => Component.noop, () => Message.FailedSignOut())))
+
+/** Typing a name is many changes. The room and the account get the last one. */
+const WaitForPause = Command.make("WaitForPause", { args: { n: Schema.Number } }, ({ n }) =>
+  Effect.as(Effect.sleep("350 millis"), Message.PausedEditing({ n })))
+
+const Buzz = Command.make("Buzz", { args: { times: Schema.Number } }, ({ times }) =>
+  Effect.sync(() => {
+    navigator.vibrate?.(Array.from({ length: Math.min(times, 5) * 2 - 1 }, (_, i) => (i % 2 ? 90 : 220)))
+    return Component.noop
+  }))
+
+const ShareLink = Command.make("ShareLink", { args: { url: Schema.String, title: Schema.String } }, ({ title, url }) =>
+  Effect.promise(async () => {
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, url })
+        return Component.noop
+      }
+      await navigator.clipboard.writeText(url)
+      return Message.CopiedLink()
+    } catch {
+      return Component.noop
+    }
+  }))
+
+const CopyLink = Command.make("CopyLink", { args: { url: Schema.String } }, ({ url }) =>
+  Effect.promise(() => navigator.clipboard.writeText(url).then(() => Message.CopiedLink(), () => Component.noop)))
+
+const ExpireToast = Command.make("ExpireToast", { args: { id: Schema.Number } }, ({ id }) =>
+  Effect.as(Effect.sleep("5 seconds"), Message.ExpiredToast({ id })))
+
+const StageArgsSchema = Schema.Struct({
+  snap: Schema.NullOr(Snapshot),
+  you: Schema.NullOr(Schema.String),
+  lang: LangSchema,
+  mods: Schema.NullOr(Mods),
+  editing: Schema.NullOr(Schema.Struct({ board: Schema.Literals(["alcolizzato", "viafine"]), cell: Schema.NullOr(Schema.Number) })),
+  tv: Schema.Boolean,
+  wide: Schema.Boolean,
+  ship: Schema.NullOr(Schema.Number),
+  target: Schema.NullOr(Schema.Number),
+  styling: Schema.NullOr(Schema.Struct({ tab: StyleTab, look: Look }))
+})
+
+/** The 3D table. Its code loads after the page is already usable. */
+const AttachStage = Mount.makeStream("AttachStage", { args: StageArgsSchema }, (canvas: HTMLCanvasElement, args, changes) =>
+  Stream.callback<StageEvent>(Effect.fnUntraced(function*(queue) {
+    let latest: StageArgs = args
+    let stage: Stage | null = null
+    yield* Stream.runForEach(changes, (next) =>
+      Effect.sync(() => {
+        latest = next
+        stage?.set(next)
+      })).pipe(Effect.forkScoped)
+    const { Stage } = yield* Effect.promise(() => import("./scenes/stage.ts"))
+    // Every file arrived, so the page may retry again after a later update (see index.html).
+    try {
+      sessionStorage.removeItem("giochi:retry")
+    } catch { /* no storage */ }
+    stage = yield* Effect.acquireRelease(
+      Effect.sync(() => new Stage(canvas, latest, (event) => Queue.offerUnsafe(queue, event))),
+      (stage) => Effect.sync(() => stage.close())
+    )
+    const started = stage
+    yield* Effect.promise(() => started.start())
+    started.set(latest)
+  })))
+
+// ---------- the app ----------
+
+const AppDef = Html.component({ name: "App", props: Props, model: Model, message: Message })
+type H = Html.H<Message>
+
+const toast = (text: string) =>
+  AppDef.update(($) => {
+    const id = $.model.serial + 1
+    return $.evolve({ serial: id, toasts: (list) => [...list.slice(-2), { id, text }] }).run(ExpireToast.make({ id }))
+  })
+
+const act = (action: Action) => Message.Acted({ action })
+
+const join = (code: string | null) =>
+  AppDef.update(($) => {
+    const name = $.model.name.trim()
+    if (name === "") return $.combine(toast(words($.model.lang).writeName))
+    return $.evolve({ session: { n: $.model.serial + 1, code, name, tv: false }, serial: (n) => n + 1 })
+      .run(RememberName.make({ name }))
+  })
+
+/** Buzzes when a new "Bevi" shows up on this phone. */
+const buzz = (before: number | undefined) =>
+  AppDef.update(($) => {
+    const drink = drinkFor($.model)
+    return drink && drink.id !== before ? $.run(Buzz.make({ times: drink.n })) : $.model
+  })
+
+/** Rules as the room and the account keep them: they always have a name. */
+const named = (lang: Lang, mods: Mods): Mods => ({ ...mods, name: isOriginal(mods) ? "" : mods.name.trim() || words(lang).myRules })
+
+/** Sends the rules being changed to the room, and saves them. */
+const settleRules = AppDef.update(($) => {
+  const { editing, lang, variants } = $.model
+  if (editing === null) return $.model
+  return $.run(SendAction.make({ action: { t: "mods", mods: named(lang, editing.mods) } }))
+    .run(RememberRules.make({ variants: variants.map((v) => ({ id: v.id, mods: { ...v.mods, name: v.mods.name.trim() || words(lang).myRules } })) }))
+})
+
+/** Changing the originals starts new rules, already saved under a name. */
+const changeRules = (mods: Mods, more: Partial<Editing> = {}) =>
+  AppDef.update(($) => {
+    const { editing, lang, variants } = $.model
+    if (editing === null) return $.model
+    const n = editing.n + 1
+    const put = (id: string | null, mods: Mods, variants: ReadonlyArray<Variant>) =>
+      $.evolve({ editing: (): Editing => ({ ...editing, ...more, id, mods, n }), variants: () => variants }).run(WaitForPause.make({ n }))
+    if (editing.id !== null) return put(editing.id, mods, variants.map((v) => (v.id === editing.id ? { id: v.id, mods } : v)))
+    if (isOriginal(mods)) return put(null, mods, variants)
+    if (variants.length >= MAX_VARIANTS) return $.combine(($) => $.evolve({ editing: (): Editing => ({ ...editing, ...more, mods, n }) }).run(WaitForPause.make({ n })), toast(words(lang).tooMany))
+    const taken = new Set(variants.map((v) => v.mods.name))
+    let name = mods.name.trim() || words(lang).myRules
+    for (let i = 2; taken.has(name); i++) name = `${words(lang).myRules} ${i}`
+    const id = crypto.randomUUID().slice(0, 8)
+    return put(id, { ...mods, name }, [...variants, { id, mods: { ...mods, name } }])
+  })
+
+const openCell = (board: BoardId, i: number | null) =>
+  AppDef.update(($) => {
+    const { lang } = $.model
+    return $.evolve({ editing: (e): Editing | null => e && { ...e, cell: i === null ? null : { i, draft: draftOf(board, i, e.mods, lang) } } })
+  })
+
+/** What the boards show: the room's rules, or the square being written right now. */
+const shown = (model: Model): Mods | null => {
+  const { editing } = model
+  const board = boardOf(model.game)
+  if (editing === null) return model.mods
+  if (editing.cell === null || board === null || editing.cell.draft.text.trim() === "") return editing.mods
+  return { ...editing.mods, [board]: { ...editing.mods[board], [editing.cell.i]: editing.cell.draft } }
+}
+
+const placeShip = (k: number, x: number, y: number, v: boolean) => {
+  const { len } = SHIPS[k]
+  return act({ t: "place", ship: k, v, x: Math.min(x, GRID - (v ? 1 : len)), y: Math.min(y, GRID - (v ? len : 1)) })
+}
+
+const plain = (url: string) => url.replace(/^https?:\/\//, "")
+const link = (origin: string, snap: Snapshot) => `${origin}/${snap.code}`
+const dot = (h: H, color: number) => h.span.class("dot").style({ background: COLORS[color % COLORS.length] })
+
+// ---------- pieces of the panel ----------
+
+const Heading = (h: H, title: string, ...lines: ReadonlyArray<string | null | undefined | false>) =>
+  h.div.class("heading").children(
+    h.h2(title),
+    lines.map((line, i) => line ? h.p.key(String(i)).children(line) : null)
+  )
+
+const PlayerPicker = (h: H, snap: Snapshot, ids: ReadonlyArray<string>, picks: ReadonlyArray<string>, max: number) =>
+  h.div.class("chips").children(
+    ids.map((id) => {
+      const p = snap.players.find((x) => x.id === id)
+      return p && PlainButton(h, { onPress: Message.ToggledPick({ id, max }) }).key(id)
+        .class("chip", picks.includes(id) && "on").attr("aria-pressed", picks.includes(id) ? "true" : "false")
+        .children(dot(h, p.color), p.name)
+    })
+  )
+
+const home = AppDef.fragment((h, model: Model) => {
+  const w = words(model.lang)
+  const invited = h.props.code !== ""
+  const code = model.code.length === 4
+  return h.form.class("dock").on("submit", Message.SubmittedJoin()).children(
+    h.p.class("lead").children(invited ? w.waitingInRoom(h.props.code) : w.lead),
+    h.label.class("field").children(
+      w.yourName,
+      Input(h, model.name, (name) => Message.UpdatedName({ name })).attrs({
+        name: "name",
+        maxlength: "14",
+        autocomplete: "given-name",
+        autocapitalize: "words",
+        enterkeyhint: "go"
+      })
+    ),
+    invited ? Button(h, { type: "submit", disabled: model.session !== null }).class("full").children(w.enter) : [
+      Button(h, { onPress: Message.PressedCreate(), variant: code ? "secondary" : "default" }).key("create").class("full")
+        .children(w.create),
+      h.div.key("join").class("row").children(
+        Input(h, model.code, (code) => Message.UpdatedCode({ code })).class("mono", "code-input").attrs({
+          name: "code",
+          "aria-label": w.roomCode,
+          placeholder: w.code,
+          autocapitalize: "characters",
+          autocomplete: "off",
+          autocorrect: "off",
+          spellcheck: "false",
+          maxlength: "4",
+          enterkeyhint: "go"
+        }),
+        Button(h, { type: "submit", variant: code ? "default" : "secondary", disabled: !code }).children(w.enterWithCode)
+      )
+    ],
+    model.can && h.div.class("row").children(
+      h.p.class("muted", "grow").children(model.member === null ? w.guest : w.member(model.member)),
+      model.member === null
+        ? Button(h, { onPress: Message.PressedSignIn(), variant: "secondary", size: "sm" }).children(w.signIn)
+        : Button(h, { onPress: Message.PressedSignOut(), variant: "ghost", size: "sm" }).children(w.signOut)
+    )
+  )
+})
+
+const invite = AppDef.fragment((h, model: Model, snap: Snapshot, share: boolean) => {
+  const w = words(model.lang)
+  return h.div.class("invite").children(
+    Qr(h, link(h.props.origin, snap), w.qr),
+    h.div.class("invite-text").children(
+      h.p.class("mono", "code").children(snap.code),
+      h.p.class("muted").children(plain(link(h.props.origin, snap))),
+      share && h.div.class("row").children(
+        Button(h, { onPress: Message.PressedShare(), variant: "secondary" }).children(Icon(h, "forward"), w.share),
+        Button(h, { onPress: Message.PressedCopy(), variant: "secondary", size: "icon" }).attr("aria-label", w.copyLink)
+          .children(Icon(h, "copy"))
+      )
+    )
+  )
+})
+
+/** How much the table drinks, for whoever runs the room. */
+const levels = (h: H, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  return h.div.class("options").attrs({ role: "group", "aria-label": w.howMuch }).children(
+    h.p.class("muted").children(`${w.howMuch}: ${w.levelAbout[snap.level]}.`),
+    h.div.class("tabs").children(
+      w.levels.map((name, level) =>
+        PlainButton(h, { onPress: act({ t: "level", level }) }).key(String(level))
+          .class("tab", snap.level === level && "on").attr("aria-pressed", snap.level === level ? "true" : "false").children(name)
+      )
+    )
+  )
+}
+
+/** One die or two, for the boards: two make a big table finish sooner. */
+const diceChoice = (h: H, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  return h.div.class("options", "beside").attrs({ role: "group", "aria-label": w.dice }).children(
+    h.p.class("muted").children(snap.dice === 2 ? w.fast : w.calm),
+    h.div.class("tabs").children(
+      [w.oneDie, w.twoDice].map((name, i) =>
+        PlainButton(h, { onPress: act({ t: "dice", dice: i + 1 }) }).key(String(i))
+          .class("tab", snap.dice === i + 1 && "on").attr("aria-pressed", snap.dice === i + 1 ? "true" : "false").children(name)
+      )
+    )
+  )
+}
+
+const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  const host = snap.host === model.you
+  const alone = snap.players.length < 2
+  return h.section.class("dock").children(
+    invite(h, model, snap, model.you !== null),
+    host
+      ? h.div.class("games").children(
+        GAMES.map((id) =>
+          PlainButton(h, { onPress: Message.ChoseGame({ game: id }) }).key(id)
+            .class("game", model.game === id && "on").attr("aria-pressed", model.game === id ? "true" : "false")
+            .children(h.strong(w.games[id]), h.span(w.about[id]))
+        )
+      )
+      : null,
+    host && boardOf(model.game) !== null && diceChoice(h, model, snap),
+    host && levels(h, model, snap),
+    !host && h.p.class("lead").children(model.you === null ? w.scan : w.hostChoosing(nameIn(snap, snap.host))),
+    model.mods !== null && !isOriginal(model.mods) && h.p.class("muted").children(w.withRules(model.mods.name)),
+    model.you !== null && h.div.class("row", "foot").children(
+      Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class(!host && "grow").children(w.yourStyle),
+      host && Button(h, { onPress: Message.OpenedRules(), variant: "secondary" }).children(w.rules),
+      host && Button(h, { onPress: act({ t: "start", game: model.game }), disabled: alone }).class("grow")
+        .children(alone ? w.waitOthers : w.start(snap.players.length))
+    )
+  )
+})
+
+const over = (h: H, model: Model, snap: Snapshot, title: string, line: string) => {
+  const w = words(model.lang)
+  const game = gameOf(snap)!
+  return h.section.class("dock").children(
+    Heading(h, title, line),
+    snap.host === model.you
+      ? h.div.class("row").children(
+        Button(h, { onPress: act({ t: "start", game }) }).class("grow").children(w.rematch),
+        Button(h, { onPress: act({ t: "lobby" }), variant: "secondary" }).class("grow").children(w.changeGame)
+      )
+      : model.you !== null && h.p.class("muted").children(w.hostDecides(nameIn(snap, snap.host)))
+  )
+}
+
+/** Only when the table is really stuck: that phone is gone, or nothing has happened for a while. */
+const skipButton = (h: H, model: Model, snap: Snapshot, turn: string) => {
+  if (model.you === null || turn === model.you) return null
+  const gone = snap.players.find((p) => p.id === turn)?.online === false
+  if (!gone && !(snap.host === model.you && model.slow === turnKey(snap))) return null
+  return Button(h, { onPress: act({ t: "skipTurn" }), variant: "secondary" }).class("full")
+    .children(words(model.lang).stuck(nameIn(snap, turn)))
+}
+
+const boardDock = (h: H, model: Model, snap: Snapshot, g: BoardView) => {
+  const { lang, you } = model
+  const w = words(lang)
+  if (!settledYet(model)) {
+    return h.section.class("dock").children(Heading(h, g.roll?.kind === "all" ? w.allRoll : w.rolls(nameIn(snap, g.roll?.by ?? null))))
+  }
+  if (g.phase === "over") {
+    const winner = nameIn(snap, g.winner)
+    return over(h, model, snap, g.board === "alcolizzato" ? w.dragon(winner) : w.finishes_(winner), w.ended)
+  }
+  const cell = g.cell
+  if (!cell) {
+    const at = g.pos[you ?? ""]
+    return h.section.class("dock").children(
+      Heading(
+        h,
+        g.turn === you ? w.yourTurn : w.turnOf(nameIn(snap, g.turn)),
+        you !== null && at !== undefined && (at === 0 ? w.atStart : w.atCell(at))
+      ),
+      g.turn === you && Button(h, { onPress: act({ t: "roll" }) }).class("full").children(g.dice === 2 ? w.rollDice : w.rollDie),
+      skipButton(h, model, snap, g.turn)
+    )
+  }
+
+  const def = cellAt(g.board, cell.index, model.mods)
+  const { sub, text } = cellWords(g.board, cell.index, model.mods, lang)
+  const mine = cell.chooser === you
+  const max = cell.picks
+  const others = g.order.filter((id) => id !== cell.by || def.pick?.do === "kiss")
+  const full = (action: Action, label: string, disabled = false) =>
+    Button(h, { onPress: act(action), disabled }).class("full").children(label)
+  return h.section.class("dock").children(
+    Heading(
+      h,
+      text || w.free,
+      sub,
+      cell.outcome !== null && say(lang, cell.outcome),
+      cell.by === you ? w.youCell(cell.index) : w.theirCell(nameIn(snap, cell.by), cell.index),
+      cell.chooser !== cell.by && (mine ? w.youPick : w.theyPick(nameIn(snap, cell.chooser)))
+    ),
+    mine && cell.mode === "pick" && [
+      h.div.key("who").children(PlayerPicker(h, snap, others, model.picks, max)),
+      h.div.key("go").children(
+        full({ t: "pick", ids: model.picks }, max === 1 ? w.confirm : w.confirmOf(model.picks.length, max), model.picks.length !== max)
+      )
+    ],
+    mine && cell.mode === "die" && full({ t: "roll" }, w.rollDie),
+    mine && cell.mode === "dice" && full({ t: "roll" }, w.rollAll),
+    mine && cell.mode === "choice" && h.div.class("row").children(
+      cell.choices.map((choice, i) =>
+        Button(h, { onPress: act({ t: "choose", i }), variant: i === 0 ? "default" : "secondary" }).key(String(i))
+          .class("grow").children(say(lang, choice))
+      )
+    ),
+    cell.mode === "vote" && (cell.by === you
+      ? [
+        h.p.key("wait").class("muted").children(w.votesIn(cell.voted.length)),
+        cell.voted.length > 0 && h.div.key("close").children(full({ t: "done" }, w.closeVote))
+      ]
+      : you !== null && (cell.voted.includes(you) ? h.p.class("muted").children(w.voteSent) : h.div.class("row").children(
+        Button(h, { onPress: act({ t: "vote", yes: true }) }).class("grow").children(w.voteDrink),
+        Button(h, { onPress: act({ t: "vote", yes: false }), variant: "secondary" }).class("grow").children(w.voteSafe)
+      ))),
+    mine && cell.mode === "ok" && full({ t: "done" }, def.then?.some((f) => f.t === "again") ? w.rollAgain : w.next),
+    h.div.class("row").children(
+      def.self !== undefined && you !== null && Button(h, {
+        onPress: act({ t: "drank" }),
+        variant: "secondary",
+        disabled: cell.drank.includes(you)
+      }).class("grow").children(cell.drank.includes(you) ? w.noted : w.thatsMe),
+      mine && def.dare && (cell.mode === "ok" || cell.mode === "pick") &&
+        Button(h, { onPress: act({ t: "refuse" }), variant: "secondary" }).class("grow").children(w.pass)
+    ),
+    skipButton(h, model, snap, cell.chooser)
+  )
+}
+
+const unoDock = (h: H, model: Model, snap: Snapshot, g: UnoView) => {
+  const { lang, you } = model
+  const w = words(lang)
+  const mine = g.turn === you
+  if (g.phase === "over") return over(h, model, snap, w.won(nameIn(snap, g.winner)), w.ended)
+  if (g.phase === "shots") {
+    const prize = w.sips(sips(snap.level, (model.mods ?? ORIGINAL).uno.sips.win))
+    return h.section.class("dock").children(
+      g.winner === you
+        ? [
+          h.div.key("t").children(Heading(h, w.youWon, w.pickWhoDrinks(prize))),
+          h.div.key("p").children(PlayerPicker(h, snap, g.order.filter((id) => id !== you), model.picks, 1)),
+          h.div.key("b").children(
+            Button(h, { onPress: act({ t: "shots", id: model.picks[0] ?? "" }), disabled: model.picks.length !== 1 }).class("full")
+              .children(w.makeThemDrink(prize))
+          )
+        ]
+        : [
+          h.div.key("t").children(Heading(h, w.won(nameIn(snap, g.winner)), w.pickingWho(prize))),
+          h.div.key("s").children(skipButton(h, model, snap, g.winner ?? ""))
+        ]
+    )
+  }
+  const canSay = you !== null && g.exposed === you
+  const canCatch = g.exposed !== null && g.exposed !== you && you !== null && model.late === g.since
+  if (model.wild !== null) {
+    return h.section.class("dock").children(
+      Heading(h, w.pickColor),
+      h.div.class("swatches").children(
+        UNO_COLORS.slice(0, 4).map((hex, c) =>
+          PlainButton(h, { onPress: act({ t: "play", card: model.wild!, color: c }) }).key(String(c))
+            .class("swatch").style({ background: hex }).attr("aria-label", w.colors[c])
+        )
+      ),
+      Button(h, { onPress: Message.CancelledWild(), variant: "ghost" }).class("full").children(w.cancel)
+    )
+  }
+  const { must } = drawing(g, you)
+  const hand = [...g.hand].sort((a, b) => a.c - b.c || a.v - b.v)
+  // With cards pending, taking them is always allowed, even with an answer in hand.
+  const pending = mine && g.pending > 0
+  return h.section.class("dock", you !== null && "dock-uno").children(
+    h.div.class("status").children(
+      Heading(
+        h,
+        mine ? w.yourTurn : w.turnOf(nameIn(snap, g.turn)),
+        canSay
+          ? w.sayIt
+          : pending && !must
+          ? w.mustTake(g.pending)
+          : must
+          ? w.nothingFits
+          : g.drawn !== null
+          ? w.playOrPass
+          : w.onColor(g.color)
+      ),
+      h.div.class("row").children(
+        mine && !must && (g.drawn === null
+          ? Button(h, { onPress: act({ t: "draw" }), variant: "secondary" }).children(pending ? w.drawMany(g.pending) : w.draw)
+          : Button(h, { onPress: act({ t: "pass" }), variant: "secondary" }).children(w.passCard))
+      )
+    ),
+    skipButton(h, model, snap, g.turn),
+    // The only move left gets the main button.
+    canSay && Button(h, { onPress: act({ t: "uno" }) }).class("full").children("UNO!"),
+    must && Button(h, { onPress: act({ t: "draw" }), variant: canSay ? "secondary" : "default" }).class("full")
+      .children(pending ? w.drawMany(g.pending) : w.drawOne),
+    canCatch && Button(h, { onPress: act({ t: "catch" }), variant: must ? "secondary" : "default" }).class("full")
+      .children(w.didntSay(nameIn(snap, g.exposed))),
+    you !== null && h.div.class("hand").children(
+      hand.map((card) => {
+        const can = mine && (g.drawn === null || g.drawn === card.id) && playable(card, g.top, g.color, g.pending)
+        return PlainButton(h, { onPress: Message.PressedCard({ id: card.id, wild: card.c === 4 }), disabled: !can }).key(String(card.id))
+          .class("card", card.c === 4 && "wild", can && "can", g.drawn === card.id && "drawn")
+          .style({ "--ink": UNO_COLORS[card.c] }).attr("aria-label", cardName(lang, card.c, card.v))
+          .children(h.span.class("card-corner").children(faceOf(card.v)), h.span.class("card-face").children(faceOf(card.v)))
+      })
+    )
+  )
+}
+
+const battleDock = (h: H, model: Model, snap: Snapshot, g: BattleView) => {
+  const { you } = model
+  const w = words(model.lang)
+  const names = (team: number) => g.teams[team].map((id) => nameIn(snap, id))
+  if (g.phase === "over") {
+    const won = g.winner === g.me
+    return over(
+      h,
+      model,
+      snap,
+      g.me === -1 ? w.teamWins(names(g.winner ?? 0)) : won ? w.weWon : w.weLost,
+      won ? w.theirCupsGone(names(1 - g.me)) : w.theyWin(names(g.winner ?? 0))
+    )
+  }
+  if (g.me === -1) {
+    return h.section.class("dock").children(
+      Heading(h, g.phase === "place" ? w.teamsArrange : w.throws(nameIn(snap, g.shooter)), w.versus(names(0), names(1)))
+    )
+  }
+  const foe = 1 - g.me
+  if (g.phase === "place") {
+    const { ship } = model
+    return h.section.class("dock").children(
+      Heading(
+        h,
+        ship === null ? w.arrange : model.mods?.battle.names[ship] || w.ships[ship],
+        ship === null ? w.tapShip : w.tapPlace,
+        w.sides(g.teams[g.me].filter((id) => id !== you).map((id) => nameIn(snap, id)), names(foe))
+      ),
+      h.div.class("row").children(
+        ship === null
+          ? Button(h, { onPress: act({ t: "shuffle" }), variant: "secondary" }).class("grow").children(Icon(h, "refresh"), w.reshuffle)
+          : Button(h, { onPress: Message.RotatedShip(), variant: "secondary" }).class("grow").children(Icon(h, "rotate"), w.rotate),
+        Button(h, { onPress: act({ t: "swap" }), variant: "secondary" }).class("grow").children(w.switchTeam)
+      ),
+      Button(h, { onPress: act({ t: "ready" }), variant: g.ready[g.me] ? "secondary" : "default" }).class("full")
+        .children(g.ready[g.me] ? w.notReady : w.ready)
+    )
+  }
+  const left = (team: number) => 17 - g.shots[1 - team].filter((s) => s.hit).length
+  const score = w.cupsLeft(left(g.me), left(foe))
+  if (g.shooter !== you) {
+    return h.section.class("dock").children(
+      Heading(h, w.throws(nameIn(snap, g.shooter)), g.team === g.me ? w.teammate : w.watchCups, score),
+      skipButton(h, model, snap, g.shooter)
+    )
+  }
+  return h.section.class("dock").children(
+    // Always the same lines: a panel that changes height would move the lid under your finger.
+    Heading(h, w.yourTurn, model.target === null ? w.pickSquare : w.fireOr, score),
+    Button(h, { onPress: act({ t: "fire", cell: model.target ?? -1 }), disabled: model.target === null }).class("full")
+      .children(model.target === null ? w.fire : w.fireAt(cellName(model.target)))
+  )
+}
+
+/** The panel to try things on. The table above shows them as they change. */
+const styleDock = AppDef.fragment((h, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  const { tab, look } = model.styling!
+  const taken = new Set(snap.players.filter((p) => p.id !== model.you).map((p) => p.color))
+  const options = (label: string, names: ReadonlyArray<string>, key: keyof Style) =>
+    h.div.key(key).class("options").attrs({ role: "group", "aria-label": label }).children(
+      h.p.class("muted").children(label),
+      h.div.class("chips").children(
+        names.map((name, i) =>
+          PlainButton(h, { onPress: Message.ChoseLook({ look: { ...look, style: { ...look.style, [key]: i } } }) }).key(String(i))
+            .class("chip", look.style[key] === i && "on").attr("aria-pressed", look.style[key] === i ? "true" : "false")
+            .children(key === "drink" && h.span.class("dot").style({ background: DRINKS[i] }), name)
+        )
+      )
+    )
+  return h.section.class("dock").children(
+    h.div.class("tabs").children(
+      StyleTab.literals.map((id) =>
+        PlainButton(h, { onPress: Message.ChoseStyleTab({ tab: id }) }).key(id)
+          .class("tab", tab === id && "on").attr("aria-pressed", tab === id ? "true" : "false").children(w.styleTabs[id])
+      )
+    ),
+    h.div.class("tints").attrs({ role: "group", "aria-label": w.color }).children(
+      COLORS.map((color, i) =>
+        PlainButton(h, { onPress: Message.ChoseLook({ look: { ...look, color: i } }), disabled: taken.has(i) }).key(color)
+          .class("tint", look.color === i && "on").style({ background: color })
+          .attr("aria-label", w.colorN(i + 1, taken.has(i))).attr("aria-pressed", look.color === i ? "true" : "false")
+      )
+    ),
+    tab === "piece"
+      ? [options(w.shape, w.pieces, "piece"), options(w.finish, w.finishes, "finish")]
+      : tab === "cards"
+      ? options(w.cardBack, w.backs, "back")
+      : [options(w.yourDrink, w.drinks, "drink"), options(w.yourThrow, w.balls, "ball")],
+    h.div.class("row", "foot").children(
+      Button(h, { onPress: Message.ClosedStyle() }).class("grow").children(myTurn(model) ? w.doneYourTurn : w.done)
+    )
+  )
+})
+
+const people = AppDef.fragment((h, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  const host = snap.host === model.you
+  return h.div.class("sheet-body").children(
+    h.ul.class("people").children(
+      [...snap.players].sort((a, b) => b.drinks - a.drinks).map((p) =>
+        h.li.key(p.id).children(
+          dot(h, p.color),
+          h.span.class("grow").children(p.name, p.id === model.you && ` ${w.you}`),
+          p.id === snap.host && h.span.class("muted").children(w.leads),
+          !p.online && h.span.class("muted").children(w.away),
+          host && p.id !== model.you &&
+            Button(h, { onPress: act({ t: "kick", id: p.id }), variant: "ghost", size: "sm" }).children(w.remove),
+          h.span.class("mono").attr("aria-label", w.sips(p.drinks)).children(String(p.drinks))
+        )
+      )
+    ),
+    host && snap.game !== null && levels(h, model, snap),
+    h.div.class("row").children(
+      model.you !== null && Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class("grow").children(w.yourStyle),
+      Button(h, { onPress: Message.SwitchedLang(), variant: "secondary" }).class("grow").attr("aria-label", `${w.language}: ${w.other}`).children(w.other)
+    ),
+    h.div.class("row").children(
+      host && snap.game !== null &&
+        Button(h, { onPress: act({ t: "lobby" }), variant: "secondary" }).class("grow").children(w.changeGame),
+      model.you !== null &&
+        Button(h, { onPress: act({ t: "leave" }), variant: "ghost" }).class("grow").children(Icon(h, "logout"), w.leave)
+    )
+  )
+})
+
+const sheet = AppDef.fragment((h, model: Model) => {
+  const w = words(model.lang)
+  const { snap } = model
+  const open = model.sheet !== null && snap !== null
+  const title = model.sheet === "invite" ? w.invite : w.whoDrank
+  return h.dialog.class("sheet").attr("aria-label", title).modal(open)
+    .on("cancel", Message.ClosedSheet()).on("close", Message.ClosedSheet()).children(
+      open && h.div.class("sheet-head").children(
+        h.h2(title),
+        Button(h, { onPress: Message.ClosedSheet(), variant: "ghost", size: "icon" }).attr("aria-label", w.close).children(Icon(h, "x"))
+      ),
+      open && model.sheet === "invite" && h.div.class("sheet-body").children(
+        invite(h, model, snap, true),
+        h.p.class("muted").children(w.forTv(`${plain(link(h.props.origin, snap))}/tv`)),
+        h.p.class("muted").children(w.forTerminal(h.props.origin))
+      ),
+      open && model.sheet === "people" && people(h, model, snap)
+    )
+})
+
+const drinkDialog = AppDef.fragment((h, model: Model) => {
+  const w = words(model.lang)
+  const drink = drinkFor(model)
+  return h.dialog.class("drink").attr("aria-label", w.drink).modal(drink !== undefined)
+    .on("cancel", () => drink && Message.ClosedDrink({ id: drink.id })).children(
+      drink && h.div.class("drink-body").children(
+        h.h2(w.drink),
+        h.p.class("times").children(w.sips(drink.n)),
+        h.p(say(model.lang, drink.why)),
+        h.p.class("muted").children(w.waterToo),
+        Button(h, { onPress: Message.ClosedDrink({ id: drink.id }) }).class("full").children(w.drunk)
+      )
+    )
+})
+
+const view = AppDef.view((h, model) => {
+  const { editing, lang, snap } = model
+  const w = words(lang)
+  const game = snap && gameOf(snap)
+  const g = snap?.game ?? null
+  const tv = h.props.tv
+  const log = snap?.log.filter((l) => l.roll <= model.settled).at(-1)
+  const board = boardOf(model.game)
+  return h.main.class("app", tv && "tv", snap !== null && model.sending && "sending").children(
+    h.canvas.class("stage").attr("aria-label", w.table).onMount(
+      AttachStage({
+        snap,
+        you: model.you,
+        lang,
+        mods: shown(model),
+        editing: editing === null || board === null ? null : { board, cell: editing.cell?.i ?? null },
+        tv,
+        wide: model.wide,
+        ship: model.ship,
+        target: model.target,
+        styling: model.styling
+      }).pipe(
+        Mount.map((event) =>
+          event.t === "settled"
+            ? Message.Settled({ n: event.n })
+            : event.t === "cell"
+            ? Message.TappedCell({ cell: event.cell })
+            : event.t === "deck"
+            ? Message.TappedDeck()
+            : Message.StartedStage({ kind: event.kind })
+        )
+      )
+    ),
+    h.header.class("bar").children(
+      h.h1(
+        snap === null
+          ? w.title
+          : model.styling
+          ? w.yourStyle
+          : editing
+          ? w.rulesOf(w.games[model.game])
+          : game === null
+          ? w.room
+          : w.games[game]
+      ),
+      snap !== null && g !== null && !tv && !model.styling &&
+        Button(h, { onPress: Message.ToggledWide(), variant: "secondary", size: "icon" })
+          .attr("aria-label", model.wide ? w.followTurn : w.showTable)
+          .children(Icon(h, model.wide ? "minimize" : "maximize")),
+      g === null && !tv && !model.styling && !editing &&
+        Button(h, { onPress: Message.SwitchedLang(), variant: "secondary", size: "sm" }).attr("aria-label", `${w.language}: ${w.other}`).children(w.other),
+      snap !== null && !tv && Button(h, { onPress: Message.OpenedSheet({ sheet: "people" }), variant: "secondary", size: "sm" })
+        .attr("aria-label", w.players).children(Icon(h, "users"), h.span.class("mono").children(String(snap.players.length))),
+      snap !== null && g !== null && !tv && Button(h, { onPress: Message.OpenedSheet({ sheet: "invite" }), variant: "secondary", size: "sm" })
+        .attr("aria-label", w.invite).children(Icon(h, "qr"), h.span.class("mono").children(snap.code))
+    ),
+    h.div.class("toasts").attr("role", "status").children(
+      model.lost && h.p.key("lost").children(w.offline),
+      model.toasts.map((t) => h.p.key(String(t.id)).children(t.text))
+    ),
+    tv && snap !== null && g !== null && h.aside.class("tv-invite").children(
+      Qr(h, link(h.props.origin, snap), w.qr),
+      h.p.class("mono").children(snap.code)
+    ),
+    g !== null && log && h.p.class("log").children(sayAll(lang, log.text)),
+    snap === null
+      ? (tv || model.session !== null
+        ? h.section.class("dock").children(h.p.class("lead").children(model.session === null ? w.roomMissing : w.entering))
+        : home(h, model))
+      : model.styling !== null
+      ? styleDock(h, model, snap)
+      : editing !== null
+      ? rulesDock(h, model, editing)
+      : g === null
+      ? lobby(h, model, snap)
+      : g.kind === "board"
+      ? boardDock(h, model, snap, g)
+      : g.kind === "uno"
+      ? unoDock(h, model, snap, g)
+      : battleDock(h, model, snap, g),
+    sheet(h, model),
+    drinkDialog(h, model)
+  )
+})
+
+const AppNoDeps = AppDef.make({
+  init: ($) => ({
+    lang: $.props.lang,
+    can: true,
+    member: null,
+    variants: $.props.variants,
+    mods: null,
+    editing: null,
+    noticed: 0,
+    name: $.props.name,
+    code: $.props.code,
+    session: $.props.code !== "" && ($.props.tv || $.props.known)
+      ? { n: 0, code: $.props.code, name: $.props.name, tv: $.props.tv }
+      : null,
+    you: null,
+    snap: null,
+    lost: false,
+    sending: false,
+    settled: 0,
+    acked: 0,
+    game: "alcolizzato" as const,
+    sheet: null,
+    wide: false,
+    toasts: [],
+    serial: 0,
+    turn: "",
+    picks: [],
+    wild: null,
+    ship: null,
+    target: null,
+    late: 0,
+    slow: "",
+    styling: null
+  }),
+  update: {
+    UpdatedName: ($, { name }) => $.evolve({ name: name.slice(0, 14) }),
+    UpdatedCode: ($, { code }) => $.evolve({ code: code.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) }),
+    SubmittedJoin: ($) => $.model.code.length === 4 ? $.combine(join($.model.code)) : $.combine(toast(words($.model.lang).fourLetters)),
+    PressedCreate: ($) => $.combine(join(null)),
+    Welcomed: ($, { code, you }) =>
+      $.evolve({ you: you === "" ? null : you, code, lost: false, acked: -1, noticed: -1 }).run(EnterRoom.make({ code, tv: $.props.tv })),
+    ReceivedState: ($, { snap }) => {
+      const m = $.model
+      const before = drinkFor(m)?.id
+      const turn = turnKey(snap)
+      const roll = rollOf(snap)
+      // Coming back to a room shouldn't replay what was already drunk.
+      const acked = m.acked === -1 ? snap.alerts.at(-1)?.id ?? 0 : m.acked
+      const { notice } = snap
+      const news = notice !== null && m.noticed !== -1 && notice.id > m.noticed ? toast(say(m.lang, notice.text)) : AppDef.update(($) => $.model)
+      return $.combine(
+        ($) =>
+          $.evolve({
+            snap,
+            acked,
+            noticed: notice?.id ?? 0,
+            // The rules can't change once the game is on, or for someone who no longer runs the room.
+            editing: (e) => (snap.game === null && snap.host === m.you ? e : null),
+            sending: false,
+            settled: roll === 0 ? 0 : Math.min(m.settled, roll),
+            ...(turn === m.turn ? {} : {
+              turn,
+              picks: [],
+              wild: null,
+              target: null,
+              ship: snap.game?.kind === "battle" && snap.game.phase === "place" ? m.ship : null
+            })
+          }),
+        buzz(before),
+        news
+      )
+    },
+    ReceivedMods: ($, { mods }) => $.evolve({ mods: () => mods }),
+    LoadedMe: ($, { can, kept, name }) => {
+      const lang = kept.lang ?? $.model.lang
+      return $.combine(
+        ($) =>
+          $.evolve({ can, member: name, variants: () => kept.variants, lang, name: (old) => (old === "" && name !== null ? name.slice(0, 14) : old) })
+            .run(UseLang.make({ lang, save: false })),
+        $.props.failed ? toast(words(lang).signInFailed) : AppDef.update(($) => $.model)
+      )
+    },
+    SwitchedLang: ($) => {
+      const lang = $.model.lang === "it" ? "en" as const : "it" as const
+      return $.evolve({ lang }).run(UseLang.make({ lang, save: true }))
+    },
+    PressedSignIn: ($) => $.run(SignIn.make({})),
+    PressedSignOut: ($) => $.run(SignOut.make({})),
+    FailedSignOut: ($) => $.combine(toast(words($.model.lang).noNetwork)),
+    OpenedRules: ($) => {
+      const mods = $.model.mods ?? ORIGINAL
+      const id = $.model.variants.find((v) => sameMods(v.mods, mods))?.id ?? null
+      return $.evolve({ editing: (): Editing => ({ id, mods, n: 0, cell: null, card: null }) })
+    },
+    ClosedRules: ($) => $.combine(settleRules, ($) => $.evolve({ editing: () => null })),
+    ChoseRules: ($, { id }) => {
+      const mods = $.model.variants.find((v) => v.id === id)?.mods ?? ORIGINAL
+      return $.combine(($) => $.evolve({ editing: (e): Editing | null => e && { ...e, id, mods, n: e.n + 1 } }), settleRules)
+    },
+    DeletedRules: ($) =>
+      $.combine(($) =>
+        $.evolve({
+          variants: (all) => all.filter((v) => v.id !== $.model.editing?.id),
+          editing: (e): Editing | null => e && { ...e, id: null, mods: ORIGINAL, n: e.n + 1 }
+        }), settleRules),
+    EditedMods: ($, { mods }) => $.combine(changeRules(mods)),
+    PausedEditing: ($, { n }) => $.model.editing?.n === n ? $.combine(settleRules) : $.model,
+    OpenedCell: ($, { i }) => {
+      const board = boardOf($.model.game)
+      return board === null ? $.model : $.combine(openCell(board, i))
+    },
+    EditedCell: ($, { draft }) => $.evolve({ editing: (e): Editing | null => e && e.cell && { ...e, cell: { ...e.cell, draft } } }),
+    SavedCell: ($, { keep }) => {
+      const board = boardOf($.model.game)
+      const { editing } = $.model
+      if (board === null || !editing?.cell) return $.model
+      const { [editing.cell.i]: _, ...others } = editing.mods[board] as Record<string, CustomCell>
+      const { draft, i } = editing.cell
+      return $.combine(changeRules({ ...editing.mods, [board]: keep ? { ...others, [i]: { ...draft, sips: draft.who === "none" ? 0 : draft.sips } } : others }, { cell: null }))
+    },
+    OpenedCard: ($, { i }) =>
+      $.evolve({
+        editing: (e): Editing | null =>
+          e && { ...e, card: i === null ? null : { i, draft: e.mods.uno.cards[i] ?? { v: 7, text: "", who: "next", sips: 1 } } }
+      }),
+    EditedCard: ($, { draft }) => $.evolve({ editing: (e): Editing | null => e && e.card && { ...e, card: { ...e.card, draft } } }),
+    SavedCard: ($) => {
+      const { editing } = $.model
+      if (!editing?.card) return $.model
+      const cards = [...editing.mods.uno.cards]
+      cards[editing.card.i] = editing.card.draft
+      return $.combine(changeRules({ ...editing.mods, uno: { ...editing.mods.uno, cards } }, { card: null }))
+    },
+    RemovedCard: ($, { i }) => {
+      const { editing } = $.model
+      if (!editing) return $.model
+      const { uno } = editing.mods
+      return $.combine(changeRules({ ...editing.mods, uno: { ...uno, cards: uno.cards.filter((_, k) => k !== i) } }))
+    },
+    LostConnection: ($) => $.evolve({ lost: true, sending: false }),
+    Refused: ($, { message, fatal }) => {
+      const tell = message === "" ? AppDef.update(($) => $.model) : toast(say($.model.lang, message))
+      if (!fatal) {
+        // A refused colour goes back to the one the table has.
+        return $.combine(($) =>
+          $.evolve({
+            sending: false,
+            styling: (s) => s && { ...s, look: lookOf($.model.snap, $.model.you) }
+          }), tell)
+      }
+      return $.combine(
+        ($) => $.evolve({ session: null, snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, code: "", settled: 0 }),
+        tell
+      ).run(LeaveRoom.make({}))
+    },
+    Settled: ($, { n }) => {
+      const before = drinkFor($.model)?.id
+      return $.combine(($) => $.evolve({ settled: (old) => Math.max(old, n) }), buzz(before))
+    },
+    TappedCell: ($, { cell }) => {
+      if ($.model.editing !== null) {
+        const board: BoardId | null = boardOf($.model.game)
+        // The start and the finish stay what they are.
+        if (board === null || cell < 1 || cell > (board === "alcolizzato" ? 70 : 58)) return $.model
+        return $.combine(openCell(board, cell))
+      }
+      const g = $.model.snap?.game
+      if (g?.kind !== "battle") return $.model
+      if (g.phase === "play") {
+        if (g.shooter !== $.model.you || g.shots[g.me].some((s) => s.cell === cell)) return $.model
+        return $.evolve({ target: cell })
+      }
+      if (g.phase !== "place") return $.model
+      const ship = g.fleet.find((s) => shipCells(s).includes(cell))
+      if (ship) return $.evolve({ ship: $.model.ship === ship.k ? null : ship.k })
+      const chosen = g.fleet.find((s) => s.k === $.model.ship)
+      if (!chosen) return $.model
+      const { action } = placeShip(chosen.k, cell % GRID, Math.floor(cell / GRID), chosen.v)
+      return $.run(SendAction.make({ action }))
+    },
+    TappedDeck: ($) => {
+      const { sending, snap, you } = $.model
+      if (sending || snap?.game?.kind !== "uno" || !drawing(snap.game, you).may) return $.model
+      return $.evolve({ sending: true }).run(SendAction.make({ action: { t: "draw" } }))
+    },
+    WaitedLong: ($, { turn }) => $.evolve({ slow: turn }),
+    RanOutOfTime: ($, { since }) => $.evolve({ late: since }),
+    StartedStage: ($, { kind }) =>
+      kind === "none" ? $.combine(toast(words($.model.lang).no3d)) : $.model,
+    Acted: ($, { action }) =>
+      $.model.sending ? $.model : $.evolve({ sending: true, wild: null, sheet: action.t === "lobby" || action.t === "leave" ? null : $.model.sheet })
+        .run(SendAction.make({ action })),
+    ChoseGame: ($, { game }) => $.evolve({ game }),
+    OpenedSheet: ($, { sheet }) => $.evolve({ sheet }),
+    ClosedSheet: ($) => $.evolve({ sheet: null }),
+    ToggledWide: ($) => $.evolve({ wide: (w) => !w }),
+    ToggledPick: ($, { id, max }) =>
+      $.evolve({ picks: (p) => p.includes(id) ? p.filter((x) => x !== id) : [...p, id].slice(-max) }),
+    PressedCard: ($, { id, wild }) =>
+      wild ? $.evolve({ wild: id }) : $.model.sending ? $.model : $.evolve({ sending: true }).run(SendAction.make({ action: { t: "play", card: id, color: null } })),
+    OpenedStyle: ($) => {
+      const kind = $.model.snap?.game?.kind
+      return $.evolve({
+        sheet: null,
+        styling: {
+          tab: kind === "uno" ? "cards" as const : kind === "battle" ? "shots" as const : "piece" as const,
+          look: lookOf($.model.snap, $.model.you)
+        }
+      })
+    },
+    ClosedStyle: ($) => $.evolve({ styling: null }),
+    ChoseStyleTab: ($, { tab }) => $.evolve({ styling: (s) => s && { ...s, tab } }),
+    ChoseLook: ($, { look }) =>
+      $.evolve({ styling: (s) => s && { ...s, look } })
+        .run(SendAction.make({ action: { t: "style", look } }))
+        .run(RememberLook.make({ look })),
+    CancelledWild: ($) => $.evolve({ wild: null }),
+    RotatedShip: ($) => {
+      const g = $.model.snap?.game
+      const s = g?.kind === "battle" ? g.fleet.find((s) => s.k === $.model.ship) : undefined
+      return s ? $.run(SendAction.make({ action: placeShip(s.k, s.x, s.y, !s.v).action })) : $.model
+    },
+    ClosedDrink: ($, { id }) => $.evolve({ acked: (old) => Math.max(old, id) }),
+    PressedShare: ($) => $.model.snap ? $.run(ShareLink.make({ url: link($.props.origin, $.model.snap), title: words($.model.lang).title })) : $.model,
+    PressedCopy: ($) => $.model.snap ? $.run(CopyLink.make({ url: link($.props.origin, $.model.snap) })) : $.model,
+    CopiedLink: ($) => $.combine(toast(words($.model.lang).linkCopied)),
+    ExpiredToast: ($, { id }) => $.evolve({ toasts: (list) => list.filter((t) => t.id !== id) }),
+    FailedSend: ($) => $.combine(($) => $.evolve({ sending: false }), toast(words($.model.lang).noNetwork))
+  },
+  subscriptions: ({ model, props }) => [
+    !props.tv && Subscription.make("me", 0, () =>
+      Stream.fromEffect(Effect.promise(loadMe)).pipe(
+        Stream.filter((me) => me !== null),
+        Stream.map((me) => Message.LoadedMe(me))
+      )),
+    model.session !== null && Subscription.make(
+      "room",
+      [model.session.n, model.session.code, model.session.name, model.session.tv],
+      ([, code, name, tv]) =>
+        Stream.callback<NetEvent, never, Net>(Effect.fnUntraced(function*(queue) {
+          const net = yield* Net
+          yield* Effect.acquireRelease(
+            Effect.sync(() => net.open({ code, name, tv }, (event) => Queue.offerUnsafe(queue, event))),
+            (close) => Effect.sync(close)
+          )
+        })).pipe(Stream.map((event) => {
+          switch (event.t) {
+            case "welcome":
+              return Message.Welcomed({ code: event.code, you: event.you })
+            case "state":
+              return Message.ReceivedState({ snap: event.s })
+            case "mods":
+              return Message.ReceivedMods({ mods: event.mods })
+            case "error":
+              return Message.Refused({ message: event.message, fatal: event.fatal })
+            default:
+              return Message.LostConnection()
+          }
+        }))
+    ),
+    model.snap !== null && model.snap.host === model.you && model.snap.game !== null && model.snap.game.phase !== "over" &&
+    Subscription.make("slow", turnKey(model.snap), (turn) =>
+      Stream.fromEffect(Effect.as(Effect.sleep("40 seconds"), Message.WaitedLong({ turn })))),
+    // Everyone waits the same moment before they may say that someone forgot UNO.
+    model.snap?.game?.kind === "uno" && model.snap.game.exposed !== null && Subscription.make("grace", model.snap.game.since, (since) =>
+      Stream.fromEffect(Effect.as(Effect.sleep(UNO_GRACE), Message.RanOutOfTime({ since })))),
+    // If the 3D can't tell when the dice stopped, such as in a hidden tab, go on without it.
+    !settledYet(model) && Subscription.make("settle", rollOf(model.snap), (n) =>
+      Stream.fromEffect(Effect.as(Effect.sleep("6 seconds"), Message.Settled({ n }))))
+  ],
+  view
+})
+
+export const App = AppNoDeps.pipe(
+  Component.provide(SendAction.layer),
+  Component.provide(Net.layer)
+)

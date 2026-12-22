@@ -1,0 +1,27 @@
+#!/bin/sh
+# Giochi di Capodanno in the terminal.
+#   curl -fsSL https://giochi.oddofrancesco.com/cli | sh
+# Puts one file in ~/.local/bin. To remove it: rm ~/.local/bin/giochi
+set -eu
+SITE="${GIOCHI_SERVER:-https://giochi.oddofrancesco.com}"
+DIR="${GIOCHI_BIN:-$HOME/.local/bin}"
+
+case "${LC_ALL:-${LANG:-}}" in it*) IT=1 ;; *) IT= ;; esac
+say() { if [ -n "$IT" ]; then echo "$1"; else echo "$2"; fi; }
+
+if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'Number(process.versions.node.split(".")[0])')" -lt 22 ]; then
+  say "Serve Node 22 o più recente: https://nodejs.org" "You need Node 22 or newer: https://nodejs.org" >&2
+  exit 1
+fi
+mkdir -p "$DIR"
+TMP=$(mktemp "$DIR/.giochi.XXXXXX")
+trap 'rm -f "$TMP"' EXIT
+curl -fsSL "$SITE/giochi.cjs" -o "$TMP"
+# Never leaves half a download, or somebody's error page, in its place.
+[ "$(head -c 19 "$TMP")" = "#!/usr/bin/env node" ] || { say "Il download non è riuscito, riprova." "The download didn't work, try again." >&2; exit 1; }
+chmod 755 "$TMP"
+mv "$TMP" "$DIR/giochi"
+case ":$PATH:" in
+  *":$DIR:"*) say "Fatto. Scrivi: giochi" "Done. Type: giochi" ;;
+  *) say "Fatto. Scrivi: $DIR/giochi" "Done. Type: $DIR/giochi" ;;
+esac
