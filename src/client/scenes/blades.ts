@@ -111,6 +111,8 @@ export class BladesScene implements Scene {
   private told = 0
   private hud: Hud = NO_HUD
   private crowd: Crowd
+  /** On the side of the camera: they only come into the picture once it turns around for the winner. */
+  private guests: Crowd
   private music: Music | null = null
   private eye: Vec3 = [0, 3, 8]
   /** Until then the screen stays with the duel that just ended. What came meanwhile waits here. */
@@ -150,6 +152,7 @@ export class BladesScene implements Scene {
       ])
     ]
     this.crowd = this.people(false)
+    this.guests = this.people(false, true)
     this.unlisten = live.listen((m) => this.hear(m))
     this.unwatch = sensors.watch(() => this.feel())
     if (stage.rich) this.refit()
@@ -171,6 +174,7 @@ export class BladesScene implements Scene {
       ], true)
     ]
     this.crowd = this.people(true)
+    this.guests = this.people(true, true)
     this.sparks.fine = true
     for (const f of [this.near, this.far]) {
       f.eyes.rich = true
@@ -187,9 +191,9 @@ export class BladesScene implements Scene {
   }
 
   /** On the far side only, where neither camera has them in the way. */
-  private people(rich: boolean) {
-    return new Crowd(Array.from({ length: 11 }, (_, i) => {
-      const a = (142 + i * 18.2) / 180 * Math.PI, far = 6.7 + (i % 2) * 1.1
+  private people(rich: boolean, near = false) {
+    return new Crowd(Array.from({ length: near ? 9 : 11 }, (_, i) => {
+      const a = (near ? -18 + i * 19.5 : 142 + i * 18.2) / 180 * Math.PI, far = 6.7 + (i % 2) * 1.1
       const at: Vec3 = [Math.cos(a) * far, -1.1 + (i % 2) * 0.9, Math.sin(a) * far]
       const inward = normalize([-at[0], 0, -at[2]])
       return { at, q: fromAxes(cross(inward, [0, 1, 0]), [0, 1, 0], scale(inward, -1)) }
@@ -620,7 +624,8 @@ export class BladesScene implements Scene {
       }
       f.brace = Math.max(0, f.brace - dt)
       f.backing += (-f.back * 60 - f.backing * 9) * dt
-      f.back = clamp(f.back + f.backing * dt, -0.4, 1.5)
+      // The near one stays in the picture.
+      f.back = clamp(f.back + f.backing * dt, -0.4, f === near && this.hero !== null ? 0.75 : 1.4)
       f.cross = Math.max(0, f.cross - dt)
       // A hand is never quite still.
       const sway = qmul(rotZ(Math.sin(this.time * 2.1 + (f === near ? 0 : 1.7)) * 0.035), rotX(Math.sin(this.time * 1.6 + (f === near ? 0.8 : 0)) * 0.03))
@@ -680,6 +685,7 @@ export class BladesScene implements Scene {
       this.partyAt = now + 850
       for (const x of [-2.6, 2.6]) this.sparks.confetti([x, 0.3, 0], [0, 1, 0], 24, 9)
       this.crowd.cheer(0.9)
+      this.guests.cheer(1.2)
     }
     this.jolt = Math.max(0, this.jolt - real)
     for (const r of this.rings) {
@@ -691,6 +697,7 @@ export class BladesScene implements Scene {
       r.it.c[3] = Math.min(1, 2.2 * (1 - k)) * (r.kind === "hit" ? 0.85 : 0.97)
     }
     this.crowd.step(dt, this.clock, this.eye, this.stage.detail * 1.2)
+    if (g.phase === "over") this.guests.step(dt, this.clock, this.eye, this.stage.detail * 1.2)
     this.sparks.step(dt)
     const hold = g.phase === "over" && (now < this.until || this.won < 0.7)
     const hud: Hud = { ...NO_HUD, hold, big: now < this.said.until ? this.said.text : "" }
@@ -721,9 +728,10 @@ export class BladesScene implements Scene {
     if (g?.phase === "over" && !held) {
       // Around the winner, from behind to the front, then slowly from side to side.
       this.won += seconds
-      const behind = this.hero !== null && g.winner === this.far.id ? Math.PI : 0
+      // Whoever was opposite already looks at the camera: then it only comes closer.
+      const round = g.winner === this.far.id && this.hero !== null ? -0.34 : Math.PI - 0.75
       const k = clamp(this.won / 0.95, 0, 1)
-      const a = 0.42 + behind + (k * k * (3 - 2 * k)) * (Math.PI - 0.75) + (this.stage.calm ? 0 : Math.sin(Math.max(0, this.won - 0.95) * 0.5) * 0.5)
+      const a = 0.42 + (k * k * (3 - 2 * k)) * round + (this.stage.calm ? 0 : Math.sin(Math.max(0, this.won - 0.95) * 0.5) * 0.5)
       return film([Math.sin(a) * 6.6, 2.7, Math.cos(a) * 6.6], [0, 1.95, 0], tall ? 1 : 0.8, 20)
     }
     this.won = 0
@@ -749,6 +757,8 @@ export class BladesScene implements Scene {
     if (!g || !this.args) return []
     const out = [...this.fixed, ...this.crowd.items]
     const party = g.phase === "over" && performance.now() >= this.until
+    // Once the camera is past them.
+    if (party && this.won > 0.5) out.push(...this.guests.items)
     const fly = [this.near, this.far] as const
     fly.forEach((f, side) => {
       if (f.id === "") return
@@ -775,7 +785,7 @@ export class BladesScene implements Scene {
       const beat = f.squash + breath + (s ? tallness(s) - 1 : 0)
       const size: Vec3 = [2.5 * (1 - beat * 0.6), 2.5 * (1 + beat), 2.5 * (1 - beat * 0.6)]
       // Everyone leans towards the fight, and back when it hurts.
-      const forward = f.fly > 0 ? f.fly * 9 : push * 0.62 + f.back * 0.3 - (s ? 0.12 + Math.max(0, step) * 0.26 : f.brace > 0 ? 0.2 : f.fast ? 0.2 : 0.06)
+      const forward = f.fly > 0 ? f.fly * 9 : push * (side === 0 && this.hero !== null ? 0.4 : 0.6) + f.back * 0.26 - (s ? 0.12 + Math.max(0, step) * 0.26 : f.brace > 0 ? 0.2 : f.fast ? 0.2 : 0.06)
       const pose = qmul(around, qmul(qmul(rotX(forward), rotY(s ? twist(s) : b[0] * -0.22)), [0, 0, Math.sin(-lean / 2), Math.cos(-lean / 2)]))
       f.piece.p = add(base, [0, 0.05, 0])
       f.piece.q = qmul(pose, rotY(faceYaw(f.kind)))

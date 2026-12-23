@@ -96,4 +96,4 @@ export const isBrave = () => "brave" in navigator
 /** On Android, Chrome is always there and always hears the phone. This says when we aren't in it. */
 export const notChrome = () => /Android/.test(userAgent) && (isBrave() || /SamsungBrowser|OPR\/|EdgA|Firefox|DuckDuckGo|; wv\)/.test(userAgent))
 /** Opens a page of this site in Chrome from another browser. */
-export const inChrome = (path: string) => `intent://${location.host}${path}#Intent;scheme=https;package=com.android.chrome;end`
+export const inChrome = (path: string) => `intent://${location.host}${path}#Intent;scheme=${location.protocol.slice(0, -1)};package=com.android.chrome;end`
