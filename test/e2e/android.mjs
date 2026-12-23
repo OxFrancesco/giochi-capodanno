@@ -8,7 +8,6 @@ import { words } from "../../src/shared/i18n.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 const [, , browser, out] = process.argv
 const base = "http://localhost:3000", w = words("en")
-const APP = browser === "brave" ? "com.brave.browser" : "com.android.chrome"
 mkdirSync(out, { recursive: true })
 const adb = (...a) => execFileSync("adb", a, { maxBuffer: 1 << 28 }), sh = (c) => adb("shell", c).toString()
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -17,9 +16,22 @@ const problems = []
 const check = (what, ok) => (console.log(ok ? "ok  " : "FAIL", what), ok || problems.push(what), ok)
 let pictures = 0
 const shoot = (name) => writeFileSync(`${out}/${String(pictures++).padStart(2, "0")}-${browser}-${name}.png`, adb("exec-out", "screencap", "-p"))
-/** What pulls on the phone, along its own x (right), y (top) and z (screen). */
-const hold = (x, y, z) => adb("emu", "sensor", "set", "acceleration", `${x.toFixed(2)}:${y.toFixed(2)}:${z.toFixed(2)}`)
+const APP = browser === "brave" ? sh("pm list packages").match(/package:(\S*brave\S*)/)?.[1] : "com.android.chrome"
 const G = 9.81, deg = Math.PI / 180
+const sensor = (name, ...v) => adb("emu", "sensor", "set", name, v.map((x) => x.toFixed(3)).join(":"))
+/** How far the phone is turned against the clock, seen from its front: 0 upright, 90 with its top to the left. */
+let at = 0
+/** Turns it there like a hand does, in about a third of a second: gravity and the gyroscope say the same thing. */
+const turn = async (to) => {
+  const from = at, began = Date.now(), ms = 320
+  sensor("gyroscope", 0, 0, (to - from) * deg / (ms / 1000))
+  for (let k = 0; k < 1; await wait(12)) {
+    k = Math.min(1, (Date.now() - began) / ms)
+    at = from + (to - from) * k
+    sensor("acceleration", G * Math.sin(at * deg), G * Math.cos(at * deg), 0.05)
+  }
+  sensor("gyroscope", 0, 0, 0)
+}
 
 // A TV with a room of its own, which only listens.
 let snap = null, code = null
@@ -35,7 +47,9 @@ tv.onmessage = (e) => {
 await until(() => snap)
 
 adb("reverse", "tcp:3000", "tcp:3000")
-hold(0, G, 0)
+await turn(0)
+for (const quiet of ["global hide_error_dialogs 1", "secure immersive_mode_confirmations confirmed"]) sh(`settings put ${quiet}`)
+for (const app of [APP, "com.android.chrome"]) sh(`pm grant ${app} android.permission.POST_NOTIFICATIONS || true`)
 const go = (app) => sh(`am start -a android.intent.action.VIEW -d '${base}/${code}' ${app}`)
 sh(`am set-debug-app --persistent ${APP}`)
 sh("echo '_ --disable-fre --no-default-browser-check --no-first-run --enable-unsafe-swiftshader --ignore-gpu-blocklist' > /data/local/tmp/chrome-command-line")
@@ -83,16 +97,16 @@ if (browser === "brave") {
   }
   await choose("kart")
   /** On its side with the top to the left, turned like a wheel by this many degrees to the right. */
-  const wheel = (a) => hold(G * Math.cos(a * deg), G * Math.sin(a * deg), 0)
+  const wheel = (a) => turn(90 - a)
   await page.getByRole("button", { name: w.imReady }).click()
-  wheel(0)
+  await wheel(0)
   await until(() => snap.game.phase === "race")
   await wait(1200)
   shoot("kart-start")
   await wait(snap.game.startsIn + 1500)
   const steer = async (a) => {
-    wheel(a)
-    await wait(2200)
+    await wheel(a)
+    await wait(900)
     const s = live.get(me)?.[6] ?? null
     shoot(`kart-turned-${a}`)
     return s
@@ -105,28 +119,37 @@ if (browser === "brave") {
   check(`the picture lies on its side (${await page.evaluate(() => `${innerWidth}x${innerHeight} turn ${document.documentElement.dataset.turn ?? "none"} angle ${screen.orientation.angle}`)})`,
     await page.evaluate(() => innerWidth > innerHeight || document.documentElement.dataset.turn !== undefined))
   const before = live.get(me)[0]
-  wheel(0)
+  await wheel(0)
   await wait(2500)
   check("the kart drives", live.get(me)[0] > before + 10)
 
   await page.getByRole("button", { name: w.players, exact: true }).click()
   await page.getByRole("button", { name: w.changeGame }).click()
   await until(() => snap.game === null)
-  hold(0, G, 0)
+  await turn(0)
   await wait(1500)
   await choose("blades")
   await page.getByRole("button", { name: w.imReady }).click()
   await until(() => snap.game.phase === "fight")
   await wait(1500)
+  await page.evaluate(() => addEventListener("deviceorientation", (e) => (window.last = [e.alpha, e.beta, e.gamma].map((v) => Math.round(v)))))
   const upright = [...live.get(me)]
   shoot("blades-upright")
-  hold(-G, 0, 0)
-  await wait(2500)
+  await turn(-90)
+  await wait(900)
   const side = [...live.get(me)]
   shoot("blades-side")
   const same = Math.abs([0, 1, 2, 3].reduce((sum, i) => sum + upright[i] * side[i], 0))
+  console.log("the browser says", JSON.stringify(await page.evaluate(() => window.last)), "from", JSON.stringify(upright), "to", JSON.stringify(side))
   console.log("the blade turned by", Math.round(2 * Math.acos(Math.min(1, same)) / deg), "degrees")
   check("laying the phone on its side lays the blade down", same < 0.85)
+  // A cut: the fastest thing a hand does.
+  let swings = 0
+  tv.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.t === "event" && m.by === me && m.e[0] === "swing") swings++ })
+  await until(() => snap.game.duels[0].startsIn < 100, 9000)
+  for (const to of [0, -100, 0, -100]) await turn(to), await wait(900)
+  shoot("blades-cut")
+  check(`quick turns are cuts, ${swings} of 4`, swings >= 2)
 }
 sh("pkill -INT screenrecord || true")
 film.kill()
