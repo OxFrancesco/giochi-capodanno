@@ -9,9 +9,9 @@ export interface Swing {
 }
 
 /** Radians a second: about a wrist flick. Turning the phone slowly to block never gets there. */
-const FAST = 7.5
+const FAST = 6.5
 /** And it must go this far, so a shaky hand isn't an attack. */
-const FAR = 0.6
+const FAR = 0.55
 const REST = 520
 
 /** Finds swings in where the blade points, reading after reading. */

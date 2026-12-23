@@ -196,6 +196,8 @@ export class Stage {
   private own: ReadonlyArray<Shape> = []
   /** Picture sizes to try, from sharp to fast, and how long the last pictures took. */
   private level = 0
+  /** `?quality=5` keeps that one, for films and pictures. */
+  private fixed = false
   private slow = { since: 0, count: 0 }
   private party: Party | null = null
   /** Whether the scene may use the models of the workshop, named `m:...`. */
@@ -208,7 +210,9 @@ export class Stage {
     this.atlas = new Atlas(memory <= 3 ? 1 : args.tv || innerWidth > DESKTOP ? 2 : 1.5)
     try {
       // It already found out what this device can do.
-      this.level = clamp(Number(localStorage.getItem(PACE)) || 0, 0, LEVELS.length - 1)
+      const asked = new URLSearchParams(location.search).get("quality")
+      this.fixed = asked !== null
+      this.level = clamp(Number(asked ?? localStorage.getItem(PACE)) || 0, 0, LEVELS.length - 1)
     } catch { /* it finds out again */ }
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(canvas)
@@ -475,7 +479,7 @@ export class Stage {
     this.canvas.dataset.pace = `${each.toFixed(1)} ms, ${(this.work / slow.count).toFixed(1)} of it ours, level ${this.level}`
     slow.count = this.work = 0
     // A page that was hidden for a while isn't a slow phone, and neither is one that is still unpacking the models.
-    if (each < 20.5 || each > 400 || this.level >= LEVELS.length - 1 || now < this.settling) return
+    if (this.fixed || each < 20.5 || each > 400 || this.level >= LEVELS.length - 1 || now < this.settling) return
     const was = this.ratio()
     this.level = Math.min(LEVELS.length - 1, this.level + (each > 36 ? 2 : 1))
     // Steps that change nothing on this screen aren't worth half a second each.

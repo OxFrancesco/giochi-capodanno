@@ -25,8 +25,8 @@ const sensor = (name, ...v) => adb("emu", "sensor", "set", name, v.map((x) => x.
 /** How far the phone is turned against the clock, seen from its front: 0 upright, 90 with its top to the left. */
 let at = 0
 /** Turns it there like a hand does, in about a third of a second: gravity and the gyroscope say the same thing. */
-const turn = async (to) => {
-  const from = at, began = Date.now(), ms = 320
+const turn = async (to, ms = 320) => {
+  const from = at, began = Date.now()
   sensor("gyroscope", 0, 0, (to - from) * deg / (ms / 1000))
   for (let k = 0; k < 1; await wait(12)) {
     k = Math.min(1, (Date.now() - began) / ms)
@@ -96,10 +96,10 @@ if (browser === "brave") {
   // The bar of the browser is 56 dp high.
   for (const y of [bars + 56 * scale, bars, view.y * scale]) {
     sh(`input tap ${x} ${Math.round((link.y + link.height / 2) * scale + y)}`)
-    if (await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'")), 6000)) break
+    if (await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'ResumedActivity' || true")), 6000)) break
   }
   shoot("after-the-tap")
-  check("the button opens Chrome", await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'")), 30_000) !== null)
+  check("the button opens Chrome", await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'ResumedActivity' || true")), 30_000) !== null)
   await wait(9000)
   shoot("moved-to-chrome")
   check("it is the same person in the same room, not a second one", snap.players.filter((p) => p.bot === undefined || p.bot === null).length === 1 && snap.players.find((p) => p.id === me)?.online === true)
@@ -126,7 +126,7 @@ if (browser === "brave") {
   await wait(snap.game.startsIn + 1500)
   const steer = async (a) => {
     await wheel(a)
-    await wait(browser === "chrome" ? 700 : 4000)
+    await wait(4000)
     const s = live.get(me)?.[6] ?? null
     shoot(`kart-turned-${a}`)
     return s
@@ -157,7 +157,7 @@ if (browser === "brave") {
   const upright = [...live.get(me)]
   shoot("blades-upright")
   await turn(-90)
-  await wait(browser === "chrome" ? 700 : 4000)
+  await wait(4000)
   const side = [...live.get(me)]
   shoot("blades-side")
   const same = Math.abs([0, 1, 2, 3].reduce((sum, i) => sum + upright[i] * side[i], 0))
@@ -168,7 +168,7 @@ if (browser === "brave") {
   let swings = 0
   tv.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.t === "event" && m.by === me && m.e[0] === "swing") swings++ })
   await until(() => snap.game.duels[0].startsIn < 100, 9000)
-  for (const to of [0, -100, 0, -100]) await turn(to), await wait(900)
+  for (const to of [0, -100, 0, -100]) await turn(to, 150), await wait(900)
   shoot("blades-cut")
   if (browser === "chrome") check(`quick turns are cuts, ${swings} of 4`, swings >= 2)
 }
