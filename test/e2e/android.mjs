@@ -5,6 +5,8 @@
 import { execFileSync, spawn } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
+import { bladeOf, fromAngles } from "../../src/client/motion/hands.ts"
+import { Swings } from "../../src/client/motion/swing.ts"
 import { words } from "../../src/shared/i18n.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 const [, , browser, out] = process.argv
@@ -176,7 +178,22 @@ if (browser === "brave") {
   let swings = 0
   tv.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.t === "event" && m.by === me && m.e[0] === "swing") swings++ })
   await wait(Math.max(0, snap.game.duels[0].startsIn) + 600)
-  for (const to of [0, -100, 0, -100]) await turn(to, 150), await wait(900)
+  await page.evaluate(() => {
+    window.said = []
+    addEventListener("deviceorientation", (e) => said.push([Math.round(performance.now()), e.alpha, e.beta, e.gamma]))
+  })
+  for (const to of [-100, 0, -100, 0]) await turn(to, 150), await wait(900)
+  // The same readings again, here: how fast the blade was, and how often the phone spoke.
+  const said = await page.evaluate(() => window.said), finder = new Swings()
+  let found = 0, fastest = 0
+  for (const [t, a, b, c] of said) {
+    if (finder.read(bladeOf(fromAngles(a, b, c)), t)) found++
+    fastest = Math.max(fastest, finder.speed)
+  }
+  const gaps = said.slice(1).map((x, i) => x[0] - said[i][0]).sort((a, b) => a - b)
+  console.log(`${said.length} readings, one each ${gaps[gaps.length >> 1]} ms, longest wait ${gaps.at(-1)} ms, fastest ${fastest.toFixed(1)} rad/s, cuts in them ${found}`)
+  const quick = said.findIndex((x, i) => i > 0 && Math.abs(x[3] - said[i - 1][3]) > 8)
+  console.log("around the first:", said.slice(Math.max(0, quick - 3), quick + 14).map((x) => [x[0] - said[0][0], ...x.slice(1).map((v) => Math.round(v))].join(" ")).join(" | "))
   shoot("blades-cut")
   console.log("after the cuts:", snap.game.phase, JSON.stringify(snap.game.duels[0].points))
   await turn(0)

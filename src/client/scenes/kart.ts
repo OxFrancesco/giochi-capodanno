@@ -1065,6 +1065,14 @@ export class KartScene implements Scene {
       const x = p[0] - this.eye[0], y = p[1] - this.eye[1], z = p[2] - this.eye[2]
       return x * lx + y * ly + z * lz > -big && x * x + y * y + z * z < reach * reach
     }
+    // Between the lens and the kart it follows, anything big would hide the road.
+    const mine = this.bodies.get(this.seeing)?.body.p ?? null
+    const between = (p: Vec3) => {
+      if (mine === null) return false
+      const to = sub(mine, this.eye), way = sub(p, this.eye)
+      const long = Math.hypot(...to), k = (to[0] * way[0] + to[1] * way[1] + to[2] * way[2]) / long
+      return k > 0 && k < long - 0.9 && Math.hypot(...sub(way, scale(to, k / long))) < 1.5
+    }
     for (const it of this.fixed) {
       if ((it.mesh === "m:gate" || it.mesh === "m:hoop") && !seen(it.p, 170, 8)) continue
       out.push(it)
@@ -1087,6 +1095,7 @@ export class KartScene implements Scene {
           continue
         }
         const away = Math.hypot(...sub(glass.p, this.eye))
+        if (away < 4.2) continue
         glass.mesh = away > 30 ? "m:ice.far" : "m:ice"
         drop.mesh = away > 22 ? "m:cap.far" : "m:cap"
         // The cap stands up and turns, like a coin, so its picture is seen.
@@ -1125,7 +1134,7 @@ export class KartScene implements Scene {
         const away = sub(b.body.p, this.eye)
         const far = Math.hypot(...away)
         // Right in front of the lens it would only be in the way.
-        if (id !== this.seeing && far < 3.1 && g.phase === "race") continue
+        if (id !== this.seeing && g.phase === "race" && (far < 3.1 || (far < 5 && between(b.body.p)))) continue
         if (far > 12 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] < 0) continue
         // A name reads best from a few lengths away: up close it would cover the road.
         const size = clamp((far - 4) / 5, 0, 1) * clamp(far / 11, 0.75, 2.6)
