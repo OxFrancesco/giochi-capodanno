@@ -1,0 +1,58 @@
+# A real phone for the games that are played by moving it: Google's emulator with virtual sensors, Chrome and Brave.
+# Only by hand, from the Actions tab.
+name: Android phone
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, brave]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build and serve
+        run: |
+          bun install
+          bun add --no-save playwright-core
+          bun run cli
+          npx cf build --mode test
+          (nohup npx vite preview --mode test --port 3000 --host 127.0.0.1 > preview.log 2>&1 &)
+          for i in $(seq 1 60); do curl -s -o /dev/null http://localhost:3000/ && break; sleep 0.5; done
+          curl -s -o /dev/null -w "page %{http_code}\n" http://localhost:3000/
+      - name: Get Brave
+        if: matrix.browser == 'brave'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tag=$(gh api 'repos/brave/brave-browser/releases?per_page=40' --jq '[.[] | select(.prerelease == false) | select(any(.assets[]; .name == "BraveMonox64.apk"))][0].tag_name')
+          gh release download "$tag" -R brave/brave-browser -p BraveMonox64.apk
+          ls -la *.apk
+      - name: Fast virtual machines
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: |
+            if [ -f BraveMonox64.apk ]; then adb install -r BraveMonox64.apk; fi
+            timeout 600 node test/e2e/android.mjs ${{ matrix.browser }} pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-${{ matrix.browser }}
+          path: |
+            pictures
+            preview.log

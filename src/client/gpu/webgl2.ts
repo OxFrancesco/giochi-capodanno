@@ -39,14 +39,16 @@ void main() {
   vec3 n = normalize(vn); if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(eye.xyz - world), h = normalize(v + sun.xyz);
   vec3 sky = mix(vec3(0.30, 0.29, 0.30), vec3(0.52, 0.54, 0.58), n.y * 0.5 + 0.5);
-  float gloss = pow(max(dot(n, h), 0.0), 60.0) * vk.y * (0.25 + lightOn * 1.5);
+  float gloss = pow(max(dot(n, h), 0.0), 60.0) * max(vk.y, 0.0) * (0.25 + lightOn * 1.5);
   vec3 color = base * (sky + vec3(1.12, 1.06, 0.98) * max(dot(n, sun.xyz), 0.0) * lightOn) * 0.9 + gloss + base * vk.z;
   if (vk.y > 2.5) {
     float up = reflect(-v, n).y;
     float room = 0.34 + 1.35 * smoothstep(0.0, 0.22, up) * (1.0 - 0.72 * smoothstep(0.35, 0.75, up));
     color = base * room * (0.55 + 0.45 * lightOn) + gloss * 0.6;
   }
-  if (vc.a < 1.0 && vk.x == 0.0) {
+  if (vk.y < -0.5) {
+    if (vk.y > -1.5) alpha *= pow(abs(dot(n, v)), 2.0); else color = base * (1.0 + vk.z);
+  } else if (vc.a < 1.0 && vk.x == 0.0) {
     float rim = pow(1.0 - abs(dot(n, v)), 2.5);
     alpha = min(1.0, alpha + rim * 0.55 + gloss); color += base * rim * 0.5;
   }
@@ -170,18 +172,24 @@ export const create = (
       gl.depthMask(true)
       gl.clear(gl.DEPTH_BUFFER_BIT)
       gl.disable(gl.CULL_FACE)
-      gl.enable(gl.POLYGON_OFFSET_FILL)
-      gl.polygonOffset(2, 2)
-      gl.useProgram(dark)
-      gl.uniformMatrix4fv(at(dark, "light"), false, f.light)
-      run(f.solid, true)
-      gl.disable(gl.POLYGON_OFFSET_FILL)
+      if (f.shadows) {
+        gl.enable(gl.POLYGON_OFFSET_FILL)
+        gl.polygonOffset(2, 2)
+        gl.useProgram(dark)
+        gl.uniformMatrix4fv(at(dark, "light"), false, f.light)
+        run(f.solid, true)
+        gl.disable(gl.POLYGON_OFFSET_FILL)
+      }
 
-      if (f.rich && rich) return rich.draw(f, atlas, canvas.width, canvas.height, run)
+      if (f.rich && rich) return rich.draw(f, atlas, f.rect ?? [0, 0, canvas.width, canvas.height], run)
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-      gl.viewport(0, 0, canvas.width, canvas.height)
+      const [left, bottom, wide, high] = f.rect ?? [0, 0, canvas.width, canvas.height]
+      gl.viewport(left, bottom, wide, high)
+      gl.enable(gl.SCISSOR_TEST)
+      gl.scissor(left, bottom, wide, high)
       gl.clearColor(f.sky[0] ** (1 / 2.2), f.sky[1] ** (1 / 2.2), f.sky[2] ** (1 / 2.2), 1)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      gl.disable(gl.SCISSOR_TEST)
       gl.useProgram(main)
       gl.uniformMatrix4fv(at(main, "camera"), false, f.camera)
       gl.uniformMatrix4fv(at(main, "light"), false, f.light)

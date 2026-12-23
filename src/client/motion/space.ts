@@ -1,6 +1,6 @@
 import type { Shape } from "../gpu/pieces.ts"
 import type { Atlas } from "../gpu/atlas.ts"
-import { item, type Item } from "../gpu/frame.ts"
+import { item, type Item, SMOKE } from "../gpu/frame.ts"
 import { add, cross, fromAxes, normalize, qmul, rgb, rotX, rotY, scale, type Vec3 } from "../gpu/math.ts"
 import { HALF, type Planet, type Track } from "./track.ts"
 
@@ -263,6 +263,10 @@ export interface Bit {
   readonly grow?: number
   readonly clear?: number
   readonly glow?: number
+  /** Thin at its edges, instead of a bubble. */
+  readonly smoke?: boolean
+  /** A streak along its way, this many seconds long, instead of a dot. */
+  readonly streak?: number
 }
 const PAPER = ["#ff5fa2", "#ffd23f", "#2ec4b6", "#7a5cff", "#ff7a3d", "#f7f4ee"]
 
@@ -278,7 +282,7 @@ export class Sparks {
     const size = bit.size * (this.fine && mesh === "ball" && bit.grow === undefined ? 0.6 : 1)
     bit = { ...bit, size }
     this.bits.push({
-      it: item(mesh, { p, s: [size, size, size], c: [...rgb(color), clear], glow, shine: mesh === "cube" ? 0.3 : 0, shadow: false }),
+      it: item(mesh === "cube" ? mesh : bit.streak !== undefined ? "needle" : "mote", { p, s: [size, size, size], c: [...rgb(color), clear], glow, shine: mesh === "cube" ? 0.3 : bit.smoke ? SMOKE : 0, shadow: false }),
       bit,
       v: bit.v,
       left: bit.life,
@@ -290,7 +294,7 @@ export class Sparks {
   burst(p: Vec3, color: string, count: number, fast: number, size: number, life = 0.55, pull?: Vec3) {
     for (let i = 0; i < count; i++) {
       const dir = normalize([Math.random() - 0.5, Math.random() - 0.35, Math.random() - 0.5])
-      this.add({ p, v: scale(dir, fast * (0.5 + Math.random())), color: Math.random() < 0.3 ? "#ffffff" : color, size: size * (0.6 + Math.random() * 0.7), life: life * (0.6 + Math.random() * 0.6), ...(pull ? { pull } : {}) })
+      this.add({ p, v: scale(dir, fast * (0.5 + Math.random())), color: Math.random() < 0.3 ? "#ffffff" : color, size: size * (0.6 + Math.random() * 0.7), streak: 0.045, life: life * (0.6 + Math.random() * 0.6), ...(pull ? { pull } : {}) })
     }
   }
 
@@ -315,6 +319,12 @@ export class Sparks {
       if (mesh === "cube") {
         b.it.s = [s, s * 0.12, s * 0.7]
         b.it.q = qmul(rotY(b.spin + b.left * 5), rotX(b.spin * 2 + b.left * 9))
+      } else if (b.bit.streak !== undefined) {
+        const fast = Math.hypot(...b.v) || 1
+        const along = scale(b.v, 1 / fast)
+        const side = normalize(cross(along, Math.abs(along[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]))
+        b.it.q = fromAxes(side, along, cross(side, along))
+        b.it.s = [s * 0.42, Math.max(s, fast * b.bit.streak * Math.min(1, k * 2)), s * 0.42]
       } else b.it.s = [s, s, s]
       if (grow !== undefined) b.it.c[3] = Math.min(0.98, (b.bit.clear ?? 0.5) * k)
     }

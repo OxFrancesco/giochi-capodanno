@@ -19,6 +19,13 @@ interface Held {
 const held: Held = { q: [0, 0, 0, 1], up: [0, 1, 0], at: 0 }
 let state: Motion = "off"
 const watchers = new Set<() => void>()
+const askers = new Set<(state: Motion) => void>()
+
+const become = (next: Motion) => {
+  if (state === next) return
+  state = next
+  for (const tell of askers) tell(next)
+}
 
 const onOrientation = (e: DeviceOrientationEvent) => {
   // A blocked browser sends one empty event, or zeros for ever.
@@ -26,14 +33,17 @@ const onOrientation = (e: DeviceOrientationEvent) => {
   held.q = fromAngles(e.alpha ?? 0, e.beta, e.gamma)
   held.up = turned(back(held.q), [0, 1, 0])
   held.at = performance.now()
-  if (state !== "on") {
-    state = "on"
-    for (const watch of watchers) watch()
-  }
+  become("on")
   for (const watch of watchers) watch()
 }
 
 type Asks = { requestPermission?: () => Promise<"granted" | "denied"> }
+const events = () => (globalThis as { DeviceOrientationEvent?: Asks }).DeviceOrientationEvent
+
+/** Until the first reading, or a second and a half without one. It can still come later: a browser may be asking. */
+const silence = async () => {
+  for (let i = 0; i < 15 && state !== "on"; i++) await new Promise((done) => setTimeout(done, 100))
+}
 
 export const sensors = {
   held,
@@ -45,28 +55,45 @@ export const sensors = {
     watchers.add(run)
     return () => void watchers.delete(run)
   },
-  /** Must be called from a tap. Says whether the phone moves the game, after waiting for the first reading. */
+  /** Runs when the phone starts to be heard, or turns out not to be, now or later. */
+  changes: (run: (state: Motion) => void) => {
+    askers.add(run)
+    return () => void askers.delete(run)
+  },
+  /**
+   * Listens without asking, so people know before they play. Most phones just answer. Some want a tap first: then it goes
+   * back to `off`, and a button asks.
+   */
+  probe: async () => {
+    if (state !== "off") return
+    become("asking")
+    addEventListener("deviceorientation", onOrientation)
+    await silence()
+    if ((state as Motion) !== "asking") return
+    become(events()?.requestPermission !== undefined && !isBrave() ? "off" : "none")
+  },
+  /** On an iPhone it must be called from a tap. Says whether the phone moves the game, after waiting for the first reading. */
   ask: async (): Promise<Motion> => {
     if (state === "on" && performance.now() - held.at < 1000) return state
-    state = "asking"
+    become("asking")
     try {
-      const asks = (globalThis as { DeviceOrientationEvent?: Asks }).DeviceOrientationEvent
-      if (asks === undefined) return state = "none"
-      if (asks.requestPermission && await asks.requestPermission() !== "granted") return state = "none"
+      const asks = events()
+      if (asks === undefined) return become("none"), state
+      if (asks.requestPermission && await asks.requestPermission() !== "granted") return become("none"), state
     } catch {
-      return state = "none"
+      return become("none"), state
     }
     removeEventListener("deviceorientation", onOrientation)
     addEventListener("deviceorientation", onOrientation)
-    // A browser may be showing its own question, so the answer can also come later.
-    for (let i = 0; i < 15 && (state as Motion) !== "on"; i++) await new Promise((done) => setTimeout(done, 100))
-    if ((state as Motion) !== "on") state = "none"
+    await silence()
+    if ((state as Motion) !== "on") become("none")
     return state
-  },
-  stop: () => {
-    removeEventListener("deviceorientation", onOrientation)
-    if (state === "on") state = "off"
   }
 }
 
+const { userAgent } = navigator
 export const isBrave = () => "brave" in navigator
+/** On Android, Chrome is always there and always hears the phone. This says when we aren't in it. */
+export const notChrome = () => /Android/.test(userAgent) && (isBrave() || /SamsungBrowser|OPR\/|EdgA|Firefox|DuckDuckGo|; wv\)/.test(userAgent))
+/** Opens a page of this site in Chrome from another browser. */
+export const inChrome = (path: string) => `intent://${location.host}${path}#Intent;scheme=https;package=com.android.chrome;end`

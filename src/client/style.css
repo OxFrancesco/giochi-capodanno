@@ -1011,6 +1011,13 @@ dialog::backdrop {
     text-decoration: none;
   }
 }
+.notice {
+  display: grid;
+  gap: 0.75rem;
+}
+a.btn {
+  text-decoration: none;
+}
 .tv-invite {
   position: absolute;
   right: 1.5rem;
@@ -1109,15 +1116,140 @@ dialog::backdrop {
 }
 .tv .map {
   top: auto;
-  right: 12.5rem;
+  right: 1.5rem;
   bottom: 1.5rem;
   width: 12rem;
   height: 12rem;
 }
+/* Several karts on one TV: the map goes where the pictures meet, or in the corner nobody uses. */
+.split-2 .map,
+.split-4 .map {
+  right: 50%;
+  margin-right: -6rem;
+}
+.split-4 .map {
+  bottom: 50%;
+  margin-bottom: -6rem;
+}
+.split-3 .map {
+  right: 25%;
+  bottom: 25%;
+  width: 20rem;
+  height: 20rem;
+  margin: 0 -10rem -10rem 0;
+}
+.view {
+  position: absolute;
+  left: 1.5rem;
+  bottom: 1.25rem;
+  display: grid;
+  gap: 0.125rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+  text-shadow: 0 1px 12px rgb(0 0 0 / 0.85);
+}
+.view span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.view strong {
+  font-size: 3.5rem;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  transform-origin: 0 100%;
+  animation: pop 320ms var(--ease-out);
+}
+:is(.split-2, .split-4) .view:nth-of-type(even),
+.split-3 .view:nth-of-type(2) {
+  left: calc(50% + 1.5rem);
+}
+:is(.split-3, .split-4) .view:nth-of-type(-n + 2) {
+  bottom: calc(50% + 1.25rem);
+}
+:is(.split-2, .split-3, .split-4)::before,
+:is(.split-3, .split-4)::after {
+  content: "";
+  position: absolute;
+  background: #000;
+}
+:is(.split-2, .split-3, .split-4)::before {
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 2px);
+  width: 4px;
+}
+:is(.split-3, .split-4)::after {
+  left: 0;
+  right: 0;
+  top: calc(50% - 2px);
+  height: 4px;
+}
+/* The wheel, seen from above: the dot goes where the kart is told to go. */
+.wheel {
+  position: absolute;
+  left: 50%;
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  width: 6.5rem;
+  height: 0.625rem;
+  margin-left: -3.25rem;
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.45);
+}
+.wheel::before {
+  content: "";
+  position: absolute;
+  left: calc(50% - 1px);
+  top: 0;
+  width: 2px;
+  height: 100%;
+  background: rgb(255 255 255 / 0.4);
+}
+.wheel i {
+  position: absolute;
+  left: calc(50% - 0.5625rem);
+  top: -0.25rem;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 999px;
+  background: var(--foreground);
+}
+.drift {
+  position: absolute;
+  right: calc(1.25rem + env(safe-area-inset-right, 0px));
+  bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+  display: grid;
+  place-items: center;
+  width: 7rem;
+  height: 7rem;
+  border: 2px solid rgb(255 255 255 / 0.4);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.25);
+  font-size: 1rem;
+  font-weight: 700;
+  transition: transform 90ms var(--ease-out), background 120ms;
+}
+.drift.on {
+  background: rgb(255 255 255 / 0.28);
+  transform: scale(0.94);
+}
+.drift.worth-1 {
+  border-color: #5fd4ff;
+  background: rgb(95 212 255 / 0.45);
+}
+.drift.worth-2 {
+  border-color: #ffc53d;
+  background: rgb(255 197 61 / 0.5);
+}
+.drift.worth-3 {
+  border-color: #ff4f9a;
+  background: rgb(255 79 154 / 0.55);
+}
 .warn {
   position: absolute;
   left: 50%;
-  bottom: 1rem;
+  bottom: 3rem;
   display: grid;
   place-items: center;
   width: 3.5rem;
@@ -1143,7 +1275,9 @@ dialog::backdrop {
 }
 .slot {
   position: absolute;
-  right: calc(1.25rem + env(safe-area-inset-right, 0px));
+  left: calc(1.25rem + env(safe-area-inset-left, 0px));
+  pointer-events: auto;
+  touch-action: none;
   bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
   display: grid;
   align-content: center;
@@ -1158,6 +1292,11 @@ dialog::backdrop {
   font-weight: 500;
   line-height: 1.2;
   text-align: center;
+}
+/* A thumb steers on the left, so it moves to the other side. */
+.touch .slot {
+  left: auto;
+  right: calc(9.25rem + env(safe-area-inset-right, 0px));
 }
 .slot.full {
   border: 0;
@@ -1186,8 +1325,8 @@ dialog::backdrop {
 }
 .order {
   position: absolute;
-  left: 1.25rem;
-  top: 4rem;
+  left: 1.5rem;
+  top: 1.25rem;
   display: grid;
   gap: 0.25rem;
   padding: 0;
@@ -1222,17 +1361,49 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
+.dock.versus {
+  top: calc(3.75rem + env(safe-area-inset-top, 0px));
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0 1rem;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  text-align: center;
+  text-shadow: 0 1px 10px rgb(0 0 0 / 0.8);
+  pointer-events: none;
+}
+.tv .dock.versus:not(.dock-lobby) {
+  top: 1.25rem;
+  left: 0;
+  right: 0;
+  bottom: auto;
+  z-index: 2;
+  width: auto;
+  max-width: none;
+  padding: 0 1.5rem;
+}
 .score {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 1.25rem;
+  width: min(100%, 44rem);
+  margin: 0 auto;
+}
+.round {
+  font-size: 0.875rem;
 }
 .side {
   display: grid;
   gap: 0.375rem;
   min-width: 0;
 }
-.side:last-child {
+.side:first-child {
   justify-items: end;
 }
 .side .name {
@@ -1240,18 +1411,21 @@ dialog::backdrop {
   align-items: center;
   gap: 0.5rem;
   min-width: 0;
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-size: 1.0625rem;
+  font-weight: 700;
+}
+.tv .side .name {
+  font-size: 1.5rem;
 }
 .hits {
   display: flex;
   gap: 0.375rem;
 }
 .pip {
-  width: 1.25rem;
-  height: 0.5rem;
+  width: 1.75rem;
+  height: 0.625rem;
   border-radius: 999px;
-  background: var(--input);
+  background: rgb(0 0 0 / 0.5);
 }
 .pip.on {
   background: var(--primary);

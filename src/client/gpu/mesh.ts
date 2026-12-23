@@ -163,6 +163,9 @@ const SHAPES = {
     [0.16, 2.37], [0.16, 2.46], [0.13, 2.48], [0, 2.48]
   ], 28),
   ball: sphere,
+  // Sparks and smoke: there are hundreds of them, so they have hardly any sides.
+  mote: lathe([[0, -0.5], [0.35, -0.35], [0.5, 0], [0.35, 0.35], [0, 0.5]], 8),
+  needle: lathe([[0, -0.5], [0.5, 0.1], [0, 0.5]], 4),
   // What fills a cup, a little inside its walls.
   drink: lathe([[0, 0.06], [0.226, 0.06], [0.226, 0.06], [0.28, 0.45], [0.28, 0.45], [0, 0.45]], 24),
   // Planets, seen from close by.

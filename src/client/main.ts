@@ -25,6 +25,14 @@ if (signin !== null) {
   history.replaceState(null, "", `${location.pathname}${search.size > 0 ? `?${search}` : ""}`)
 }
 
+// Someone went on from another browser of the same phone, with the seat they had.
+const seat = search.get("seat")
+if (seat !== null) {
+  if (code !== "" && /^[0-9a-f-]{36}$/.test(seat)) memory.set(code, seat)
+  search.delete("seat")
+  history.replaceState(null, "", `${location.pathname}${search.size > 0 ? `?${search}` : ""}`)
+}
+
 const music = memory.get("music")
 if (music !== null) tunes.on = music === "1"
 

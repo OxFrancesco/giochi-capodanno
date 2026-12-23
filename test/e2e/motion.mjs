@@ -5,6 +5,7 @@
 import { mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
 import { words } from "../../src/shared/i18n.ts"
+import { spotAt, trackOf } from "../../src/client/motion/track.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 const [, , base, game, count, seconds = "150"] = process.argv
 const n = Number(count)
@@ -105,6 +106,15 @@ if (game === "kart") {
 }
 await shoot(`${game}-lobby`)
 await host.getByRole("button", { name: w.start(n + bots) }).click()
+// Without motion each phone says why, and lets them play with a thumb.
+if (TOUCH) {
+  for (const p of phones) {
+    const ask = p.page.getByRole("button", { name: w.turnOn }), thumb = p.page.getByRole("button", { name: w.withThumb })
+    await ask.or(thumb).waitFor()
+    if (await ask.isVisible()) await ask.click()
+    await thumb.click()
+  }
+}
 await host.getByRole("button", { name: w.imReady }).waitFor()
 // The pictures are of the detailed models, once every phone has them.
 if (SHOTS) for (const p of [...phones.map((p) => p.page), ...(screen ? [screen] : [])]) await p.waitForFunction(() => document.querySelector("canvas").dataset.rich === "1", null, { timeout: 60_000 })
@@ -131,9 +141,13 @@ if (game === "kart") {
     await Promise.all(phones.map(async (p, k) => {
       const at = seen.spots.get(p.id)
       if (!at) return
-      const [, x, h] = at
+      const [s, x, h] = at
+      // Eyes on the road ahead.
+      const road = trackOf(snap.game.track)
+      let turn = 0
+      for (let d = 1; d < 15; d += 2) turn += spotAt(road, s + d).k * 2
       // Everyone drives a little differently, and nobody perfectly.
-      const lean = Math.max(-1, Math.min(1, -x * 0.22 - h * 1.5 + Math.sin(Date.now() / 700 + k * 2) * (0.1 + k * 0.05)))
+      const lean = Math.max(-1, Math.min(1, -x * 0.12 - h * 1.3 + turn * 0.9 + Math.sin(Date.now() / 700 + k * 2) * (0.1 + k * 0.05)))
       const use = Math.random() < 0.06
       await p.page.evaluate(([lean, use, touch, id]) => {
         window.hold = [0, lean * 32, -90]
@@ -148,9 +162,11 @@ if (game === "kart") {
         }
         if (touch) {
           if (!window.thumb) point("pointerdown", 0.25, 1), window.thumb = true
-          point("pointermove", 0.25 + lean / 7, 1)
+          point("pointermove", 0.25 + lean * 0.13, 1)
         }
-        if (use) point("pointerdown", 0.8, 2), point("pointerup", 0.8, 2)
+        if (use) document.querySelector("[data-use]")?.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 2 }))
+        // Now and then a drift, held for a moment on the right.
+        if (Math.abs(lean) > 0.35 && !window.sliding) point("pointerdown", 0.85, 3), window.sliding = setTimeout(() => (point("pointerup", 0.85, 3), window.sliding = null), 900)
       }, [lean, use, Boolean(TOUCH), p.id]).catch(() => {})
       turns++
     }))
@@ -243,7 +259,7 @@ check(`motion was ${TOUCH ? "missing" : "used"}`, true)
 await host.getByRole("button", { name: w.rematch }).click()
 await wait(500)
 check("the rematch waits for everyone again", snap.game.phase === "ready" && snap.game.ready.length === bots)
-if (TOUCH) check("a phone without motion says so", await host.getByText(w.noMotion).isVisible())
+
 await host.getByRole("button", { name: w.players, exact: true }).click()
 await host.getByRole("button", { name: w.changeGame }).click()
 await wait(300)

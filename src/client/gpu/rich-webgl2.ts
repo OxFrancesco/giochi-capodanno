@@ -102,7 +102,9 @@ void main() {
   float behind = pow(1.0 - nv, 3.5) * clamp(0.35 - nl, 0.0, 1.0);
   color += (base * 0.6 + 0.12) * vec3(1.0, 0.42, 0.78) * behind * ao * 1.3;
   color += base * glow * 1.5;
-  if (alpha < 1.0 && ink == 0.0) {
+  if (vk.y < -0.5) {
+    if (vk.y > -1.5) alpha *= nv * nv; else color = base * (1.0 + glow * 1.5);
+  } else if (alpha < 1.0 && ink == 0.0) {
     float rim = pow(1.0 - nv, 2.2);
     alpha = min(1.0, alpha + rim * 0.5 + dot(around, vec3(0.33)) * 0.22);
     color += base * rim * 0.35;
@@ -119,6 +121,70 @@ void main() {
   vec4 p = back * vec4(at, 1.0, 1.0);
   vec3 c = heavens(normalize(p.xyz / p.w - eye), 0.0);
   o = vec4(pow(c * 0.95, vec3(1.0 / 2.2)), smoothstep(0.5, 1.4, dot(c, vec3(0.6))) * 0.5);
+}`
+/** The same things in cheaper light, for the chips of TVs and small boxes: one picture for the surface, one lamp, one glint. */
+const LITE_VERTEX = `${HEAD}
+vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+layout(location=0) in vec3 pos; layout(location=1) in vec3 nrm; layout(location=2) in vec2 uv; layout(location=3) in vec2 tex;
+layout(location=4) in vec3 p; layout(location=5) in vec3 s; layout(location=6) in vec4 q;
+layout(location=7) in vec4 c; layout(location=8) in vec4 r; layout(location=9) in vec4 k;
+layout(location=10) in vec4 col; layout(location=11) in vec4 par;
+out mediump vec3 base; out mediump vec4 light_; out mediump vec3 glint; out mediump vec4 uvs; out highp vec3 lit; flat out mediump vec3 has; out mediump float clear;
+void main() {
+  vec3 world = p + turn(q, pos * s);
+  gl_Position = camera * vec4(world, 1.0); gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
+  vec3 n = normalize(turn(q, nrm / s)), v = normalize(eye - world);
+  vec3 b = pow(col.rgb, vec3(2.2));
+  b = mix(b, b * c.rgb, col.a);
+  float metal = clamp(par.y * 2.0 - 1.0, 0.0, 1.0);
+  if (k.y > 2.5) metal = max(metal, col.a);
+  float rough = par.x > 0.995 ? clamp(0.62 - k.y * 0.36, 0.07, 0.95) : par.x;
+  float nl = dot(n, sun);
+  base = b;
+  // Everything that changes slowly is worked out at the corners.
+  float ao = par.w;
+  vec3 fill = mix(vec3(0.17, 0.14, 0.26), vec3(0.56, 0.56, 0.62), nl * 0.5 + 0.5) * ao * 1.2;
+  vec3 shiny = reflect(-v, n);
+  float up = dot(shiny, sun);
+  float room = smoothstep(-0.1, 0.9, up) * 1.1 + exp(-pow((up - 0.16) / 0.2, 2.0)) * 0.5 + 0.12;
+  fill = mix(fill, vec3(0.95, 0.9, 1.05) * room, metal * 0.85);
+  light_ = vec4(fill + (par.z * 1.7 + k.z * max(col.a, 0.2)) * 1.5, max(nl, 0.0) * 2.05 * (1.0 - metal * 0.6));
+  float edge = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 3.0);
+  glint = mix(vec3(1.0), b * 1.6, metal) * pow(max(up, 0.0), mix(60.0, 6.0, rough)) * mix(1.5, 0.12, rough) + vec3(0.7, 0.4, 0.75) * edge * (1.0 - rough * 0.6) * 0.32 * ao;
+  float l = tex.y;
+  uvs = vec4(k.x > 0.5 && tex.x > 0.5 ? r.xy + uv * r.zw : vec2(0.0), k.x * tex.x > 0.0 ? uv * vec2(5.0, 3.2) : uv);
+  has = vec3(k.x * tex.x, l, l > 0.5 ? 1.0 : 0.0);
+  clear = c.a < 1.0 ? min(1.0, c.a + edge * 0.6) : 1.0;
+  if (k.y < -0.5) {
+    float nv = abs(dot(n, v));
+    clear = k.y > -1.5 ? c.a * nv * nv : c.a;
+    glint = vec3(0.0);
+    if (k.y < -1.5) light_ = vec4(vec3(1.0 + k.z * 1.5), 0.0);
+  }
+  vec4 at = light * vec4(world + n * 0.05, 1.0);
+  lit = vec3(at.xy * 0.5 + 0.5, at.z - 0.003);
+}`
+const LITE = `#version 300 es
+precision mediump float; precision highp sampler2DShadow; precision mediump sampler2DArray;
+uniform sampler2D atlas; uniform sampler2DShadow shade; uniform sampler2DArray skin;
+in vec3 base; in vec4 light_; in vec3 glint; in vec4 uvs; in highp vec3 lit; flat in vec3 has; in float clear; out vec4 o;
+void main() {
+  vec3 b = base; float a = clear;
+  if (has.x > 0.001) { vec4 t = texture(atlas, uvs.xy); b = mix(b, t.rgb, t.a); a = max(a, t.a); }
+  if (has.z > 0.5) b *= texture(skin, vec3(uvs.zw, floor(has.y + 0.5) - 1.0)).rgb * 2.0;
+  float lamp = texture(shade, lit);
+  vec3 c = b * (light_.rgb + light_.a * vec3(1.05, 1.0, 0.92) * lamp) + glint * (0.35 + 0.65 * lamp);
+  c *= 0.72;
+  c = c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14);
+  // Close enough to the power 1/2.2, and much cheaper.
+  o = vec4(sqrt(clamp(c, 0.0, 1.0)), a);
+}`
+const LITE_SPACE = `#version 300 es
+precision highp float;
+uniform mat4 back; uniform vec3 eye; uniform mediump sampler2D sky; in vec2 at; out vec4 o;
+void main() {
+  vec4 p = back * vec4(at, 1.0, 1.0); vec3 d = normalize(p.xyz / p.w - eye);
+  o = vec4(sqrt(textureLod(sky, vec2(atan(d.x, -d.z) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.14159265), 0.0).rgb), 1.0);
 }`
 const ALL = `#version 300 es
 out vec2 uv;
@@ -148,7 +214,9 @@ void main() {
 }`
 
 export const createRich = (gl: WebGL2RenderingContext, program: (vertex: string, fragment: string) => WebGLProgram, shadow: number, pictures: Pictures) => {
-  const main = program(VERTEX, fragment(shadow)), far = program(FAR, SPACE)
+  const full = { main: program(VERTEX, fragment(shadow)), far: program(FAR, SPACE) }
+  /** Made only for a chip that needs it. */
+  let lite: typeof full | null = null
   const pick = program(ALL, PICK), down = program(ALL, DOWN), up = program(ALL, UP), last = program(ALL, LAST)
   const at = (p: WebGLProgram, name: string) => gl.getUniformLocation(p, name)
   const empty = gl.createVertexArray()
@@ -186,12 +254,13 @@ export const createRich = (gl: WebGL2RenderingContext, program: (vertex: string,
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   gl.activeTexture(gl.TEXTURE0)
 
-  for (const [name, unit] of [["atlas", 0], ["shade", 1], ["skin", 2], ["bumps", 3], ["sky", 4]] as const) {
+  const plug = ({ far, main }: typeof full) => {
     gl.useProgram(main)
-    gl.uniform1i(at(main, name), unit)
+    for (const [name, unit] of [["atlas", 0], ["shade", 1], ["skin", 2], ["bumps", 3], ["sky", 4]] as const) gl.uniform1i(at(main, name), unit)
+    gl.useProgram(far)
+    gl.uniform1i(at(far, "sky"), 4)
   }
-  gl.useProgram(far)
-  gl.uniform1i(at(far, "sky"), 4)
+  plug(full)
   for (const p of [pick, down, up, last]) {
     gl.useProgram(p)
     gl.uniform1i(at(p, "one"), 5)
@@ -249,9 +318,10 @@ export const createRich = (gl: WebGL2RenderingContext, program: (vertex: string,
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame)
     edges = { frame, color: store(gl.RGBA8, gl.COLOR_ATTACHMENT0), depth: store(gl.DEPTH_COMPONENT24, gl.DEPTH_ATTACHMENT) }
   }
-  const pass = (p: WebGLProgram, one: Target, two: Target | null, to: Target | null, w: number, h: number) => {
+  const pass = (p: WebGLProgram, one: Target, two: Target | null, to: Target | null, [x, y, w, h]: readonly [number, number, number, number]) => {
     gl.bindFramebuffer(gl.FRAMEBUFFER, to?.frame ?? null)
-    gl.viewport(0, 0, to?.w ?? w, to?.h ?? h)
+    if (to) gl.viewport(0, 0, to.w, to.h)
+    else gl.viewport(x, y, w, h)
     gl.useProgram(p)
     gl.activeTexture(gl.TEXTURE5)
     gl.bindTexture(gl.TEXTURE_2D, one.texture)
@@ -261,15 +331,24 @@ export const createRich = (gl: WebGL2RenderingContext, program: (vertex: string,
   }
 
   return {
-    draw(f: Frame, atlas: WebGLTexture, w: number, h: number, run: (batches: Frame["solid"], shadows: boolean) => void) {
+    draw(f: Frame, atlas: WebGLTexture, rect: readonly [number, number, number, number], run: (batches: Frame["solid"], shadows: boolean) => void) {
+      const [x, y, w, h] = rect
+      if (f.lite && !lite) plug(lite = { main: program(LITE_VERTEX, LITE), far: program(FAR, LITE_SPACE) })
+      const { far, main } = f.lite ? lite! : full
       const things = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject
       if (f.bloom) fit(w, h)
       gl.bindFramebuffer(gl.FRAMEBUFFER, f.bloom ? edges!.frame : null)
-      gl.viewport(0, 0, w, h)
+      if (f.bloom) gl.viewport(0, 0, w, h)
+      else {
+        gl.viewport(x, y, w, h)
+        gl.enable(gl.SCISSOR_TEST)
+        gl.scissor(x, y, w, h)
+      }
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, atlas)
       gl.clearColor(0, 0, 0, 0)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      gl.disable(gl.SCISSOR_TEST)
       gl.useProgram(main)
       gl.uniformMatrix4fv(at(main, "camera"), false, f.camera)
       gl.uniformMatrix4fv(at(main, "light"), false, f.light)
@@ -304,14 +383,14 @@ export const createRich = (gl: WebGL2RenderingContext, program: (vertex: string,
       gl.disable(gl.DEPTH_TEST)
       gl.bindVertexArray(empty)
       const [a, b, c, d, over, higher, wide] = small
-      pass(pick, whole!, null, a, w, h)
-      pass(down, a, null, b, w, h)
-      pass(down, b, null, c, w, h)
-      pass(down, c, null, d, w, h)
-      pass(up, d, c, higher, w, h)
-      pass(up, higher, b, over, w, h)
-      pass(up, over, a, wide, w, h)
-      pass(last, wide, whole, null, w, h)
+      pass(pick, whole!, null, a, rect)
+      pass(down, a, null, b, rect)
+      pass(down, b, null, c, rect)
+      pass(down, c, null, d, rect)
+      pass(up, d, c, higher, rect)
+      pass(up, higher, b, over, rect)
+      pass(up, over, a, wide, rect)
+      pass(last, wide, whole, null, rect)
       gl.bindVertexArray(things)
       gl.enable(gl.DEPTH_TEST)
       gl.activeTexture(gl.TEXTURE0)

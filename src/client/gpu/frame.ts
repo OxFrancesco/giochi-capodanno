@@ -13,6 +13,7 @@ export interface Item {
   c: [number, number, number, number]
   /** Where its texture is in the atlas, or null for a plain colour. */
   uv: Rect | null
+  /** 0 dull, 1 polished. For see-through things also `SMOKE`, thin at its edges, and `LIGHT`, a plain shape of light. */
   shine: number
   glow: number
   /** 1: the table top, which fades into the background. */
@@ -20,6 +21,8 @@ export interface Item {
   shadow: boolean
   hidden: boolean
 }
+
+export const SMOKE = -1, LIGHT = -2
 
 export const item = (mesh: MeshId, part: Partial<Item> = {}): Item => ({
   mesh,
@@ -63,6 +66,12 @@ export interface Frame {
   rich: boolean
   /** Glow is the first thing to go on a slow phone. */
   bloom: boolean
+  /** Weak graphics chips get simpler light: no bumps, no reflections, no softness. */
+  lite: boolean
+  /** Without shadows, on the weakest. */
+  shadows: boolean
+  /** The part of the canvas to fill, in pixels from the bottom left. Everything when there is one picture. */
+  rect: readonly [x: number, y: number, w: number, h: number] | null
   /** How many triangles this picture has, before shadows. */
   triangles: number
 }
@@ -114,6 +123,9 @@ export const frame: Frame = {
   sky: [0, 0, 0],
   rich: false,
   bloom: true,
+  lite: false,
+  shadows: true,
+  rect: null,
   triangles: 0
 }
 

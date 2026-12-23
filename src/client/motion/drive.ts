@@ -1,4 +1,4 @@
-import { clamp } from "../gpu/math.ts"
+import { clamp, lerp } from "../gpu/math.ts"
 import { ahead, EDGE, LANES, RAMP, spotAt, type Track } from "./track.ts"
 
 /** How one kart moves. No drawing and no network here, so it can be checked by itself. */
@@ -8,14 +8,22 @@ export interface Kart {
   x: number
   /** Which way it points compared with the road: above zero to the right. */
   h: number
+  /** Which way it really goes. In a slide it takes a moment to follow where the kart points. */
+  m: number
+  /** How fast it turns. */
+  w: number
   v: number
+  /** Thrown sideways by a wall or another kart. */
+  push: number
   /** Seconds left of each. */
   boost: number
   spin: number
   shield: number
-  /** How long this drift has gone on, in seconds of real turning. */
+  /** What this drift is worth so far. */
   charge: number
   drifting: boolean
+  /** The side it drifts to, chosen when it begins: -1 left, 1 right. */
+  side: number
   /** Height over the road, and how fast it changes. */
   y: number
   vy: number
@@ -30,34 +38,44 @@ export interface Controls {
   readonly steer: number
   readonly drift: boolean
 }
-export type Bump = "rail" | "pad" | "burst" | "jump" | "land"
+export type Bump = "rail" | "pad" | "burst" | "jump" | "land" | "slide"
 /** A drift is worth more the longer it lasts. */
-export const CHARGES = [0.6, 1.4, 2.4]
+export const CHARGES = [0.55, 1.25, 2.2]
 export const charged = (k: { readonly charge: number }) => CHARGES.filter((c) => k.charge > c).length
 
-export const TOP = 25
-const BURST = 36
+export const TOP = 27
+export const BURST = 39
 export const ITEMS = 4
 /** What each thing is, in the order of the words in i18n.ts. */
 export const FIZZ = 0, CORK = 1, SPILL = 2, BUBBLE = 3
 export const SPIN_TIME = 1.15
+/** The part of every bend that the road takes by itself. The rest is for the player. */
+export const HELP = 0.2
+/** How fast the wheels turn a kart, in radians a second, when slow and at full speed. */
+export const yawAt = (v: number) => lerp(2.5, 1.55, clamp(v / TOP, 0, 1)) * clamp(v / 5, 0, 1)
 
 export const newKart = (place: number): Kart => ({
   // Rows of three behind the line.
   s: -4 - Math.floor(place / 3) * 3.4,
   x: [0, -2.9, 2.9][place % 3],
   h: 0,
+  m: 0,
+  w: 0,
   v: 0,
+  push: 0,
   boost: 0,
   spin: 0,
   shield: 0,
   charge: 0,
   drifting: false,
+  side: 0,
   y: 0,
   vy: 0,
   trick: false,
   item: null
 })
+
+const near = (dt: number, fast: number) => 1 - Math.exp(-dt * fast)
 
 /** Moves a kart on by `dt` seconds. `behind` is the distance to whoever leads: people far back go a little faster. */
 export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: number): Array<Bump> => {
@@ -70,7 +88,7 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
 
   const flying = k.y > 0 || k.vy > 0
   if (flying) {
-    k.vy -= 30 * dt
+    k.vy -= 27 * dt
     k.y += k.vy * dt
     if (k.y <= 0) {
       k.y = k.vy = 0
@@ -83,52 +101,82 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
     }
   }
 
+  // ---------- drifting: it picks a side, then the wheel only makes it wider or tighter ----------
   const steer = spinning ? 0 : clamp(c.steer, -1, 1)
-  const drifting = c.drift && !spinning && !flying && k.v > 10
-  if (drifting) {
-    if (Math.abs(steer) > 0.25) k.charge += dt
-  } else if (k.drifting && !spinning && charged(k) > 0) {
-    k.boost = Math.max(k.boost, [0, 0.7, 1.25, 1.9][charged(k)])
-    bumps.push("burst")
+  if (k.drifting) {
+    if (!c.drift || spinning || k.v < 9) {
+      const worth = spinning ? 0 : charged(k)
+      if (worth > 0) {
+        k.boost = Math.max(k.boost, [0, 0.7, 1.25, 1.9][worth])
+        bumps.push("burst")
+      }
+      k.drifting = false
+      k.charge = k.side = 0
+    }
+  } else if (c.drift && !spinning && !flying && k.v > 12 && Math.abs(steer) > 0.16) {
+    k.drifting = true
+    k.side = Math.sign(steer)
+    k.charge = 0
+    bumps.push("slide")
   }
-  if (!drifting) k.charge = 0
-  k.drifting = drifting
+  const into = steer * k.side
+  if (k.drifting && !flying) k.charge += dt * (0.8 + 0.45 * into)
 
+  // ---------- speed ----------
   const help = 1 + 0.1 * clamp(behind / 70, 0, 1)
-  const top = spinning ? 5 : (k.boost > 0 ? BURST : TOP * (k.pace ?? 1) * (1 - 0.07 * Math.abs(steer) - (drifting ? 0.05 : 0))) * help
-  k.v += (top - k.v) * (1 - Math.exp(-dt * (k.v > top ? (spinning ? 5 : 1.8) : k.boost > 0 ? 5 : 1.15)))
+  const top = spinning ? 5 : (k.boost > 0 ? BURST : TOP * (k.pace ?? 1) * (1 - 0.05 * Math.abs(steer) - (k.drifting ? 0.03 : 0))) * help
+  k.v += (top - k.v) * near(dt, k.v > top ? (spinning ? 5 : 1.5) : k.boost > 0 ? 5.5 : 1.25)
 
-  // Turning is a little stronger when slow, so nobody gets stuck against the edge.
-  const turn = steer * (drifting ? 1.95 : flying ? 0.5 : 1.35) * clamp(k.v / 9, 0, 1)
-  const ds = k.v * Math.cos(k.h) / clamp(1 - bend * k.x, 0.5, 1.6) * dt
-  // The kart follows half of a bend by itself. What is left is for the player, and speed pushes outwards.
-  k.h += turn * dt - bend * ds * 0.5
-  if (Math.abs(steer) < 0.12 || spinning) k.h *= Math.exp(-dt * 1.5)
-  else k.h *= Math.exp(-dt * 0.9)
-  k.h = clamp(k.h, -0.85, 0.85)
+  // ---------- turning ----------
+  const most = yawAt(k.v)
+  const wanted = k.drifting ? k.side * most * (0.86 + into * (into > 0 ? 0.62 : 0.66)) : steer * most * (flying ? 0.45 : 1)
+  k.w += (wanted - k.w) * near(dt, spinning ? 14 : k.drifting ? 8 : 12)
+  const ds = k.v * Math.cos(k.m) / clamp(1 - bend * k.x, 0.5, 1.6) * dt
+  // The road bends away under the kart.
+  const away = bend * ds * (1 - HELP)
+  k.h += k.w * dt - away
+  k.m += -away
+  // Hands off, it slowly lines up with the road.
+  if (Math.abs(steer) < 0.1 && !k.drifting) k.h *= Math.exp(-dt * 0.5)
+  // Close to the edge it is pulled back a little, before it hits.
+  const room = EDGE - Math.abs(k.x)
+  if (room < 1.4 && k.h * k.x > 0) k.h -= Math.sign(k.x) * Math.min(Math.abs(k.h), dt * 1.1 * (1 - room / 1.4))
+  if (spinning) k.h *= Math.exp(-dt * 3)
+  k.h = clamp(k.h, -1.1, 1.1)
+  // Tyres: what it does follows where it points. In a drift they let go, and it slides outwards.
+  k.m = clamp(k.m + (k.h - k.m) * near(dt, flying ? 1.2 : spinning ? 2 : k.drifting ? 3.6 : 10), -1.1, 1.1)
+  k.push *= Math.exp(-dt * 5)
+
   const before = k.s
   k.s += ds
-  k.x += (k.v * Math.sin(k.h) - bend * k.v * k.v * 0.05) * dt
+  k.x += (k.v * Math.sin(k.m) + k.push) * dt
 
   if (Math.abs(k.x) > EDGE) {
     const side = Math.sign(k.x)
     k.x = side * EDGE
-    // Sliding along the edge costs speed for as long as it lasts.
-    k.v *= Math.exp(-dt * 0.55)
-    if (k.h * side > 0) {
-      if (k.h * side > 0.16) {
-        bumps.push("rail")
-        k.v *= 1 - 0.45 * Math.min(1, Math.abs(k.h))
-      }
-      k.h *= -0.35
+    const hit = (k.v * Math.sin(k.m) + k.push) * side
+    if (hit > 5) {
+      // Thrown back into the road, slower the straighter it went in.
+      bumps.push("rail")
+      k.push = -side * Math.min(7.5, hit * 0.6)
+      k.v *= 1 - 0.34 * Math.min(1, hit / 16)
+      k.h = lerp(k.h, -side * 0.05, 0.8)
+      k.w *= 0.2
+      if (hit > 9) k.charge = 0
+    } else {
+      // Along the wall: it only scrapes.
+      k.v *= Math.exp(-dt * 0.95)
+      k.push = 0
+      k.h -= side * Math.max(0, k.h * side) * near(dt, 7)
     }
+    k.m = -side * 0.02
   }
   if (k.y > 0) return bumps
   for (const s of track.ramps) {
     const d = ahead(track, s, k.s)
     if (d >= 0 && d < k.s - before + 0.01 && Math.abs(k.x) < RAMP.half && k.v > 8) {
       k.y = RAMP.high
-      k.vy = 4.5 + k.v * 0.24
+      k.vy = 4.2 + k.v * 0.22
       bumps.push("jump")
     }
   }
@@ -171,4 +219,43 @@ export const luck = (place: number, of: number, chance: number): number => {
   let left = chance * odds.reduce((a, b) => a + b)
   for (let i = 0; i < odds.length; i++) if ((left -= odds[i]) < 0) return i
   return FIZZ
+}
+
+// ---------- in a few numbers, for everyone else ----------
+
+const SPINNING = 1, BOOSTED = 2, SHIELDED = 4, DRIFTING = 8, TRICKING = 16
+export const FLAGS = { SPINNING, BOOSTED, SHIELDED, DRIFTING, TRICKING } as const
+const round = (x: number, by = 100) => Math.round(x * by) / by
+
+/** Everything another phone needs to go on driving this kart by itself until the next message. */
+export const tell = (k: Kart, steer: number): Array<number> => [
+  round(k.s),
+  round(k.x),
+  round(k.h, 1000),
+  round(k.v),
+  (k.spin > 0 ? SPINNING : 0) | (k.boost > 0 ? BOOSTED : 0) | (k.shield > 0 ? SHIELDED : 0) | (k.drifting ? DRIFTING : 0) | (k.trick ? TRICKING : 0),
+  round(k.y),
+  round(steer),
+  round(k.charge),
+  round(k.m, 1000),
+  round(k.vy),
+  round(k.w),
+  k.side
+]
+/** Puts what was heard into a kart. */
+export const heard = (k: Kart, m: ReadonlyArray<number>) => {
+  const [s, x, h, v, flags = 0, y = 0, , charge = 0, go = h, vy = 0, w = 0, side = 0] = m
+  Object.assign(k, { s, x, h, v, y, charge, m: go, vy, w, side, drifting: (flags & DRIFTING) !== 0, trick: (flags & TRICKING) !== 0 })
+  k.boost = flags & BOOSTED ? Math.max(k.boost, 0.2) : 0
+  k.shield = flags & SHIELDED ? 1 : 0
+  k.spin = flags & SPINNING ? Math.max(k.spin, 0.2) : 0
+}
+
+/** The wheel that keeps a kart in a lane: for the computer's karts, and for whoever crossed the line. */
+export const steerTo = (track: Track, k: Kart, lane: number): number => {
+  const most = Math.max(0.5, yawAt(k.v))
+  const bend = spotAt(track, k.s + 2 + k.v * 0.16).k
+  const hold = bend * k.v * (1 - HELP) / most
+  const point = clamp((lane - k.x) * 0.13, -0.42, 0.42)
+  return clamp(hold + (point - k.h * 0.6 - k.m * 0.4) * 3.2 / most, -1, 1)
 }

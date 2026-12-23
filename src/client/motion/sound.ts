@@ -70,6 +70,8 @@ export const play = {
   fizz: () => air(1200, 5200, 0.7, 0.35, 0.6),
   /** A drift that charged a step more. */
   charge: (step: number) => (note(500 + step * 220, 900 + step * 330, 0.12, 0.2, "square"), air(3000, 6000, 0.12, 0.12)),
+  /** Tyres letting go. */
+  skid: () => (air(2300, 1500, 0.3, 0.3, 5), note(170, 300, 0.09, 0.2, "triangle")),
   jump: () => note(300, 760, 0.3, 0.3, "triangle"),
   land: () => (note(150, 60, 0.13, 0.5), air(700, 300, 0.1, 0.25)),
   trick: () => [660, 880, 1100, 1320].forEach((f, i) => note(f, f * 1.05, 0.09, 0.2, "square", i * 0.045)),

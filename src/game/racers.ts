@@ -1,4 +1,4 @@
-import { boxAt, BUBBLE, charged, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME } from "../client/motion/drive.ts"
+import { boxAt, BUBBLE, charged, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, steerTo, tell } from "../client/motion/drive.ts"
 import { ahead, LANES, spotAt, type Track, trackOf } from "../client/motion/track.ts"
 import type { Action, Live } from "../shared/protocol.ts"
 import type { State } from "./kart.ts"
@@ -25,7 +25,6 @@ const THINKS = [3500, 1900, 600]
 /** Way ahead of every person, they ease off a little. */
 const EASE = [0.88, 0.92, 0.96]
 
-const SPINNING = 1, BOOSTED = 2, SHIELDED = 4, DRIFTING = 8, TRICKING = 16
 const STEP = 1 / 40
 
 interface Racer {
@@ -60,7 +59,7 @@ export class Racers {
       const k = newKart(g.order.indexOf(id))
       k.pace = SPEED[level]
       // The room was restarted in the middle of a race: go on from about where it would be.
-      if (now - g.startsAt > 1500) k.s = (now - g.startsAt) / 1000 * 21 * SPEED[level]
+      if (now - g.startsAt > 1500) k.s = (now - g.startsAt) / 1000 * 23 * SPEED[level]
       return { id, level, k, seed: i * 1.7 + 0.4, steer: 0, lane: k.x, bend: -1, drifts: false, useAt: Infinity, boxes: new Map(), done: false }
     })
   }
@@ -138,8 +137,7 @@ export class Racers {
   }
 
   private live({ k, steer }: Racer): Live {
-    const flags = (k.spin > 0 ? SPINNING : 0) | (k.boost > 0 ? BOOSTED : 0) | (k.shield > 0 ? SHIELDED : 0) | (k.drifting ? DRIFTING : 0) | (k.trick ? TRICKING : 0)
-    return [round(k.s), round(k.x), round(k.h), round(k.v), flags, round(k.y), round(steer), charged(k)]
+    return tell(k, steer)
   }
 
   private drive(r: Racer, dt: number, now: number, best: number | null, order: ReadonlyArray<string>, first: number) {
@@ -175,8 +173,14 @@ export class Racers {
     lane = Math.max(-3.7, Math.min(3.7, lane))
     const t = now / 1000 + r.seed * 5
     const shaky = (Math.sin(t * 1.9) + Math.sin(t * 0.83 + 2)) * WOBBLE[level]
-    const drift = r.drifts && Math.abs(sharp) > 0.016 && k.v > 16 && charged(k) < 2
-    const wanted = Math.max(-1, Math.min(1, (lane - k.x) * 0.24 - k.h * 1.6 + sharp * (drift ? 14 : 6) + shaky))
+    // A drift only helps in a bend that lasts, and to its own side.
+    const holds = k.drifting ? sharp * k.side > 0.004 && charged(k) < (level === 2 ? 3 : 2) : Math.abs(sharp) > 0.015 && k.v > 18
+    const drift = r.drifts && holds && Math.abs(k.x) < 3.4
+    let wanted = steerTo(track, k, lane) + shaky
+    // While it slides, the wheel only says how tight: this undoes what `drive` makes of it.
+    if (k.drifting) wanted = k.side * Math.max(-1, Math.min(1, (wanted * k.side - 0.86) / 0.62))
+    else if (drift && Math.abs(wanted) < 0.2) wanted = Math.sign(sharp) * 0.2
+    wanted = Math.max(-1, Math.min(1, wanted))
     r.steer += (wanted - r.steer) * (1 - Math.exp(-dt * 12))
     const before = k.s
     for (const bump of drive(track, k, { steer: r.steer, drift }, Math.max(0, first - k.s) * 0.6, dt)) {

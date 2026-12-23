@@ -77,9 +77,15 @@ export interface Hud {
   readonly warn: boolean
   /** Everyone's order right now, for a TV. */
   readonly order: ReadonlyArray<string>
+  /** There is no gyroscope: a thumb steers. */
+  readonly touch: boolean
+  /** 0 not drifting, then 1 more for each step the drift is worth. */
+  readonly drift: number
+  /** Whose karts a TV shows, one picture each. */
+  readonly views: ReadonlyArray<{ readonly id: string; readonly place: number; readonly lap: number }>
 }
 
-export const NO_HUD: Hud = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [] }
+export const NO_HUD: Hud = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
 
 /** A scene that films itself, for everything that isn't a table. */
 export interface Film {
@@ -91,6 +97,10 @@ export interface Film {
   readonly reach: number
   /** Leaves the bottom panel out of the picture's middle. */
   readonly clear?: boolean
+  /** The part of the screen it fills, from the top left, when there are several. */
+  readonly rect?: readonly [x: number, y: number, w: number, h: number]
+  /** Whom it follows. */
+  readonly who?: string
 }
 
 export interface Shot {
@@ -116,7 +126,9 @@ export interface Scene {
   focus(args: StageArgs): string
   tap?(ray: Ray): void
   /** Called before every picture, and there is always another one. The table goes away. `seconds` is real time, up to 0.4. */
-  film?(args: StageArgs, seconds: number, aspect: number): Film
+  film?(args: StageArgs, seconds: number, aspect: number): Film | ReadonlyArray<Film>
+  /** With several pictures, called before the things in each of them are asked for. */
+  through?(film: Film): void
   /** Fingers, when they do more than tap. Positions go from 0 to 1. */
   touch?(kind: "down" | "move" | "up", id: number, x: number, y: number): void
   /** The detailed models arrived: use them from now on. */
@@ -132,7 +144,19 @@ const FOV = 0.62
 const TOP_BAR = 56
 const DESKTOP = 900
 const PLAIN = "giochi:webgl2"
-const SHARP = [2, 1.5, 1.15, 0.85]
+/** From the best picture to the fastest. A race has to be smooth before it is pretty. */
+const LEVELS = [
+  { sharp: 2, bloom: true, lite: false },
+  { sharp: 1.5, bloom: true, lite: false },
+  { sharp: 1.15, bloom: true, lite: false },
+  { sharp: 0.9, bloom: false, lite: false },
+  { sharp: 1, bloom: false, lite: true },
+  { sharp: 0.8, bloom: false, lite: true },
+  { sharp: 0.62, bloom: false, lite: true },
+  { sharp: 0.5, bloom: false, lite: true }
+] as const
+const LITE = LEVELS.findIndex((l) => l.lite)
+const PACE = "giochi:pace"
 
 interface Tween {
   readonly start: number
@@ -171,7 +195,7 @@ export class Stage {
   private view = new Float32Array(16)
   private own: ReadonlyArray<Shape> = []
   /** Picture sizes to try, from sharp to fast, and how long the last pictures took. */
-  private sharp = 0
+  private level = 0
   private slow = { since: 0, count: 0 }
   private party: Party | null = null
   /** Whether the scene may use the models of the workshop, named `m:...`. */
@@ -182,6 +206,10 @@ export class Stage {
     this.args = args
     const memory = (navigator as { deviceMemory?: number }).deviceMemory ?? 8
     this.atlas = new Atlas(memory <= 3 ? 1 : args.tv || innerWidth > DESKTOP ? 2 : 1.5)
+    try {
+      // It already found out what this device can do.
+      this.level = clamp(Number(localStorage.getItem(PACE)) || 0, 0, LEVELS.length - 1)
+    } catch { /* it finds out again */ }
     this.observer = new ResizeObserver(() => this.resize())
     this.observer.observe(canvas)
     this.listen()
@@ -216,7 +244,8 @@ export class Stage {
       setTimeout(() => void this.connect(), 300)
     }
     let renderer: Renderer | null = null
-    let plain = new URLSearchParams(location.search).get("gpu") === "webgl2"
+    // Only this one can show several pictures side by side, and TVs have nothing newer.
+    let plain = this.args.tv || new URLSearchParams(location.search).get("gpu") === "webgl2"
     try {
       plain ||= sessionStorage.getItem(PLAIN) === "1"
     } catch { /* no storage */ }
@@ -301,6 +330,7 @@ export class Stage {
     }
     this.party = party
     this.rich = true
+    this.settling = performance.now() + 1200
     this.canvas.dataset.rich = "1"
     this.shapes(this.own)
     this.scene?.refit?.()
@@ -319,7 +349,7 @@ export class Stage {
 
   /** How far away things keep all their parts, in lengths of road. Slow phones see less of them. */
   get detail() {
-    return this.sharp === 0 ? 13 : this.sharp === 1 ? 9 : 5
+    return this.level === 0 ? 13 : this.level === 1 ? 9 : this.level < LITE ? 6 : 4
   }
 
   /** Gives the scene shapes of its own, as `own0`, `own1` and `own2`. They go away with it. */
@@ -378,7 +408,10 @@ export class Stage {
     this.tweens = [...left, ...this.tweens]
     if (this.scene?.film) {
       this.pace(now)
-      this.film(this.scene.film(this.args, Math.min(0.4, passed / 1000), this.canvas.width / Math.max(1, this.canvas.height)))
+      const began = performance.now()
+      const films = this.scene.film(this.args, Math.min(0.4, passed / 1000), this.canvas.width / Math.max(1, this.canvas.height))
+      for (const film of "eye" in films ? [films] : films) this.film(film)
+      this.work += performance.now() - began
       return this.wake()
     }
     const still = this.aim(delta)
@@ -431,25 +464,47 @@ export class Stage {
     return false
   }
 
-  /** A race has to be smooth before it is sharp: when half a second of pictures comes too slowly, draw them smaller. */
+  private work = 0
+  /** When pictures come too slowly, simpler ones. Very slow skips a step, so nobody races through a slide show. */
   private pace(now: number) {
     const { slow } = this
     if (slow.count === 0) slow.since = now
-    if (++slow.count < 45) return
+    if (++slow.count < 32) return
     const each = (now - slow.since) / (slow.count - 1)
     this.canvas.dataset.triangles = String(frame.triangles)
-    slow.count = 0
-    // A page that was hidden for a while isn't a slow phone.
-    if (each < 23 || each > 400 || this.sharp >= SHARP.length - 1) return
-    this.sharp++
+    this.canvas.dataset.pace = `${each.toFixed(1)} ms, ${(this.work / slow.count).toFixed(1)} of it ours, level ${this.level}`
+    slow.count = this.work = 0
+    // A page that was hidden for a while isn't a slow phone, and neither is one that is still unpacking the models.
+    if (each < 20.5 || each > 400 || this.level >= LEVELS.length - 1 || now < this.settling) return
+    const was = this.ratio()
+    this.level = Math.min(LEVELS.length - 1, this.level + (each > 36 ? 2 : 1))
+    // Steps that change nothing on this screen aren't worth half a second each.
+    while (this.level < LITE - 1 && this.ratio() === was && LEVELS[this.level].bloom) this.level++
+    this.settling = now + 350
+    try {
+      localStorage.setItem(PACE, String(this.level))
+    } catch { /* it finds out again next time */ }
     this.resize()
   }
+  private settling = 0
 
-  private film({ at, clear, eye, fov, reach, up }: Film) {
+  private ratio() {
+    return Math.min(devicePixelRatio, 2) * Math.min(1, LEVELS[this.level].sharp / Math.min(2, Math.max(1, devicePixelRatio)))
+  }
+
+  private film(film: Film) {
     if (!this.scene || this.canvas.width === 0) return
-    const dock = clear && innerWidth <= DESKTOP ? document.querySelector<HTMLElement>(".dock")?.offsetHeight ?? 0 : 0
+    const { at, clear, eye, fov, reach, rect, up } = film
+    this.scene.through?.(film)
+    const { height, width } = this.canvas
+    const [left, top, w, h] = rect ?? [0, 0, 1, 1]
+    const x = Math.round(left * width), y = Math.round(top * height)
+    const wide = Math.round((left + w) * width) - x, high = Math.round((top + h) * height) - y
+    // The canvas counts from the bottom.
+    frame.rect = rect === undefined || w * h === 1 ? null : [x, height - y - high, wide, high]
+    const dock = clear && innerWidth <= DESKTOP ? document.querySelector<HTMLElement>(".dock:not(.versus)")?.offsetHeight ?? 0 : 0
     const lift = dock / Math.max(1, this.canvas.clientHeight)
-    this.view = mul(perspective(fov, this.canvas.width / this.canvas.height, 0.3, 700, 0, lift), lookAt(eye, at, up))
+    this.view = mul(perspective(fov, wide / high, 0.3, 700, 0, lift), lookAt(eye, at, up))
     pack(this.scene.items(), eye)
     // The sun shines from above whatever is up here, also under a planet.
     const sun = normalize(add(scale(up, 1), scale(SUN, 0.35)))
@@ -464,7 +519,11 @@ export class Stage {
     frame.sun = sun
     frame.sky = rgb(this.scene?.film ? SPACE : BACKGROUND)
     frame.rich = this.rich && this.scene?.film !== undefined
-    frame.bloom = this.sharp < 3
+    frame.bloom = LEVELS[this.level].bloom
+    frame.lite = LEVELS[this.level].lite
+    // The weakest chips do without, and so do the small pictures of a crowded TV.
+    frame.shadows = this.level < LEVELS.length - 1 && !(frame.rect !== null && frame.rect[3] < this.canvas.height && this.level >= LITE)
+    if (this.scene?.film === undefined) frame.rect = null
     frame.eye = eye
     if (this.atlas.dirty) {
       this.renderer.atlas(this.atlas.canvas)
@@ -486,7 +545,7 @@ export class Stage {
   }
 
   private resize() {
-    const ratio = Math.min(devicePixelRatio, this.scene?.film ? SHARP[this.sharp] : 2)
+    const ratio = this.scene?.film ? this.ratio() : Math.min(devicePixelRatio, 2)
     const width = Math.round(this.canvas.clientWidth * ratio)
     const height = Math.round(this.canvas.clientHeight * ratio)
     if (width === 0 || height === 0) return

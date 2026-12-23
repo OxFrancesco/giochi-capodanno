@@ -58,7 +58,7 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz
   let h = normalize(v + scene.sun.xyz);
   let sky = mix(vec3f(0.30, 0.29, 0.30), vec3f(0.52, 0.54, 0.58), n.y * 0.5 + 0.5);
   let diffuse = max(dot(n, scene.sun.xyz), 0.0) * sun;
-  let gloss = pow(max(dot(n, h), 0.0), 60.0) * i.k.y * (0.25 + sun * 1.5);
+  let gloss = pow(max(dot(n, h), 0.0), 60.0) * max(i.k.y, 0.0) * (0.25 + sun * 1.5);
   var color = base * (sky + vec3f(1.12, 1.06, 0.98) * diffuse) * 0.9 + gloss + base * i.k.z;
   if (i.k.y > 2.5) {
     // Metal shows the room instead of its own light: a dark floor, a bright strip, a grey ceiling.
@@ -66,7 +66,9 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz
     let room = 0.34 + 1.35 * smoothstep(0.0, 0.22, up) * (1.0 - 0.72 * smoothstep(0.35, 0.75, up));
     color = base * room * (0.55 + 0.45 * sun) + gloss * 0.6;
   }
-  if (i.c.a < 1.0 && i.k.x == 0.0) {
+  if (i.k.y < -0.5) {
+    if (i.k.y > -1.5) { alpha *= pow(abs(dot(n, v)), 2.0); } else { color = base * (1.0 + i.k.z); }
+  } else if (i.c.a < 1.0 && i.k.x == 0.0) {
     let rim = pow(1.0 - abs(dot(n, v)), 2.5);
     alpha = min(1.0, alpha + rim * 0.55 + gloss);
     color += base * rim * 0.5;

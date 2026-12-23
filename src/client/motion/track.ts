@@ -63,41 +63,50 @@ interface Shape {
   readonly planets: ReadonlyArray<Planet>
 }
 
-const ORANGE = 90
+/** A closed line that bends smoothly near these points, like a road drawn by hand. */
+const through = (points: ReadonlyArray<Vec3>, size: number) => (t: number): Vec3 => {
+  const n = points.length, f = ((t % 1) + 1) % 1 * n, i = Math.floor(f), k = f - i
+  const w = [(1 - k) ** 3, 3 * k ** 3 - 6 * k * k + 4, -3 * k ** 3 + 3 * k * k + 3 * k + 1, k ** 3]
+  return w.reduce<Vec3>((sum, a, j) => add(sum, scale(points[(i + j) % n], a / 6 * size)), [0, 0, 0])
+}
+
+const ORANGE = 84
 const SHAPES: ReadonlyArray<Shape> = [
   {
-    line: (t) => {
-      const a = TAU * t, r = 1 + 0.15 * Math.cos(3 * a)
-      return [92 * Math.cos(a) * r, 9 * Math.sin(2 * a), 64 * Math.sin(a) * r]
-    },
+    // A long start, a hairpin, a wriggle through the middle, then upside down along the back.
+    line: through([
+      [52, 0, 74], [22, 0, 74], [-10, 0, 74], [-42, 0, 74], [-76, 1, 72], [-98, 3, 54], [-96, 6, 28], [-70, 8, 20], [-48, 8, 34], [-24, 7, 40], [-6, 6, 22],
+      [-20, 5, 0], [-52, 5, -8], [-82, 6, -22], [-90, 8, -52], [-66, 10, -76], [-34, 10, -80], [-2, 10, -80], [30, 9, -80], [62, 8, -76], [86, 6, -58], [84, 4, -32],
+      [58, 3, -24], [36, 2, -8], [44, 1, 16], [70, 0, 22], [94, 0, 34], [98, 0, 58], [80, 0, 74]
+    ], 0.86),
     up: () => [0, 1, 0],
-    lean: 9,
-    roll: [0.56, 0.76],
-    boxes: [0.16, 0.46, 0.82],
-    pads: [[0.3, -2], [0.55, 0], [0.9, 2]],
-    planets: [{ kind: "olive", p: [18, -4, 6], r: 22 }, { kind: "cherry", p: [-30, 9, -8], r: 13 }, { kind: "ice", p: [120, 34, -110], r: 26 }, { kind: "orange", p: [-190, -30, 90], r: 48 }]
+    lean: 7,
+    roll: [0.49, 0.65],
+    boxes: [0.1, 0.4, 0.86],
+    pads: [[0.18, 0], [0.47, 0], [0.68, 1.5]],
+    planets: [{ kind: "olive", p: [22, -44, 4], r: 30 }, { kind: "cherry", p: [-44, 40, 4], r: 13 }, { kind: "ice", p: [120, 34, -110], r: 26 }, { kind: "orange", p: [-190, -30, 90], r: 48 }]
   },
   {
     line: (t) => {
-      const lon = TAU * t, lat = 0.5 * Math.sin(2 * lon), r = ORANGE + 1.4
+      const lon = TAU * t, lat = 0.3 * Math.sin(2 * lon + 0.4) + 0.2 * Math.sin(5 * lon), r = ORANGE + 1.4
       return [r * Math.cos(lat) * Math.cos(lon), r * Math.sin(lat), r * Math.cos(lat) * Math.sin(lon)]
     },
     up: (_, p) => normalize(p),
-    lean: 4,
+    lean: 5,
     boxes: [0.14, 0.45, 0.78],
     pads: [[0.27, 1.5], [0.6, -1.5], [0.9, 0]],
     planets: [{ kind: "orange", p: [0, 0, 0], r: ORANGE }, { kind: "cherry", p: [170, 70, 50], r: 26 }, { kind: "olive", p: [-120, 110, -140], r: 32 }, { kind: "ice", p: [40, -160, 120], r: 28 }]
   },
   {
     line: (t) => {
-      const a = TAU * t
-      return [24 * (Math.sin(a) + 2 * Math.sin(2 * a)), -15 * Math.sin(3 * a), 24 * (Math.cos(a) - 2 * Math.cos(2 * a))]
+      const a = TAU * t, c = 0.24
+      return [23 * (Math.sin(a) + 2 * Math.sin(2 * a) + c * Math.sin(5 * a)), -16 * Math.sin(3 * a), 23 * (Math.cos(a) - 2 * Math.cos(2 * a) - c * Math.cos(5 * a))]
     },
     up: () => [0, 1, 0],
-    lean: 12,
+    lean: 8,
     boxes: [0.12, 0.42, 0.75],
     pads: [[0.25, 0], [0.58, 2], [0.88, -2]],
-    planets: [{ kind: "ice", p: [0, 0, 0], r: 11 }, { kind: "orange", p: [-150, 30, -120], r: 46 }, { kind: "cherry", p: [110, -40, 80], r: 20 }, { kind: "olive", p: [90, 60, -120], r: 24 }]
+    planets: [{ kind: "ice", p: [0, 0, 0], r: 9 }, { kind: "orange", p: [-150, 30, -120], r: 46 }, { kind: "cherry", p: [110, -40, 80], r: 20 }, { kind: "olive", p: [90, 60, -120], r: 24 }]
   }
 ]
 

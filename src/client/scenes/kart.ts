@@ -1,9 +1,10 @@
 import { words } from "../../shared/i18n.ts"
 import type { KartView, LiveMessage } from "../../shared/protocol.ts"
 import { DRINKS, PIECES } from "../../shared/style.ts"
-import { item, type Item, type Rect } from "../gpu/frame.ts"
+import { item, type Item, LIGHT, type Rect } from "../gpu/frame.ts"
 import { add, clamp, cross, fromAxes, lerp, mix, normalize, qmul, type Quat, rgb, rotX, rotY, rotZ, scale, sub, type Vec3 } from "../gpu/math.ts"
-import { boxAt, charged, climb, type Controls, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, TOP } from "../motion/drive.ts"
+import { boxAt, charged, climb, type Controls, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, steerTo, tell, TOP } from "../motion/drive.ts"
+import { Chase, Ghost, type Seen } from "../motion/follow.ts"
 import { live } from "../motion/live.ts"
 import { Music } from "../motion/music.ts"
 import { sensors, wheel } from "../motion/sensors.ts"
@@ -14,22 +15,6 @@ import { ahead, HALF, LANES, place, RAMP, type Spot, spotAt, type Track, trackOf
 import { Crowd, Eyes, faceYaw } from "./faces.ts"
 import { dressPiece, hexOf } from "./props.ts"
 import { type Film, type Hud, NO_HUD, playerOf, type Scene, type Shot, type Stage, type StageArgs } from "./stage.ts"
-
-/** Another person's kart, as last heard, moved on by itself until the next message. */
-interface Other {
-  s: number
-  x: number
-  h: number
-  v: number
-  y: number
-  steer: number
-  charge: number
-  /** Where the last message says it is by now. */
-  goal: { s: number; x: number; h: number; y: number }
-  flags: number
-  heard: number
-}
-const SPINNING = 1, BOOSTED = 2, SHIELDED = 4, DRIFTING = 8, TRICKING = 16
 
 interface Body {
   readonly body: Item
@@ -45,8 +30,21 @@ interface Body {
   kind: number
   /** How far the wheels have rolled. */
   rolled: number
+  /** Rolling and pitching, on springs. */
   lean: number
+  leaning: number
   nose: number
+  nosing: number
+  /** How far it is turned into a drift, and the hop that starts one. */
+  slide: number
+  hop: number
+  hopping: number
+  slid: boolean
+  /** Seconds since it began to spin around. */
+  spun: number
+  /** The speed a moment ago: braking dips the nose. */
+  was: number
+  lit: boolean
   /** Squashed by a landing or a bump, on a spring. */
   squash: number
   squashing: number
@@ -78,8 +76,11 @@ const WHEELS = [[-0.62, -0.64, 0.56], [0.62, -0.64, 0.56], [-0.68, 0.62, 0.66], 
 /** What a drift throws up, by how much it is worth. */
 const CHARGE = ["#dff3ff", "#5fd4ff", "#ffc53d", "#ff4f9a"]
 /** Messages a second about my own kart. */
-const TALK = 15
-const FULL_LOCK = 0.56
+const TALK = 24
+/** How far the phone turns for a full turn of the wheel, in radians. */
+const FULL_LOCK = 0.55
+/** A TV shows each person's own kart, up to this many. */
+const SPLIT = 4
 const BOX_BACK = 3500
 const STEP = 1 / 40
 /** The steps for the first three stand here, a little after the line. */
@@ -100,9 +101,12 @@ export class KartScene implements Scene {
   private readonly arrows: readonly [Rect, Rect]
   /** Ramps and signs, simpler from afar. */
   private stands: Array<{ readonly it: Item; readonly near: `m:${string}`; readonly reach: number }> = []
+  /** Little lights on the rails. A wave of them runs ahead of everyone, and they show how fast the road goes by. */
+  private lights: Array<{ readonly it: Item; readonly s: number }> = []
   /** What holds the glowing rails to the road. */
   private brackets: Array<Item> = []
   private floating: Array<{ readonly it: Item; readonly at: Vec3; readonly seed: number }> = []
+  private gate: Vec3 = [0, 0, 0]
   private crowd = new Crowd([])
   private readonly streaks = Array.from({ length: 22 }, (_, i) => ({
     it: item("rod", { c: [0.85, 0.93, 1, 0.3], glow: 1, shine: 0, shadow: false, hidden: true }),
@@ -113,9 +117,10 @@ export class KartScene implements Scene {
   private eye: Vec3 = [0, 0, 0]
   private eyeUp: Vec3 = [0, 1, 0]
   private look: Vec3 = [0, 0, -1]
+  /** Whose picture is being drawn. */
+  private seeing = ""
+  private readonly chases = new Map<string, Chase>()
   private music: Music | null = null
-  private boost = 0
-  private jolt = 0
   private worth = 0
   private draft = 0
   private rolling: { readonly item: number; readonly until: number } | null = null
@@ -126,7 +131,7 @@ export class KartScene implements Scene {
   private partyAt = 0
   private boxes: Array<{ readonly glass: Item; readonly drop: Item; readonly spot: Spot; readonly x: number; gone: number }> = []
   private readonly bodies = new Map<string, Body>()
-  private readonly others = new Map<string, Other>()
+  private readonly others = new Map<string, Ghost>()
   private me: Kart | null = null
   private grid: ReadonlyArray<string> = []
   /** On this phone's own clock. */
@@ -145,10 +150,15 @@ export class KartScene implements Scene {
   private lap = 0
   private hud: Hud = NO_HUD
   private said = { text: "", until: 0 }
-  private readonly fingers = new Map<number, { readonly from: number; x: number; readonly left: boolean }>()
+  private readonly fingers = new Map<number, { from: number; x: number; readonly left: boolean }>()
+  /** Dark lines the tyres leave when they slide. */
+  private readonly marks = Array.from({ length: 72 }, () => ({ it: item("quad", { c: [0.012, 0.01, 0.02, 0.4], shine: LIGHT, shadow: false, hidden: true }), left: 0 }))
+  private marked = 0
+  /** What this hand calls straight, from how the phone was held before the start. */
+  private level = 0
+  private levels: Array<number> = []
   private readonly keys = new Set<string>()
   private clock = 0
-  private fov = 0.9
   private lead: { id: string; since: number } = { id: "", since: 0 }
   private steer = 0
   private late = false
@@ -166,10 +176,12 @@ export class KartScene implements Scene {
     this.unlisten = live.listen((m) => this.hear(m))
     addEventListener("keydown", this.onKey)
     addEventListener("keyup", this.onKey)
+    addEventListener("pointerdown", this.onUse)
   }
 
   close() {
     this.unlisten()
+    removeEventListener("pointerdown", this.onUse)
     turnPage(0)
     freeTurning()
     this.hum?.stop()
@@ -189,6 +201,8 @@ export class KartScene implements Scene {
     if (g.track !== this.trackN) this.lay(g.track)
     if (g.phase === "ready") {
       this.others.clear()
+      this.chases.clear()
+      this.levels = []
       this.corks = []
       this.spills = []
       this.finished = null
@@ -208,7 +222,7 @@ export class KartScene implements Scene {
         // Back after the page was closed: go on from behind the last one instead of from the start.
         this.late = g.startsIn < -4000
         if (args.you in g.times) this.finished = g.times[args.you]
-        if (!args.tv) {
+        if (!args.tv && !square()) {
           this.turning = now + 900
           void lockSideways().then((ok) => (this.turning = ok ? this.turning : 0))
         }
@@ -241,7 +255,7 @@ export class KartScene implements Scene {
       b.kind = p.style.piece
       b.drink = DRINKS[p.style.drink % DRINKS.length]
       if (this.stage.rich) b.piece.mesh = `m:${b.piece.mesh}`
-      for (const f of b.flames) f.c = [...mix(rgb(b.drink), [1, 0.75, 0.3], 0.35), this.stage.rich ? 1 : 0.8]
+      for (const f of b.flames) f.c = [...mix(rgb(b.drink), [1, 0.42, 0.06], 0.45), this.stage.rich ? 1 : 0.8]
       b.tag.uv = this.stage.tag(p)
     }
   }
@@ -271,7 +285,16 @@ export class KartScene implements Scene {
       kind: 0,
       rolled: 0,
       lean: 0,
+      leaning: 0,
       nose: 0,
+      nosing: 0,
+      slide: 0,
+      hop: 0,
+      hopping: 0,
+      slid: false,
+      spun: 0,
+      was: 0,
+      lit: false,
       squash: 0,
       squashing: 0,
       glance: 0,
@@ -296,6 +319,7 @@ export class KartScene implements Scene {
     }
     const { rich } = this.stage
     const gate = spotAt(track, 0)
+    this.gate = gate.p
     const turn = fromAxes(gate.r, gate.u, scale(gate.t, -1))
     this.fixed = [
       item("own0", { c: [...rgb("#22232c"), 1], uv: this.road, shine: 0.25 }),
@@ -316,6 +340,15 @@ export class KartScene implements Scene {
     const checks = this.fixed[this.fixed.length - 1]
     if (rich) this.fixed.push({ ...checks, p: add(place(gate, 0, 5.1), scale(gate.t, 0.2)), q: qmul(turn, qmul(rotY(Math.PI), rotX(Math.PI / 2))) })
     this.scenery(track)
+    this.lights = []
+    const colors = ["#ffd23f", "#2ec4b6", "#ff5fa2"].map(rgb)
+    const many = Math.round(track.length / 7)
+    for (let i = 0; i < many; i++) {
+      const s = i / many * track.length, spot = spotAt(track, s)
+      for (const side of [-1, 1]) {
+        this.lights.push({ s, it: item("cube", { p: place(spot, side * (HALF + 0.05), 0.62), q: qmul(fromAxes(spot.r, spot.u, scale(spot.t, -1)), qmul(rotZ(Math.PI / 4), rotX(0.6155))), s: [0.17, 0.17, 0.17], c: [...colors[i % 3], 1], glow: 1, shine: 0, shadow: false }) })
+      }
+    }
     this.brackets = []
     for (let i = 0; rich && i < track.spots.length; i += 4) {
       const spot = track.spots[i]
@@ -441,18 +474,9 @@ export class KartScene implements Scene {
       }
       for (const [id, m] of Object.entries(message.m)) {
         if (id === you || !m.every((v) => typeof v === "number")) continue
-        const [s, x, h, v, flags = 0, y = 0, steer = 0, charge = 0] = m as ReadonlyArray<number>
-        const o = this.others.get(id)
-        if (o) {
-          o.goal = { s, x, h, y }
-          o.v = v
-          o.flags = flags
-          o.steer = steer
-          o.charge = charge
-          o.heard = now
-          // Too far to slide there: someone came back from a bad network.
-          if (Math.abs(o.s - s) > 25) o.s = s
-        } else this.others.set(id, { s, x, h, v, y, steer, charge, goal: { s, x, h, y }, flags, heard: now })
+        const ghost = this.others.get(id) ?? new Ghost()
+        this.others.set(id, ghost)
+        ghost.hear(m as ReadonlyArray<number>, now)
       }
       return
     }
@@ -462,15 +486,23 @@ export class KartScene implements Scene {
     else if (what === "mop") this.spills = this.spills.filter((s) => s.id !== a)
   }
 
-  private at(id: string): { s: number; x: number; h: number; v: number; y: number; steer: number; charge: number; flags: number } | null {
+  private at(id: string): Seen | null {
     if (id === this.args?.you && this.me) {
       const k = this.me
-      return { ...k, steer: this.steer, charge: charged(k), flags: (k.trick ? TRICKING : 0) | (k.spin > 0 ? SPINNING : 0) | (k.boost > 0 ? BOOSTED : 0) | (k.shield > 0 ? SHIELDED : 0) | (k.drifting ? DRIFTING : 0) }
+      return {
+        ...k,
+        // The wheels show that the phone is heard, also before the start.
+        steer: this.steer,
+        spinning: k.spin > 0,
+        boosted: k.boost > 0,
+        shielded: k.shield > 0,
+        tricking: k.trick
+      }
     }
     const o = this.others.get(id)
-    if (o) return o
+    if (o) return o.see()
     const i = this.grid.indexOf(id)
-    return i === -1 ? null : { ...newKart(i), steer: 0, charge: 0, flags: 0 }
+    return i === -1 ? null : { ...newKart(i), steer: 0, spinning: false, boosted: false, shielded: false, tricking: false }
   }
 
   private fly(by: string, to: string) {
@@ -498,15 +530,24 @@ export class KartScene implements Scene {
   // ---------- hands ----------
 
   touch(kind: "down" | "move" | "up", id: number, x: number) {
-    if (kind === "up") this.fingers.delete(id)
-    else if (kind === "move") {
+    if (kind === "up") return void this.fingers.delete(id)
+    if (kind === "move") {
       const f = this.fingers.get(id)
-      if (f) f.x = x
-    } else {
-      this.fingers.set(id, { from: x, x, left: x < 0.5 })
-      if (this.stunt()) return
-      if (x >= 0.5) this.use()
+      if (!f) return
+      f.x = x
+      // The thumb can go on for ever: turning back answers at once.
+      f.from = clamp(f.from, x - REACH, x + REACH)
+      return
     }
+    const left = x < 0.5
+    this.fingers.set(id, { from: x, x, left })
+    // Up in the air any tap is a trick. On the road the left side uses what was picked up, unless that thumb steers.
+    if (!this.stunt() && left && sensors.state === "on") this.use()
+  }
+
+  /** The round button for what was picked up. */
+  private readonly onUse = (e: PointerEvent) => {
+    if (e.target instanceof Element && e.target.closest("[data-use]")) this.use()
   }
 
   private readonly onKey = (e: KeyboardEvent) => {
@@ -521,24 +562,24 @@ export class KartScene implements Scene {
   }
 
   private controls(): Controls {
-    const held = [...this.fingers.values()].find((f) => f.left)
+    const fingers = [...this.fingers.values()]
     const key = (...codes: ReadonlyArray<string>) => codes.some((c) => this.keys.has(c))
+    const drift = fingers.some((f) => !f.left) || key("ShiftLeft", "ShiftRight")
     const keys = (key("ArrowRight", "KeyD") ? 1 : 0) - (key("ArrowLeft", "KeyA") ? 1 : 0)
-    if (keys !== 0 || key("ShiftLeft", "ShiftRight")) return { steer: keys, drift: key("ShiftLeft", "ShiftRight") }
-    if (sensors.state === "on") {
-      const turn = wheel(sensors.held.up, turned() + pageAngle()) / FULL_LOCK
-      // Gentle near the middle, so a straight road needs no care.
-      const steer = clamp(Math.sign(turn) * Math.max(0, Math.abs(turn) - 0.05) ** 1.15, -1, 1)
-      return { steer, drift: held !== undefined }
-    }
-    const steer = held ? clamp((held.x - held.from) * 7, -1, 1) : 0
-    return { steer, drift: Math.abs(steer) > 0.92 }
+    if (keys !== 0) return { steer: keys, drift }
+    if (sensors.state === "on") return { steer: bend((this.wheel() - this.level) / FULL_LOCK, 0.045, 1.2), drift }
+    const thumb = fingers.find((f) => f.left)
+    return { steer: thumb ? bend((thumb.x - thumb.from) / REACH, 0.04, 1.3) : 0, drift }
+  }
+
+  private wheel() {
+    return wheel(sensors.held.up, turned() + pageAngle())
   }
 
   /** Up in the air a tap is a trick. */
   private stunt(): boolean {
     const { me } = this
-    if (!me || me.y < 0.25 || this.finished !== null) return false
+    if (!me || this.game?.phase !== "race" || me.y < 0.25 || this.finished !== null) return false
     if (!me.trick) {
       me.trick = true
       play.trick()
@@ -618,20 +659,21 @@ export class KartScene implements Scene {
     if (!this.pressing()) this.readyToGo = 0
     else if (this.readyToGo === 0) this.readyToGo = now
     for (const [id, o] of this.others) {
-      const on = o.v * Math.cos(o.h) * dt
-      // A phone that went quiet slows down instead of driving on for ever.
-      const quiet = now - o.heard > 1500 ? 0 : 1
-      o.goal.s += on * quiet
-      o.s += on * quiet
-      const k = 1 - Math.exp(-dt * 7)
-      o.s = lerp(o.s, o.goal.s, k)
-      o.x = lerp(o.x, o.goal.x, k)
-      o.h = lerp(o.h, o.goal.h, k)
-      o.y = lerp(o.y, o.goal.y, 1 - Math.exp(-dt * 16))
+      o.step(track, dt, now)
       if (!playerOf(args, id)) this.others.delete(id)
     }
     this.tune(args, g)
     this.sideways(me !== null && g.phase === "race" && !args.tv, dt)
+    if (me && !racing) {
+      // Before the start the wheels already follow the phone, so everyone sees that it works.
+      this.steer = lerp(this.steer, g.phase === "over" ? 0 : this.controls().steer, 1 - Math.exp(-dt * 20))
+      if (g.phase === "race" && sensors.state === "on" && this.startAt - now < 900) {
+        this.levels.push(this.wheel())
+        const mean = this.levels.reduce((a, b) => a + b, 0) / this.levels.length
+        // Nobody holds it quite straight. More than a little is a hand that is already turning.
+        this.level = Math.abs(mean) < 0.22 ? mean : 0
+      }
+    }
     if (me && racing) this.race(me, track, finish, dt, now)
     this.hum?.set(me ? clamp(me.v / 36, 0, 1) : 0)
 
@@ -651,7 +693,7 @@ export class KartScene implements Scene {
     }
     if (me && g.phase === "race" && now - this.talked > 1000 / TALK) {
       this.talked = now
-      live.move(round(me.s), round(me.x), round(me.h), round(me.v), this.at(args.you!)!.flags, round(me.y), round(this.steer), charged(me))
+      live.move(...tell(me, this.steer))
     }
     if (g.phase === "over" && now > this.partyAt) {
       this.partyAt = now + 900
@@ -659,8 +701,7 @@ export class KartScene implements Scene {
       for (const x of [-4, 4]) this.sparks.confetti(place(spot, x, 0.5), spot.u, 26, 10)
       this.crowd.cheer(0.8)
     }
-    this.jolt = Math.max(0, this.jolt - dt)
-    this.crowd.step(dt, this.clock, this.eye, this.stage.detail)
+    this.crowd.step(dt, this.clock, this.eye, this.detail)
     this.sparks.step(dt)
     this.dress(g, track, dt)
     this.write(now)
@@ -675,7 +716,7 @@ export class KartScene implements Scene {
     if (me.spin > 0 || this.finished !== null) return
     me.spin = SPIN_TIME
     me.boost = 0
-    this.jolt = 0.45
+    this.jolt(0.45)
     play.spin()
     shake(200, 60, 120)
   }
@@ -698,17 +739,22 @@ export class KartScene implements Scene {
     this.music.rush = g.laps > 1 && lead !== null && lead.s > (g.laps - 1) * this.track!.length
   }
 
-  /** A thumb held on the left, or the key for it. */
+  private jolt(seconds: number) {
+    const chase = this.chases.get(this.args?.you ?? "")
+    if (chase) chase.jolt = Math.max(chase.jolt, seconds)
+  }
+
+  /** A thumb held on the right, or the key for it. */
   private pressing() {
-    return [...this.fingers.values()].some((f) => f.left) || this.keys.has("ShiftLeft") || this.keys.has("ArrowUp") || this.keys.has("KeyW")
+    return [...this.fingers.values()].some((f) => !f.left) || this.keys.has("ShiftLeft") || this.keys.has("ArrowUp") || this.keys.has("KeyW")
   }
 
   private race(me: Kart, track: Track, finish: number, dt: number, now: number) {
     const you = this.args!.you!
     const done = this.finished !== null
     // After the line the kart drives home by itself.
-    const wanted = done ? { steer: clamp(-me.x * 0.25 - me.h * 1.5, -1, 1), drift: false } : this.controls()
-    this.steer = lerp(this.steer, wanted.steer, 1 - Math.exp(-dt * 16))
+    const wanted = done ? { steer: steerTo(track, me, 0), drift: false } : this.controls()
+    this.steer = lerp(this.steer, wanted.steer, 1 - Math.exp(-dt * 24))
     const order = this.ranking()
     const first = this.at(order.find((id) => id !== you) ?? you)
     const before = me.s
@@ -718,16 +764,22 @@ export class KartScene implements Scene {
       if (bump === "rail") {
         play.bump()
         shake(40)
-        this.jolt = Math.max(this.jolt, 0.18)
-        if (b) b.squashing -= 1.6
-        this.sparks.burst(place(spot, Math.sign(me.x) * HALF, 0.4), "#ff9a7a", 9, 7, 0.17)
+        this.jolt(0.22)
+        if (b) {
+          b.squashing -= 1.8
+          b.leaning += Math.sign(me.x) * 3.5
+        }
+        this.sparks.burst(place(spot, Math.sign(me.x) * HALF, 0.4), "#ffb27a", 16, 9, 0.16)
+      } else if (bump === "slide") {
+        play.skid()
+        shake(12)
       } else if (bump === "jump") {
         play.jump()
         shake(30)
       } else if (bump === "land") {
         play.land()
         shake(50)
-        this.jolt = Math.max(this.jolt, 0.14)
+        this.jolt(0.16)
       } else play.fizz()
     }
     const worth = charged(me)
@@ -737,20 +789,31 @@ export class KartScene implements Scene {
     }
     this.worth = worth
     // Right behind someone the air is thinner: a second of it and you shoot past.
-    const pulled = !done && me.boost <= 0 && [...this.others.values()].some((o) => o.s - me.s > 1.8 && o.s - me.s < 9 && Math.abs(o.x - me.x) < 1.1 && o.v > 12)
+    const pulled = !done && me.boost <= 0 && [...this.others.values()].some(({ k: o }) => o.s - me.s > 1.8 && o.s - me.s < 9 && Math.abs(o.x - me.x) < 1.1 && o.v > 12)
     this.draft = pulled ? this.draft + dt : Math.max(0, this.draft - dt * 2)
     if (this.draft > 1.1) {
       this.draft = 0
       me.boost = Math.max(me.boost, 0.9)
       play.fizz()
     }
-    // Karts push each other sideways. Each phone moves only its own.
+    // Karts bounce off each other. Each phone moves only its own.
     for (const o of this.others.values()) {
-      const ds = me.s - o.s, dx = me.x - o.x
-      if (Math.abs(ds) < 1.9 && Math.abs(dx) < 1.35) {
-        me.x += (dx === 0 ? 1 : Math.sign(dx)) * (1.35 - Math.abs(dx)) * Math.min(1, dt * 9)
-        if (ds < 0 && ds > -1.9 && Math.abs(dx) < 0.8) me.v *= Math.exp(-dt * 1.5)
+      const it = o.see()
+      const ds = me.s - it.s, dx = me.x - it.x
+      if (Math.abs(ds) >= 1.9 || Math.abs(dx) >= 1.3) continue
+      const side = dx === 0 ? 1 : Math.sign(dx)
+      const deep = 1.3 - Math.abs(dx)
+      const meet = (me.v * Math.sin(me.m) + me.push - it.v * Math.sin(it.m)) * -side
+      me.x += side * deep * Math.min(1, dt * 12)
+      if (me.push * side < 2.4) {
+        me.push = side * Math.max(2.6, Math.min(6, meet * 0.8))
+        const b = this.bodies.get(you)
+        if (b) b.leaning -= side * 2.6
+        play.bump()
+        shake(25)
+        this.jolt(0.1)
       }
+      if (ds < -0.6 && Math.abs(dx) < 0.8) me.v = Math.min(me.v, Math.max(8, it.v - 1))
     }
     if (done) return
     if (this.game!.items) {
@@ -823,7 +886,14 @@ export class KartScene implements Scene {
       play.warn()
       shake(20)
     }
+    const views = this.args!.tv && g.phase === "race" ? this.watched() : []
     const hud: Hud = {
+      touch: sensors.state !== "on",
+      drift: me?.drifting ? charged(me) + 1 : this.pressing() ? 1 : 0,
+      views: views.length === 0 || (views.length === 1 && isBot(this.args!, views[0])) ? [] : views.map((id) => {
+        const s = this.at(id)?.s ?? 0
+        return { id, place: order.indexOf(id) + 1, lap: clamp(Math.floor(s / this.track!.length) + 1, 1, g.laps) }
+      }),
       big: now < this.said.until ? this.said.text : "",
       place,
       lap: me ? clamp(Math.floor(me.s / this.track!.length) + 1, 1, g.laps) : 0,
@@ -833,8 +903,11 @@ export class KartScene implements Scene {
       order: this.args!.tv || !me ? order : []
     }
     this.chart(now, g)
+    // Straight into the page: it moves with every picture.
+    const knob = document.querySelector<HTMLElement>(".wheel i")
+    if (knob) knob.style.transform = `translateX(${(this.steer * 2.6).toFixed(3)}rem)`
     const { hud: old } = this
-    if (old.big === hud.big && old.place === hud.place && old.lap === hud.lap && old.item === hud.item && old.warn === hud.warn && old.rolling === hud.rolling && old.order.join() === hud.order.join()) return
+    if (old.big === hud.big && old.place === hud.place && old.lap === hud.lap && old.item === hud.item && old.warn === hud.warn && old.rolling === hud.rolling && old.touch === hud.touch && old.drift === hud.drift && old.order.join() === hud.order.join() && JSON.stringify(old.views) === JSON.stringify(hud.views)) return
     this.hud = hud
     this.stage.emit({ t: "hud", hud })
   }
@@ -875,12 +948,20 @@ export class KartScene implements Scene {
     }
   }
 
-  film(args: StageArgs, seconds: number, aspect: number): Film {
+  film(args: StageArgs, seconds: number, aspect: number): Film | ReadonlyArray<Film> {
     this.clock += seconds
     // In small steps, so a slow phone drives as fast as the others.
     for (let left = this.track && this.game ? seconds : 0; left > 0; left -= STEP) this.step(Math.min(left, STEP))
     const track = this.track!, g = this.game!
     const t = this.stage.calm ? 0 : this.clock
+    if (g.phase === "ready" && this.me) {
+      // In front of your own kart, which already does what the phone does.
+      const spot = spotAt(track, this.me.s)
+      const a = 2.55 + Math.sin(t * 0.35) * 0.35, far = aspect < 1 ? 5.6 : 4.4
+      const p = place(spot, this.me.x, 0)
+      const eye = add(p, add(add(scale(spot.t, -Math.cos(a) * far), scale(spot.r, -Math.sin(a) * far)), scale(spot.u, 1.9)))
+      return this.see({ eye, at: add(p, scale(spot.u, 0.72)), up: spot.u, fov: aspect < 1 ? 0.95 : 0.8, reach: 12, clear: true, who: args.you! })
+    }
     if (g.phase === "ready") {
       // Around the whole road, to see where you are about to drive.
       const a = t * 0.16 + 0.6, far = track.reach * (aspect < 1 ? 2.25 : 1.75)
@@ -893,42 +974,50 @@ export class KartScene implements Scene {
       const eye = add(place(spot, Math.sin(a) * far, 3.1), scale(spot.t, Math.cos(a) * far))
       return this.see({ eye, at: place(spot, 0, 2.05), up: spot.u, fov: 0.82, reach: 14, clear: true })
     }
-    const you = this.me ? args.you! : this.star()
-    const k = this.at(you) ?? { s: 0, x: 0, h: 0, v: 0, y: 0, steer: 0, flags: 0 }
-    // Around a planet the road drops out of sight, so the camera flies higher there.
-    const high = this.trackN === 1 ? 1.5 : 0.3
-    const now = performance.now()
-    const boosted = (k.flags & BOOSTED) !== 0
-    this.boost = lerp(this.boost, boosted ? 1 : 0, 1 - Math.exp(-seconds * (boosted ? 9 : 3)))
-    const goal = 0.86 + this.boost * 0.24 + clamp((k.v - TOP) / 11, 0, 1) * 0.06 + (aspect < 1 ? 0.25 : 0)
-    this.fov = lerp(this.fov, goal, 1 - Math.exp(-seconds * 6))
-    const shaking = this.stage.calm ? 0 : this.jolt
-    const wobble = (n: number) => Math.sin(this.clock * (61 + n * 13)) * shaking * 0.6
+    if (args.tv) return this.watched().map((id, i, all) => this.behind(id, seconds, aspect, g, all.length, i))
+    return this.behind(this.me ? args.you! : this.star(), seconds, aspect, g, 1, 0)
+  }
 
+  /** Whose karts a TV shows: everybody's own, or when there are too many, whoever is worth watching. */
+  private watched(): ReadonlyArray<string> {
+    const people = this.game!.order.filter((id) => !isBot(this.args!, id) && playerOf(this.args!, id)?.online)
+    // Always in the same place on the screen, whoever is ahead.
+    return people.length > 0 && people.length <= SPLIT ? [...people].sort((a, b) => this.grid.indexOf(a) - this.grid.indexOf(b)) : [this.star()]
+  }
+
+  private behind(id: string, seconds: number, aspect: number, g: KartView, of: number, i: number): Film {
+    const track = this.track!, now = performance.now()
+    const k = this.at(id) ?? { ...newKart(0), steer: 0, spinning: false, boosted: false, shielded: false, tricking: false }
+    let chase = this.chases.get(id)
+    if (!chase) this.chases.set(id, chase = new Chase())
+    const rect = cell(i, of)
+    const { calm } = this.stage
     // Before the start the camera looks everyone in the face, then swings around behind.
     const left = g.phase === "race" ? this.startAt - now : 0
-    const front = this.stage.calm ? 0 : clamp((left - 1700) / 1500, 0, 1)
-    const swing = front * front * (3 - 2 * front)
+    const swing = smooth(calm ? 0 : clamp((left - 1500) / 1700, 0, 1))
     // After the line it looks back at the driver.
-    const home = this.finished !== null && this.me ? clamp((now - this.startAt - this.finished - 500) / 1600, 0, 1) : 0
-    const turn = Math.max(swing, home * home * (3 - 2 * home) * 0.86) * Math.PI
-    const far = (this.me ? 6.4 : 8.5) * (turn > 0 ? 1 - turn / Math.PI * 0.3 : 1)
-    const a = spotAt(track, k.s - Math.cos(turn) * far), b = spotAt(track, k.s + 7 * Math.cos(turn))
-    const side = Math.sin(turn) * 5.2 + (this.me ? 0 : Math.sin(t * 0.25) * 4)
-    const up = normalize(add(a.u, b.u))
-    const right = normalize(cross(sub(b.p, a.p), up))
-    // The picture leans into the bend with you.
-    const roll = this.me ? clamp(k.steer, -1, 1) * 0.035 + wobble(1) * 0.12 : 0
-    return this.see({
-      eye: place(a, k.x * 0.8 + side + wobble(0) * 0.5, lerp((this.me ? 2.9 : 3.6) + high + k.y * 0.45, 1.6, turn / Math.PI) + wobble(2) * 0.4),
-      at: place(b, k.x * lerp(0.55, 1, turn / Math.PI) + (turn > 0 ? 0 : k.h * 1.6), 0.7 + k.y * 0.6),
-      up: normalize(add(up, scale(right, roll))),
-      fov: this.fov,
-      reach: 24
-    })
+    const took = id === this.args!.you ? this.finished : g.times[id] ?? null
+    const home = took === null ? 0 : smooth(clamp((now - this.startAt - took - 400) / 1700, 0, 1)) * 0.86
+    const wide = aspect * (rect[2] / rect[3])
+    const ground = Math.max(0, climb(track, k.s, k.x))
+    const shot = chase.film(k, spotAt(track, k.s), ground, seconds, {
+      calm,
+      fast: clamp(k.v / TOP, 0, 1),
+      // Around a planet the road drops out of sight, so the camera flies higher there.
+      lift: this.trackN === 1 ? 0.75 : 0,
+      tall: wide < 1,
+      turn: Math.max(swing, home) * Math.PI
+    }, this.clock)
+    return { ...shot, reach: 20, rect, who: id }
+  }
+
+  /** Called before each picture of a split screen is put together. */
+  through(film: Film) {
+    this.see(film)
   }
 
   private see(film: Film): Film {
+    this.seeing = film.who ?? ""
     this.eye = film.eye
     this.eyeUp = film.up
     this.look = sub(film.at, film.eye)
@@ -940,7 +1029,7 @@ export class KartScene implements Scene {
    * whichever side the phone is held.
    */
   private sideways(on: boolean, dt: number) {
-    if (!on || innerWidth > innerHeight || !matchMedia("(pointer: coarse)").matches) return turnPage(0)
+    if (!on || innerWidth > innerHeight || square() || !matchMedia("(pointer: coarse)").matches) return turnPage(0)
     if (performance.now() < this.turning) return
     const now = turned() || 90
     const wrong = sensors.state === "on" && (now === 90 ? sensors.held.up[0] < -0.6 : sensors.held.up[0] > 0.6)
@@ -969,16 +1058,27 @@ export class KartScene implements Scene {
     const { args, game: g, track } = this
     if (!args || !g || !track) return []
     const now = performance.now()
-    const out = [...this.fixed]
+    const out: Array<Item> = []
+    // What has many parts is left out while it is behind the camera or too far to tell.
+    const [lx, ly, lz] = normalize(this.look)
+    const seen = (p: Vec3, reach: number, big: number) => {
+      const x = p[0] - this.eye[0], y = p[1] - this.eye[1], z = p[2] - this.eye[2]
+      return x * lx + y * ly + z * lz > -big && x * x + y * y + z * z < reach * reach
+    }
+    for (const it of this.fixed) {
+      if ((it.mesh === "m:gate" || it.mesh === "m:hoop") && !seen(it.p, 170, 8)) continue
+      out.push(it)
+    }
+    for (const m of this.marks) if (!m.it.hidden) out.push(m.it)
     for (const { it, near, reach } of this.stands) {
       const away = this.away(it.p)
       it.mesh = away > reach ? `${near}.far` : near
-      if (away < 190) out.push(it)
+      if (seen(it.p, 150, 4)) out.push(it)
     }
     if (g.items) {
       const spin = rotY(this.clock * 1.4)
       for (const { drop, glass, gone, spot, x } of this.boxes) {
-        if (now < gone) continue
+        if (now < gone || !seen(spot.p, 120, 6)) continue
         const q = qmul(fromAxes(spot.r, spot.u, scale(spot.t, -1)), qmul(spin, rotZ(0.5)))
         glass.p = drop.p = place(spot, x, 1.05 + Math.sin(this.clock * 2.4 + x) * 0.12)
         glass.q = q
@@ -994,37 +1094,48 @@ export class KartScene implements Scene {
         out.push(drop, glass)
       }
       for (const { it } of this.spills) {
-        if (this.stage.rich) it.mesh = this.away(it.p) > this.stage.detail ? "m:puddle.far" : "m:puddle"
+        if (this.stage.rich) it.mesh = this.away(it.p) > this.detail ? "m:puddle.far" : "m:puddle"
         out.push(it)
       }
     }
     for (const { at, it, seed } of this.floating) {
+      if (!seen(at, 130, 4)) continue
       it.p = add(at, scale([0, 1, 0], Math.sin(this.clock * 0.8 + seed) * 0.5))
       it.q = qmul(rotZ(Math.sin(this.clock * 0.5 + seed) * 0.3), rotY(this.clock * 0.5 + seed))
       if (this.stage.rich) it.mesh = Math.hypot(...sub(at, this.eye)) > 34 ? "m:umbrella.far" : "m:umbrella"
       out.push(it)
     }
-    for (const b of this.brackets) {
-      const away = sub(b.p, this.eye)
-      if (Math.hypot(...away) < 70 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] > 0) out.push(b)
+    for (const { it, s } of this.lights) {
+      if (!seen(it.p, 75, 0)) continue
+      it.glow = 0.5 + 2.2 * Math.max(0, Math.sin(s * 0.11 - this.clock * 7)) ** 6
+      out.push(it)
     }
-    out.push(...this.crowd.items)
+    const near = this.detail < 3 ? 26 : 70
+    for (const b of this.brackets) if (seen(b.p, near, 0)) out.push(b)
+    if (seen(this.gate, 85, 14)) out.push(...this.crowd.items)
     if (g.phase === "over") out.push(...this.podium(g, track))
     else {
       // However many there are, only the nearest few have every part.
       const distances = [...this.bodies.values()].map((b) => Math.hypot(...sub(b.body.p, this.eye))).sort((a, b) => a - b)
-      const closest = distances[Math.min(distances.length, this.stage.detail > 10 ? 3 : this.stage.detail > 6 ? 2 : 1) - 1] ?? 0
+      const closest = distances[Math.min(distances.length, this.detail > 10 ? 3 : this.detail > 6 ? 2 : 1) - 1] ?? 0
       for (const id of g.order) {
         const b = this.bodies.get(id)
         if (!b || !this.at(id)) continue
         // A full table is thirty karts: what is behind the camera isn't drawn, and what is far away has fewer parts.
         const away = sub(b.body.p, this.eye)
         const far = Math.hypot(...away)
+        // Right in front of the lens it would only be in the way.
+        if (id !== this.seeing && far < 3.1 && g.phase === "race") continue
         if (far > 12 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] < 0) continue
+        // A name reads best from a few lengths away: up close it would cover the road.
+        const size = clamp((far - 4) / 5, 0, 1) * clamp(far / 11, 0.75, 2.6)
+        b.tag.hidden = id === this.seeing || g.phase === "ready" || size < 0.12
+        b.tag.s = [2.3 * size, 1, 0.45 * size]
+        b.tag.q = facingEye(b.tag.p, this.eye, this.eyeUp)
         out.push(b.body, ...b.tyres, b.piece, ...b.flames)
         if (this.stage.rich) {
           // Up close every screw is there. A few lengths away nobody can tell.
-          const near = far < this.stage.detail && far <= closest
+          const near = far < this.detail && far <= closest
           b.eyes.far = !near
           b.body.mesh = near ? "m:kart" : "m:kart.far"
           for (const t of b.tyres) t.mesh = near ? "m:wheel" : "m:wheel.far"
@@ -1048,40 +1159,71 @@ export class KartScene implements Scene {
     return out
   }
 
+  /** How near a thing must be to have every part. Several pictures at once share what the device can draw. */
+  private get detail() {
+    return this.stage.detail / (this.args?.tv ? Math.max(1, this.watched().length) : 1)
+  }
+
   private away(p: Vec3) {
     return Math.hypot(...sub(p, this.eye))
   }
 
   /** Poses every kart: wheels, lean, bounce, driver. */
   private dress(g: KartView, track: Track, dt: number) {
-    const you = this.args!.you
     const all = g.order.map((id) => ({ id, at: this.at(id) }))
     for (const { at: k, id } of all) {
       const b = this.bodies.get(id)
       if (!b || !k) continue
       const spot = spotAt(track, k.s)
-      const spinning = (k.flags & SPINNING) !== 0
-      const drifting = (k.flags & DRIFTING) !== 0
-      const boosted = (k.flags & BOOSTED) !== 0
+      const { boosted, drifting, spinning } = k
       const flying = k.y > 0.05
 
       // Springs and slow followers, so nothing starts or stops at once.
       const soft = (now: number, goal: number, fast: number) => lerp(now, goal, 1 - Math.exp(-dt * fast))
-      if (b.high > 0.3 && k.y < 0.05) b.squashing -= 5.5
+      const landed = b.high > 0.3 && k.y < 0.05
+      if (landed) {
+        b.squashing -= 5.5
+        b.nosing -= 1.6
+      }
       b.high = k.y
       b.squashing += (-b.squash * 190 - b.squashing * 13) * dt
       b.squash = clamp(b.squash + b.squashing * dt, -0.34, 0.3)
-      b.lean = soft(b.lean, -k.steer * (drifting ? 0.2 : 0.1), 9)
-      b.nose = soft(b.nose, flying ? -0.22 : boosted ? -0.09 : climb(track, k.s, k.x) > 0 ? -0.2 : 0, 8)
-      b.rolled += k.v * dt / 0.3
-      b.trick = k.flags & TRICKING ? b.trick + dt * 11 : 0
+      // It leans with how hard it turns, and swings back past the middle when it stops.
+      const pull = clamp(k.w * k.v / 40, -1.3, 1.3)
+      const lean = -pull * (drifting ? 0.17 : 0.13) - (k.v < 3 ? k.steer * 0.09 : 0)
+      b.leaning += ((lean - b.lean) * 150 - b.leaning * 14) * dt
+      b.lean = clamp(b.lean + b.leaning * dt, -0.42, 0.42)
+      // Speeding up lifts the nose, braking dips it.
+      const gain = dt > 0 ? (k.v - b.was) / dt : 0
+      b.was = k.v
+      const nose = flying ? 0.12 - clamp(k.y, 0, 2) * 0.12 : climb(track, k.s, k.x) > 0 ? -0.2 : -clamp(gain / 60, -0.16, 0.13)
+      b.nosing += ((nose - b.nose) * 110 - b.nosing * 13) * dt
+      b.nose = clamp(b.nose + b.nosing * dt, -0.4, 0.4)
+      b.rolled += (k.v + (boosted ? 6 : 0)) * dt / 0.3
+      b.trick = k.tricking ? b.trick + dt * 11 : 0
+      // A drift begins with a hop, and the back swings out.
+      if (drifting && !b.slid && !flying) b.hopping = 3.1
+      b.slid = drifting
+      if (b.hop > 0 || b.hopping > 0) {
+        b.hopping -= 24 * dt
+        b.hop += b.hopping * dt
+        if (b.hop <= 0) {
+          b.hop = b.hopping = 0
+          b.squashing -= 2.6
+        }
+      }
+      b.slide = soft(b.slide, drifting ? k.side * (0.5 + 0.16 * k.steer * k.side) : 0, drifting ? 9 : 6)
+      // Two whole turns, fast at first, so it always ends up facing ahead.
+      b.spun = spinning ? b.spun + dt : 0
+      const left = 1 - Math.min(1, b.spun / SPIN_TIME)
+      const whirl = spinning ? (1 - left * left) * Math.PI * 4 : 0
 
-      const h = k.h + (drifting ? k.steer * 0.42 : 0) + (spinning ? this.clock * 13 : 0)
+      const h = k.h + b.slide + whirl
       const f = add(scale(spot.t, Math.cos(h)), scale(spot.r, Math.sin(h)))
       const right = cross(f, spot.u)
       const q = fromAxes(right, spot.u, scale(f, -1))
       const idle = Math.sin(this.clock * 31 + k.s) * (k.v < 2 ? 0.012 : 0.005)
-      const ground = Math.max(k.y, climb(track, k.s, k.x))
+      const ground = Math.max(k.y, climb(track, k.s, k.x)) + b.hop
       const p = place(spot, k.x, ground)
       const on = (x: number, y: number, z: number) => add(p, add(add(scale(right, x), scale(spot.u, y)), scale(f, -z)))
       const flip = b.trick > 0 ? Math.min(b.trick, Math.PI * 2) : 0
@@ -1097,7 +1239,8 @@ export class KartScene implements Scene {
       b.body.q = b.chrome.q = tilt
       b.body.s = b.chrome.s = [wide, tall, 1]
       WHEELS.forEach(([x, z, size], i) => {
-        const steer = i < 2 ? -k.steer * 0.5 : 0
+        // In a drift the front wheels point where it is going.
+        const steer = i < 2 ? clamp(-k.steer * 0.5 + b.slide * 0.8, -0.65, 0.65) : 0
         const at = flip > 0 ? middle(x, size / 2 - 0.02, z) : on(x, size / 2 - 0.02 - (flying ? 0.08 : 0), z)
         const turn = qmul(flip > 0 ? tilt : q, qmul(rotY(steer), rotX(-b.rolled)))
         const tyre = b.tyres[i], rim = b.rims[i]
@@ -1118,12 +1261,12 @@ export class KartScene implements Scene {
       const looks = close && !spinning && !drifting && (this.clock + b.rolled * 0.01 + id.charCodeAt(0)) % 4.5 < 1.1
       b.glance = soft(b.glance, looks ? 2.5 : 0, 8)
       const seat = middle(0, 0.44, 0.24)
-      const pose = qmul(tilt, qmul(rotZ(b.lean * 0.9), rotY(b.glance)))
+      const pose = qmul(tilt, qmul(qmul(rotZ(b.lean * 1.3), rotX(-clamp(gain / 60, -0.3, 0.2) * 0.6)), rotY(b.glance - k.steer * 0.22)))
       const size: Vec3 = [1.16 * wide, 1.16 * (1 + b.squash * 1.5), 1.16 * wide]
       b.piece.p = seat
       b.piece.q = qmul(pose, rotY(faceYaw(b.kind)))
       b.piece.s = size
-      b.eyes.put(b.kind, seat, pose, size, this.clock, { x: k.steer, y: flying ? 0.5 : 0, wide: spinning || flying ? 1 : 0, narrow: boosted ? 0.8 : 0 })
+      b.eyes.put(b.kind, seat, pose, size, this.clock, { x: k.steer, y: flying ? 0.5 : 0, wide: spinning || flying ? 1 : 0, narrow: boosted ? 0.8 : drifting ? 0.45 : 0 })
 
       b.flames.forEach((flame, i) => {
         flame.hidden = !boosted
@@ -1132,29 +1275,52 @@ export class KartScene implements Scene {
         flame.q = tilt
         flame.s = [0.42, 0.42, 1.25 * wave]
       })
-      b.bubble.hidden = !(k.flags & SHIELDED)
+      b.bubble.hidden = !k.shielded
       const wave = Math.sin(this.clock * 5) * 0.06
       b.bubble.p = on(0, 0.65, 0)
       b.bubble.s = [2.6 + wave, 2.3 - wave, 2.9 + wave]
-      b.tag.hidden = id === you
       b.tag.p = on(0, 1.95, 0)
-      b.tag.q = facingEye(b.tag.p, this.eye, this.eyeUp)
 
       // What the wheels and the pipes throw behind.
-      if (g.phase !== "race" || this.stage.calm || (b.spat += dt) < 0.035) continue
+      if (g.phase !== "race" || this.stage.calm) continue
+      if (landed) {
+        for (let i = 0; i < 10; i++) {
+          const a = i / 10 * Math.PI * 2
+          this.puff(on(Math.cos(a) * 0.7, 0.1, Math.sin(a) * 0.8), add(scale(f, k.v * 0.5), add(scale(right, Math.cos(a) * 4), scale(spot.u, 0.8))), 0.3, 0.45)
+        }
+      }
+      if (boosted && !b.lit) {
+        for (let i = 0; i < 14; i++) {
+          const a = i / 14 * Math.PI * 2
+          this.sparks.add({ p: on(Math.cos(a) * 0.3, 0.5 + Math.sin(a) * 0.3, 1.3), v: add(scale(f, k.v * 0.55), add(scale(right, Math.cos(a) * 6), scale(spot.u, Math.sin(a) * 6))), color: b.drink, size: 0.2, life: 0.35, glow: 2.2, streak: 0.06 })
+        }
+      }
+      b.lit = boosted
+      const sliding = !flying && b.hop === 0 && ((drifting && k.v > 8) || spinning || Math.abs(k.h - k.m) > 0.22)
+      if ((b.spat += dt) < 0.032) continue
+      const passed = b.spat
       b.spat = 0
-      const away = scale(f, k.v * 0.45)
-      if (drifting && Math.abs(k.steer) > 0.2) {
+      if (sliding) {
         for (const x of [-0.68, 0.68]) {
-          this.sparks.add({
-            p: on(x, 0.12, 0.85),
-            v: add(away, add(scale(right, (Math.random() - 0.5) * 5), scale(spot.u, 2 + Math.random() * 3))),
-            color: CHARGE[clamp(k.charge, 0, 3)],
-            size: 0.13 + k.charge * 0.035,
-            life: 0.32,
-            pull: scale(spot.u, -14),
-            glow: 2
-          })
+          this.mark(on(x, 0.03, 0.62), spot.u, k.m, spot, k.v * passed)
+          if (Math.random() < 0.6) this.puff(on(x * 1.05, 0.12, 0.95), add(scale(f, k.v * 0.35), add(scale(right, k.side * -2.5), scale(spot.u, 1.1))), 0.24, 0.5)
+        }
+      }
+      if (drifting) {
+        const worth = clamp(charged(k), 0, 3)
+        for (const x of [-0.68, 0.68]) {
+          for (let n = 0; n < (worth > 0 ? 2 : 1); n++) {
+            this.sparks.add({
+              p: on(x, 0.12, 0.85),
+              v: add(scale(f, k.v * 0.45), add(scale(right, -k.side * (1 + Math.random() * 5) + (Math.random() - 0.5) * 3), scale(spot.u, 2 + Math.random() * 3.5))),
+              color: CHARGE[worth],
+              size: 0.13 + worth * 0.045,
+              life: 0.3 + worth * 0.05,
+              streak: 0.05,
+              pull: scale(spot.u, -15),
+              glow: 2.2
+            })
+          }
         }
       }
       if (boosted) {
@@ -1164,18 +1330,41 @@ export class KartScene implements Scene {
           color: Math.random() < 0.4 ? "#ffffff" : b.drink,
           size: 0.16 + Math.random() * 0.16,
           life: 0.7,
-          grow: 0.9,
-          clear: 0.6,
-          glow: 0.9
+          grow: 1.4,
+          clear: 0.7,
+          glow: 1.1,
+          smoke: true
         })
-      }
+      } else if (k.v < 4 && Math.random() < 0.3) this.puff(on(Math.random() < 0.5 ? -0.24 : 0.24, 0.42, 1.25), add(scale(f, -1.2), scale(spot.u, 0.6)), 0.13, 0.6)
     }
+    for (const m of this.marks) {
+      if (m.it.hidden) continue
+      m.left -= dt
+      m.it.c[3] = clamp(m.left * 0.3, 0, 0.42)
+      if (m.left <= 0) m.it.hidden = true
+    }
+  }
+
+  /** A little cloud that grows and fades. */
+  private puff(p: Vec3, v: Vec3, size: number, life: number) {
+    this.sparks.add({ p, v, color: "#cfc8dc", size: size * (0.8 + Math.random() * 0.5), life, grow: 2.6, clear: 0.5, glow: 0.35, smoke: true })
+  }
+
+  private mark(p: Vec3, up: Vec3, m: number, spot: Spot, long: number) {
+    const mark = this.marks[this.marked++ % this.marks.length]
+    const t = add(scale(spot.t, Math.cos(m)), scale(spot.r, Math.sin(m)))
+    mark.it.p = p
+    mark.it.q = fromAxes(cross(t, up), up, scale(t, -1))
+    mark.it.s = [0.2, 1, Math.max(0.3, long * 1.15)]
+    mark.it.hidden = false
+    mark.left = 2.2
   }
 
   /** Thin lines rushing past at the edges of the picture, only during a burst. */
   private rush(track: Track): ReadonlyArray<Item> {
-    if (this.boost < 0.08 || this.stage.calm) return []
-    const k = this.at(this.me ? this.args!.you! : this.lead.id)
+    const boost = this.chases.get(this.seeing)?.boost ?? 0
+    if (boost < 0.08 || this.stage.calm) return []
+    const k = this.at(this.seeing)
     if (!k) return []
     return this.streaks.map(({ a, far, it, z }) => {
       const along = 26 - ((this.clock * 2.3 + z) % 1) * 34
@@ -1184,7 +1373,7 @@ export class KartScene implements Scene {
       it.p = place(spot, k.x * 0.7 + Math.cos(a) * far * 1.25, 2.6 + Math.sin(a) * far * 0.8)
       it.q = fromAxes(spot.r, spot.t, cross(spot.r, spot.t))
       it.s = [0.035, 4.5, 0.035]
-      it.c[3] = 0.34 * this.boost
+      it.c[3] = 0.34 * boost
       return it
     })
   }
@@ -1252,6 +1441,17 @@ const turnBy = (q: Quat, v: Vec3): Vec3 => {
   return [x + w * tx + b * tz - c * ty, y + w * ty + c * tx - a * tz, z + w * tz + a * ty - b * tx]
 }
 const round = (x: number) => Math.round(x * 100) / 100
+/** How far a thumb slides for a full turn of the wheel, as part of the picture's width. */
+const REACH = 0.13
+/** Nothing near the middle, gentle after it, and all the way at the end. */
+const bend = (x: number, still: number, soft: number) => Math.sign(x) * Math.min(1, Math.max(0, (Math.abs(x) - still) / (1 - still)) ** soft)
+const smooth = (k: number) => k * k * (3 - 2 * k)
+const isBot = (args: StageArgs, id: string) => typeof playerOf(args, id)?.bot === "number"
+/** Where one of several pictures goes on a TV: side by side, then in the corners. */
+const cell = (i: number, of: number): readonly [x: number, y: number, w: number, h: number] =>
+  of === 1 ? [0, 0, 1, 1] : of === 2 ? [i / 2, 0, 0.5, 1] : [(i % 2) / 2, Math.floor(i / 2) / 2, 0.5, 0.5]
+/** An unfolded phone is almost square: it is a wheel whichever way it is held, so its page never turns. */
+const square = () => Math.min(innerWidth, innerHeight) / Math.max(innerWidth, innerHeight) > 0.7
 const pageAngle = () => screen.orientation?.angle ?? (Number((window as { orientation?: number }).orientation ?? 0) + 360) % 360
 const turned = () => Number(document.documentElement.dataset.turn ?? 0)
 const turnPage = (angle: number) => {

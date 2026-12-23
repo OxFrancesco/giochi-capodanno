@@ -1,10 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { boxAt, drive, type Kart, luck, newKart } from "../src/client/motion/drive.ts"
+import { boxAt, drive, type Kart, luck, newKart, steerTo, tell } from "../src/client/motion/drive.ts"
 import { type Model, VERTEX_FLOATS } from "../src/client/gpu/mesh.ts"
 import { readModels } from "../src/client/models/read.ts"
 import { TUNES } from "../src/client/motion/music.ts"
 import { bladeOf, facing, fromAngles, heading, turned, wheel, back } from "../src/client/motion/sensors.ts"
 import { stops, Swings } from "../src/client/motion/swing.ts"
+import { Ghost } from "../src/client/motion/follow.ts"
+import { held, LANDS, lunge, over } from "../src/client/motion/strike.ts"
 import { ahead, EDGE, spotAt, trackOf } from "../src/client/motion/track.ts"
 import { dot, type Vec3 } from "../src/client/gpu/math.ts"
 import type * as Blades from "../src/game/blades.ts"
@@ -193,7 +195,7 @@ describe("the roads", () => {
         expect(Math.abs(dot(a.t, a.u))).toBeLessThan(1e-6)
         // The road never twists more than a little from one piece to the next.
         expect(dot(a.u, b.u)).toBeGreaterThan(0.97)
-        expect(Math.abs(a.k)).toBeLessThan(1 / 14)
+        expect(Math.abs(a.k)).toBeLessThan(1 / 11)
       })
       let near = Infinity
       for (let i = 0; i < spots.length; i += 3) {
@@ -217,20 +219,53 @@ describe("the roads", () => {
         }
         return { t, rails }
       }
-      const good = lap((k) => -k.x * 0.25 - k.h * 1.6)
+      const good = lap((k) => steerTo(track, k, 0))
       const none = lap(() => 0)
       const drunk = lap((_, t) => Math.sin(t * 1.7) + Math.sin(t * 0.6) * 0.6)
       expect(good.t).toBeGreaterThan(45)
       expect(good.t).toBeLessThan(95)
       expect(good.rails).toBe(0)
       // Steering has to be worth something.
-      expect(none.t).toBeGreaterThan(good.t * 1.03)
+      expect(none.t).toBeGreaterThan(good.t * 1.15)
       expect(none.t).toBeLessThan(140)
       expect(drunk.t).toBeLessThan(140)
       expect(drunk.t).toBeGreaterThan(good.t)
       console.log(`road ${n}: ${Math.round(track.length)} long, good ${good.t.toFixed(0)} s, hands off ${none.t.toFixed(0)} s (${none.rails} bumps), drunk ${drunk.t.toFixed(0)} s (${drunk.rails} bumps)`)
     })
   }
+  test("somebody else's kart is where it says, and never jumps, with ten messages a second that come unevenly", () => {
+    const track = trackOf(0)
+    const real = newKart(0), ghost = new Ghost()
+    let t = 0, next = 0, last = 0, worst = 0, jump = 0
+    for (let i = 0; i < 60 * 40; i++, t += 1000 / 60) {
+      const steer = Math.max(-1, Math.min(1, steerTo(track, real, Math.sin(t / 900) * 2.5)))
+      drive(track, real, { steer, drift: Math.floor(t / 1500) % 2 === 0 }, 0, 1 / 60)
+      if (t >= next) {
+        ghost.hear(tell(real, steer), t)
+        next = t + 60 + (i * 37 % 80)
+      }
+      ghost.step(track, 1 / 60, t)
+      const s = ghost.see()
+      if (t > 1000) {
+        worst = Math.max(worst, Math.abs(s.s - real.s), Math.abs(s.x - real.x))
+        jump = Math.max(jump, Math.abs(s.s - last - real.v / 60))
+      }
+      last = s.s
+    }
+    expect(worst).toBeLessThan(1.6)
+    // From one picture to the next it goes on by its own speed, give or take a hand's width.
+    expect(jump).toBeLessThan(0.3)
+  })
+  test("a cut reaches the other one when it lands, and ends back on guard", () => {
+    const s = { t: 0, angle: 0.7, power: 1, stopped: false }
+    let far = 0, at = 0
+    for (; !over(s); s.t += 1 / 120) if (lunge(s) > far) far = lunge(s), at = s.t
+    expect(far).toBeGreaterThan(1.1)
+    expect(Math.abs(at - LANDS)).toBeLessThan(0.12)
+    expect(lunge(s)).toBeLessThan(0.05)
+    const hand = fromAngles(20, 80, 5)
+    expect(Math.abs(hand.reduce((sum, v, i) => sum + v * held(hand, s)[i], 0))).toBeCloseTo(1)
+  })
   test("distances go around the start line", () => {
     const track = trackOf(0)
     expect(ahead(track, track.length - 5, 5)).toBeCloseTo(10)

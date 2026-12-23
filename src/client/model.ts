@@ -37,9 +37,12 @@ export const Hud = Schema.Struct({
   item: Schema.NullOr(Schema.Number),
   rolling: Schema.Boolean,
   warn: Schema.Boolean,
-  order: Schema.Array(Schema.String)
+  order: Schema.Array(Schema.String),
+  touch: Schema.Boolean,
+  drift: Schema.Number,
+  views: Schema.Array(Schema.Struct({ id: Schema.String, place: Schema.Number, lap: Schema.Number }))
 })
-export const NO_HUD: typeof Hud.Type = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [] }
+export const NO_HUD: typeof Hud.Type = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
 
 export const Model = Schema.Struct({
   lang: Lang,
@@ -76,7 +79,7 @@ export const Model = Schema.Struct({
   ship: Schema.NullOr(Schema.Number),
   target: Schema.NullOr(Schema.Number),
   slow: Schema.String, // the turn that has been waiting for too long
-  motion: Schema.Literals(["off", "asking", "on", "none"]), // whether tilting this phone moves the game
+  motion: Schema.Literals(["off", "asking", "on", "none", "thumb"]), // whether moving this phone moves the game. `thumb`: it doesn't, and they play anyway
   music: Schema.NullOr(Schema.Boolean), // on or off by choice, or null for whoever usually plays it
   hud: Hud, // what the race or the duel writes over the picture
   late: Schema.Number, // whoever hasn't called it since then can be caught now
@@ -122,9 +125,9 @@ export const Message = UiSchema.TaggedEnum({
   StartedStage: { kind: Schema.String },
   Acted: { action: Action },
   PressedReady: {},
-  TriedMotion: {},
+  ChoseThumb: {},
   ToggledMusic: { on: Schema.Boolean },
-  GotMotion: { motion: Schema.Literals(["on", "none"]) },
+  GotMotion: { motion: Schema.Literals(["off", "asking", "on", "none"]) },
   ChangedHud: { hud: Hud },
   ChoseGame: { game: GameId },
   OpenedSheet: { sheet: Schema.Literals(["invite", "people"]) },
