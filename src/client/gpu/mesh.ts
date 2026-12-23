@@ -19,7 +19,7 @@ export const addModels = (all: ReadonlyMap<string, Model>) => {
 }
 
 /** The shapes every phone has, and the few a scene builds for itself, such as a road. */
-export type MeshId = keyof typeof SHAPES | "own0" | "own1" | "own2" | `m:${string}`
+export type MeshId = keyof typeof SHAPES | "own0" | "own1" | "own2" | "own3" | `m:${string}`
 
 const push = (s: Shape, p: Vec3, n: Vec3, u: number, v: number, tex: number) => {
   s.v.push(...p, ...n, u, v, tex)

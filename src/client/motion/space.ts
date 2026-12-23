@@ -69,7 +69,7 @@ export const roadShape = (track: Track): Shape => {
     const first = s.v.length / 9
     points.forEach((p, i) => {
       const next = i >= 2 ? 1 : 0
-      s.v.push(...p, ...normals[next], ...(uv ? [i % 2 === 0 ? 0.01 : 0.99, uv[next]] : [0, 0]), uv ? 1 : 0)
+      s.v.push(...p, ...normals[next], ...(uv ? [i % 2 === 0 ? 0.008 : 0.792, uv[next]] : [i % 2 === 0 ? 0.82 : 0.98, next]), 1)
     })
     s.i.push(first, first + 1, first + 2, first + 2, first + 1, first + 3)
   }
@@ -113,7 +113,15 @@ export const railShape = (track: Track): Shape => {
 }
 
 /** Dark tiles with a line in the middle. The lines rush by, which is what makes it look fast. */
-export const paintRoad = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+export const paintRoad = (ctx: CanvasRenderingContext2D, whole: number, h: number) => {
+  // The last fifth is for the sides and the underside, which only see light from below.
+  const w = whole * 0.8
+  const under = ctx.createLinearGradient(w, 0, whole, 0)
+  under.addColorStop(0, "#5b4bd0")
+  under.addColorStop(0.5, "#8a6cf0")
+  under.addColorStop(1, "#5b4bd0")
+  ctx.fillStyle = under
+  ctx.fillRect(w, 0, whole - w, h)
   ctx.fillStyle = "#26233f"
   ctx.fillRect(0, 0, w, h)
   ctx.fillStyle = "#2b2847"

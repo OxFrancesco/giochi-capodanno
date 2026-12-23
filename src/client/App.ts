@@ -890,8 +890,8 @@ const bladesDock = (h: H, model: Model, snap: Snapshot, g: BladesView) => {
   const w = words(model.lang)
   const { you } = model
   if (g.phase === "ready") return readyDock(h, model, snap, g)
-  if (g.phase === "over") {
-    return h.section.class("dock").children(Heading(h, g.winner === null ? w.ended : w.duelWins(nameIn(snap, g.winner)), w.ended), again(h, model, snap))
+  if (g.phase === "over" && !model.hud.hold) {
+    return h.section.class("dock").children(Heading(h, g.winner === null ? w.ended : w.duelWins(nameIn(snap, g.winner))), again(h, model, snap))
   }
   const mine = g.duels.find((d) => d.a === you || d.b === you)
   const d = mine?.winner === null ? mine : g.duels.find((x) => x.winner === null) ?? g.duels[g.duels.length - 1]
@@ -901,7 +901,7 @@ const bladesDock = (h: H, model: Model, snap: Snapshot, g: BladesView) => {
   const [near, far] = d.b === you ? [1, 0] : [0, 1]
   const side = (i: number) => {
     const id = i === 0 ? d.a : d.b
-    return h.div.class("side").children(
+    return h.div.class("side").style({ "--team": COLORS[snap.players.find((p) => p.id === id)?.color ?? 0] }).children(
       h.span.class("name").children(dot(h, snap.players.find((p) => p.id === id)?.color ?? 0), nameIn(snap, id)),
       h.span.class("hits").attr("aria-label", String(d.points[i])).children(
         Array.from({ length: g.hits }, (_, k) => h.span.key(String(k)).class("pip", k < d.points[i] && "on"))
@@ -937,11 +937,12 @@ const hud = (h: H, model: Model, snap: Snapshot, tv: boolean) => {
     ),
     racing && h.canvas.key("map").class("map").attrs({ width: "200", height: "200", "aria-hidden": "true" }),
     driving && warn && h.div.key("warn").class("warn").children(Icon(h, "cork")),
-    racing && views.map(({ id, lap, place }) =>
+    racing && views.map(({ id, item, lap, place }) =>
       h.div.key(`view-${id}`).class("view").children(
         h.strong.key(String(place)).children(w.race.place(place)),
         h.span.children(dot(h, snap.players.find((p) => p.id === id)?.color ?? 0), nameIn(snap, id)),
-        h.span.children(w.race.lap(lap, g.laps))
+        h.span.children(w.race.lap(lap, g.laps)),
+        item !== null && h.span.key(`item-${item}`).class("has").children(Icon(h, ITEM_ICONS[item] ?? "fizz"), w.race.items[item])
       )),
     driving && h.div.key("wheel").class("wheel").attr("aria-hidden", "true").children(h.i()),
     driving && handheld && h.div.key("drift").class("drift", drift > 0 && "on", drift > 1 && `worth-${drift - 1}`).children(w.race.drift),
@@ -964,6 +965,8 @@ const view = AppDef.view((h, model) => {
   const log = snap?.log.filter((l) => l.roll <= model.settled).at(-1)
   const board = boardOf(model.game)
   const moving = g?.kind === "kart" || g?.kind === "blades"
+  // The knockout is worth watching before anything is written over it.
+  const busy = moving && (g.phase !== "over" ? g.phase !== "ready" : model.hud.hold)
   const racing = g?.kind === "kart" && g.phase === "race"
   return h.main.class("app", tv && "tv", racing && "racing", snap !== null && model.sending && "sending").children(
     h.canvas.class("stage").attr("aria-label", w.table).onMount(
@@ -1023,11 +1026,11 @@ const view = AppDef.view((h, model) => {
     ),
     tv && snap !== null && g !== null && model.hud.views.length === 0 && h.aside.class("tv-invite").children(
       // While everything moves, only the code: the picture is for whoever plays.
-      !(moving && g.phase !== "over" && g.phase !== "ready") && Qr(h, link(h.props.origin, snap), w.qr),
+      !busy && Qr(h, link(h.props.origin, snap), w.qr),
       h.p.class("mono").children(snap.code)
     ),
     model.styling === null && snap !== null && hud(h, model, snap, tv),
-    g !== null && !(moving && g.phase !== "over") && log && h.p.class("log").children(sayAll(lang, log.text)),
+    g !== null && !moving && log && h.p.class("log").children(sayAll(lang, log.text)),
     snap === null
       ? (tv || model.session !== null
         ? h.section.class("dock").children(h.p.class("lead").children(model.session === null ? w.roomMissing : w.entering))

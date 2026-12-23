@@ -32,6 +32,7 @@ export type Editing = typeof Editing.Type
 
 export const Hud = Schema.Struct({
   big: Schema.String,
+  hold: Schema.Boolean,
   place: Schema.Number,
   lap: Schema.Number,
   item: Schema.NullOr(Schema.Number),
@@ -40,9 +41,9 @@ export const Hud = Schema.Struct({
   order: Schema.Array(Schema.String),
   touch: Schema.Boolean,
   drift: Schema.Number,
-  views: Schema.Array(Schema.Struct({ id: Schema.String, place: Schema.Number, lap: Schema.Number }))
+  views: Schema.Array(Schema.Struct({ id: Schema.String, place: Schema.Number, lap: Schema.Number, item: Schema.NullOr(Schema.Number) }))
 })
-export const NO_HUD: typeof Hud.Type = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
+export const NO_HUD: typeof Hud.Type = { big: "", hold: false, place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
 
 export const Model = Schema.Struct({
   lang: Lang,

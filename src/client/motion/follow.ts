@@ -21,6 +21,7 @@ export interface Seen {
   readonly shielded: boolean
   readonly drifting: boolean
   readonly tricking: boolean
+  readonly item: number | null
 }
 
 /**
@@ -81,7 +82,8 @@ export class Ghost {
       boosted: (flags & FLAGS.BOOSTED) !== 0,
       shielded: (flags & FLAGS.SHIELDED) !== 0,
       drifting: k.drifting,
-      tricking: k.trick
+      tricking: k.trick,
+      item: k.item
     }
   }
 }
@@ -96,6 +98,10 @@ export class Chase {
   /** 0 to 1, for the lines that rush past. */
   boost = 0
   jolt = 0
+  /** The lens dips after a landing, on a spring. */
+  private dip = 0
+  private dipping = 0
+  private flew = false
 
   /** `turn` looks from another side: 0 from behind, half a turn from the front. `lift` raises it. */
   film(k: Seen, spot: Spot, ground: number, seconds: number, { calm, fast, lift, tall, turn }: { readonly calm: boolean; readonly fast: number; readonly lift: number; readonly tall: boolean; readonly turn: number }, clock: number) {
@@ -106,11 +112,15 @@ export class Chase {
     this.u = normalize(mix(this.u, spot.u, near(seconds, this.high === 0 ? 1e3 : 7)))
     const u = normalize(sub(this.u, scale(this.f, dot(this.u, this.f))))
     this.high = lerp(this.high, Math.max(ground, k.y * 0.8) + 1e-4, near(seconds, 9))
-    this.boost = lerp(this.boost, k.boosted ? 1 : 0, near(seconds, k.boosted ? 8 : 2.6))
-    this.far = lerp(this.far, 5.1 + this.boost * 1.1 + (k.spinning ? 0.8 : 0), near(seconds, 5))
-    this.fov = lerp(this.fov, 0.98 + fast * 0.06 + this.boost * 0.2 + (tall ? 0.28 : 0), near(seconds, 6))
+    this.boost = lerp(this.boost, k.boosted ? 1 : 0, near(seconds, k.boosted ? 13 : 3.6))
+    this.far = lerp(this.far, 5 + this.boost * 1.5 + (k.spinning ? 0.8 : 0), near(seconds, 5))
+    this.fov = lerp(this.fov, 0.94 + fast * 0.1 + this.boost * 0.27 + (tall ? 0.28 : 0), near(seconds, 9))
     this.jolt = Math.max(0, this.jolt - seconds)
 
+    if (this.flew && k.y < 0.05) this.dipping -= 2.6
+    this.flew = k.y > 0.3
+    this.dipping += (-this.dip * 120 - this.dipping * 13) * Math.min(seconds, 0.05)
+    this.dip += this.dipping * Math.min(seconds, 0.05)
     const right = cross(this.f, u)
     const p = place(spot, k.x, this.high)
     const shaking = calm ? 0 : this.jolt + this.boost * 0.05
@@ -118,7 +128,7 @@ export class Chase {
     const way = turn === 0 ? this.f : add(scale(this.f, Math.cos(turn)), scale(right, Math.sin(turn)))
     const front = (1 - Math.cos(turn)) / 2
     const far = this.far * (1 - front * 0.22)
-    const eye = add(add(p, scale(way, -far)), add(scale(u, lerp(2.25 + lift, 1.25, front) + wobble(2)), scale(right, wobble(0))))
+    const eye = add(add(p, scale(way, -far)), add(scale(u, lerp(2.25 + lift, 1.25, front) + wobble(2) + this.dip), scale(right, wobble(0))))
     const at = add(add(p, scale(this.f, lerp(5.5, 0, front))), add(scale(u, lerp(0.85, 0.75, front)), scale(right, k.steer * 0.35 * (1 - front))))
     // The picture leans into the bend with you.
     const roll = calm ? 0 : Math.max(-1.3, Math.min(1.3, k.w * k.v / 40)) * 0.045 * (1 - front) + wobble(1) * 0.1

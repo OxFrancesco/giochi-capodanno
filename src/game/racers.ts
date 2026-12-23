@@ -1,4 +1,4 @@
-import { boxAt, BUBBLE, charged, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, steerTo, tell } from "../client/motion/drive.ts"
+import { bounce, boxAt, BUBBLE, charged, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, steerTo, tell } from "../client/motion/drive.ts"
 import { ahead, LANES, spotAt, type Track, trackOf } from "../client/motion/track.ts"
 import type { Action, Live } from "../shared/protocol.ts"
 import type { State } from "./kart.ts"
@@ -45,7 +45,7 @@ interface Racer {
 export class Racers {
   private readonly track: Track
   private readonly racers: Array<Racer>
-  private readonly people = new Map<string, { s: number; x: number }>()
+  private readonly people = new Map<string, { s: number; x: number; m: number; v: number; y: number }>()
   private corks: Array<{ readonly to: string; readonly at: number }> = []
   private spills: Array<{ readonly id: string; readonly by: string; readonly s: number; readonly x: number; readonly at: number }> = []
   private last: number
@@ -65,8 +65,9 @@ export class Racers {
   }
 
   /** What a phone just said, `["m", ...]` or `["e", ...]`. */
-  hear(by: string, [kind, a, b, c, d]: Live, now: number) {
-    if (kind === "m" && typeof a === "number" && typeof b === "number") this.people.set(by, { s: a, x: b })
+  hear(by: string, [kind, a, b, c, d, ...more]: Live, now: number) {
+    const n = (v: unknown) => (typeof v === "number" ? v : 0)
+    if (kind === "m" && typeof a === "number" && typeof b === "number") this.people.set(by, { s: a, x: b, v: n(d), y: n(more[1]), m: n(more[4]) })
     else if (a === "cork" && typeof b === "string") this.fly(by, b, now)
     else if (a === "spill" && typeof b === "string" && typeof c === "number" && typeof d === "number") this.spills.push({ id: b, by, s: c, x: d, at: now })
     else if (a === "mop") this.spills = this.spills.filter((s) => s.id !== b)
@@ -168,7 +169,7 @@ export class Racers {
       const o = id === r.id ? null : this.at(id)
       if (!o) continue
       const ds = o.s - k.s, dx = o.x - k.x
-      if (ds > -1.5 && ds < 5 && Math.abs(dx) < 1.5) lane = k.x - (dx === 0 ? (r.seed % 2 < 1 ? 1 : -1) : Math.sign(dx)) * 1.8
+      if (ds > -1.5 && ds < 6 && Math.abs(dx) < 2) lane = k.x - (dx === 0 ? (r.seed % 2 < 1 ? 1 : -1) : Math.sign(dx)) * 2.2
     }
     lane = Math.max(-3.7, Math.min(3.7, lane))
     const t = now / 1000 + r.seed * 5
@@ -185,6 +186,10 @@ export class Racers {
     const before = k.s
     for (const bump of drive(track, k, { steer: r.steer, drift }, Math.max(0, first - k.s) * 0.6, dt)) {
       if (bump === "jump" && this.chance() < TRICKS[level]) k.trick = true
+    }
+    for (const id of order) {
+      const o = id === r.id ? null : this.at(id)
+      if (o && Math.abs(o.s - k.s) < 3) bounce(k, o, dt)
     }
     const box = this.g.items && !r.done ? boxAt(track, before, k) : null
     if (box) {

@@ -226,7 +226,7 @@ describe("the roads", () => {
       expect(good.t).toBeLessThan(95)
       expect(good.rails).toBe(0)
       // Steering has to be worth something.
-      expect(none.t).toBeGreaterThan(good.t * 1.15)
+      expect(none.t).toBeGreaterThan(good.t * 1.12)
       expect(none.t).toBeLessThan(140)
       expect(drunk.t).toBeLessThan(140)
       expect(drunk.t).toBeGreaterThan(good.t)

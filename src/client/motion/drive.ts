@@ -55,9 +55,9 @@ export const HELP = 0.2
 export const yawAt = (v: number) => lerp(2.5, 1.55, clamp(v / TOP, 0, 1)) * clamp(v / 5, 0, 1)
 
 export const newKart = (place: number): Kart => ({
-  // Rows of three behind the line.
-  s: -4 - Math.floor(place / 3) * 3.4,
-  x: [0, -2.9, 2.9][place % 3],
+  // Rows of three behind the line, each a length behind the one beside it, so nobody touches at the start.
+  s: -4 - Math.floor(place / 3) * 5.4 - (place % 3) * 1.8,
+  x: [-2.7, 0, 2.7][place % 3],
   h: 0,
   m: 0,
   w: 0,
@@ -125,7 +125,7 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   // ---------- speed ----------
   const help = 1 + 0.1 * clamp(behind / 70, 0, 1)
   const top = spinning ? 5 : (k.boost > 0 ? BURST : TOP * (k.pace ?? 1) * (1 - 0.05 * Math.abs(steer) - (k.drifting ? 0.03 : 0))) * help
-  k.v += (top - k.v) * near(dt, k.v > top ? (spinning ? 5 : 1.5) : k.boost > 0 ? 5.5 : 1.25)
+  k.v += (top - k.v) * near(dt, k.v > top ? (spinning ? 5 : 1.5) : k.boost > 0 ? 5.5 : k.v < 14 ? 1.9 : 1.35)
 
   // ---------- turning ----------
   const most = yawAt(k.v)
@@ -190,6 +190,31 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   return bumps
 }
 
+/** How close two karts can get, along the road and across it. */
+const LONG = 2.05, WIDE = 1.75
+/** Two karts that touch push each other apart. It moves only `k`: the other one is moved by whoever drives it. */
+export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; readonly m: number; readonly v: number; readonly y: number }, dt: number): boolean => {
+  const ds = k.s - o.s, dx = k.x - o.x
+  if (Math.abs(ds) >= LONG || Math.abs(dx) >= WIDE || Math.abs(k.y - o.y) > 0.9) return false
+  const deepX = WIDE - Math.abs(dx), deepS = LONG - Math.abs(ds)
+  // Nose to tail: the one behind slows down to the speed of the one in front.
+  if (deepS < deepX * 0.8) {
+    k.s += Math.sign(ds || 1) * deepS * Math.min(1, dt * 10)
+    if (ds < 0 && k.v > o.v) {
+      const hard = k.v - o.v > 5
+      k.v = Math.max(8, o.v - 0.5)
+      return hard
+    }
+    return false
+  }
+  const side = dx === 0 ? (k.s > o.s ? 1 : -1) : Math.sign(dx)
+  k.x += side * deepX * Math.min(1, dt * 14)
+  if (k.push * side > 2.4) return false
+  const meet = (o.v * Math.sin(o.m) - (k.v * Math.sin(k.m) + k.push)) * side
+  k.push = side * Math.max(3, Math.min(6.5, 2.4 + meet * 0.7))
+  return true
+}
+
 /** How high a kart stands on a ramp it is driving up. */
 export const climb = (track: Track, s: number, x: number): number => {
   if (Math.abs(x) > RAMP.half) return 0
@@ -240,12 +265,14 @@ export const tell = (k: Kart, steer: number): Array<number> => [
   round(k.m, 1000),
   round(k.vy),
   round(k.w),
-  k.side
+  k.side,
+  k.item ?? -1
 ]
 /** Puts what was heard into a kart. */
 export const heard = (k: Kart, m: ReadonlyArray<number>) => {
-  const [s, x, h, v, flags = 0, y = 0, , charge = 0, go = h, vy = 0, w = 0, side = 0] = m
+  const [s, x, h, v, flags = 0, y = 0, , charge = 0, go = h, vy = 0, w = 0, side = 0, item = -1] = m
   Object.assign(k, { s, x, h, v, y, charge, m: go, vy, w, side, drifting: (flags & DRIFTING) !== 0, trick: (flags & TRICKING) !== 0 })
+  k.item = item < 0 ? null : item
   k.boost = flags & BOOSTED ? Math.max(k.boost, 0.2) : 0
   k.shield = flags & SHIELDED ? 1 : 0
   k.spin = flags & SPINNING ? Math.max(k.spin, 0.2) : 0

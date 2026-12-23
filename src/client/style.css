@@ -1071,7 +1071,10 @@ a.btn {
   line-height: 1;
   letter-spacing: -0.03em;
   text-shadow: 0 2px 24px rgb(0 0 0 / 0.55);
-  animation: land var(--duration-ui) var(--ease-out);
+  -webkit-text-stroke: 0.09em #1a1025;
+  paint-order: stroke fill;
+  rotate: -3deg;
+  animation: land 200ms var(--ease-out);
 }
 .big.long {
   font-size: 2.25rem;
@@ -1079,7 +1082,11 @@ a.btn {
 @keyframes land {
   from {
     opacity: 0;
-    transform: scale(1.35);
+    transform: scale(0.6);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.14);
   }
 }
 .place {
@@ -1138,9 +1145,16 @@ a.btn {
   height: 20rem;
   margin: 0 -10rem -10rem 0;
 }
+.view,
+.tv .order {
+  padding: 0.625rem 0.875rem;
+  border-radius: var(--radius);
+  corner-shape: squircle;
+  background: rgb(12 14 28 / 0.6);
+}
 .view {
   position: absolute;
-  left: 1.5rem;
+  left: 1.25rem;
   bottom: 1.25rem;
   display: grid;
   gap: 0.125rem;
@@ -1163,7 +1177,11 @@ a.btn {
 }
 :is(.split-2, .split-4) .view:nth-of-type(even),
 .split-3 .view:nth-of-type(2) {
-  left: calc(50% + 1.5rem);
+  left: calc(50% + 1.25rem);
+}
+.view .icon {
+  width: 1.5rem;
+  height: 1.5rem;
 }
 :is(.split-3, .split-4) .view:nth-of-type(-n + 2) {
   bottom: calc(50% + 1.25rem);
@@ -1425,10 +1443,12 @@ a.btn {
   width: 1.75rem;
   height: 0.625rem;
   border-radius: 999px;
-  background: rgb(0 0 0 / 0.5);
+  background: rgb(255 255 255 / 0.26);
+  box-shadow: 0 0 0 2px rgb(10 8 24 / 0.55);
 }
 .pip.on {
-  background: var(--primary);
+  background: var(--team, var(--primary));
+  animation: pop 320ms var(--ease-out);
 }
 
 /* A phone with turning locked, held on its side: the page turns itself. */

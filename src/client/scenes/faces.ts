@@ -1,5 +1,5 @@
 import { item, type Item } from "../gpu/frame.ts"
-import { add, clamp, cross, fromAxes, normalize, qmul, type Quat, rgb, rotY, scale, type Vec3 } from "../gpu/math.ts"
+import { add, clamp, cross, fromAxes, normalize, qmul, type Quat, rgb, rotY, rotZ, scale, type Vec3 } from "../gpu/math.ts"
 import { DRINKS, PIECES } from "../../shared/style.ts"
 import { turned } from "../motion/sensors.ts"
 import { hexOf } from "./props.ts"
@@ -45,6 +45,8 @@ export interface Mood {
   readonly wide?: number
   /** 0 calm, 1 almost closed: someone concentrating, or about to hit. */
   readonly narrow?: number
+  /** Squeezed shut: it hurts. */
+  readonly shut?: boolean
 }
 
 export class Eyes {
@@ -67,8 +69,8 @@ export class Eyes {
   }
 
   /** On anything else, such as a glass. */
-  on(eyes: readonly [Vec3, Vec3], look: Vec3, big: number, p: Vec3, q: Quat, size: Vec3, clock: number, { narrow = 0, wide = 0, x = 0, y = 0 }: Mood = {}) {
-    const blink = clock % this.beat < 0.11 && wide < 0.3 ? 0.12 : 1
+  on(eyes: readonly [Vec3, Vec3], look: Vec3, big: number, p: Vec3, q: Quat, size: Vec3, clock: number, { narrow = 0, shut = false, wide = 0, x = 0, y = 0 }: Mood = {}) {
+    const blink = shut || (clock % this.beat < 0.11 && wide < 0.3) ? 0.12 : 1
     const open = blink * (1 - narrow * 0.5) * (1 + wide * 0.35)
     const round = big * (1 + wide * 0.35)
     const mean = (size[0] + size[1] + size[2]) / 3
@@ -137,12 +139,13 @@ export class Crowd {
     this.joy = Math.max(0, this.joy - dt * 0.5)
     for (const c of this.people) {
       const pace = 5.5 + (c.seed % 3) * 0.7
-      const hop = Math.abs(Math.sin(clock * pace + c.seed * 1.7)) * (0.1 + this.joy * 0.75)
+      const hop = Math.abs(Math.sin(clock * (pace + Math.min(1, this.joy) * 2.5) + c.seed * (this.joy > 0.2 ? 0.55 : 1.7))) * (0.1 + Math.min(1.5, this.joy) * 0.85)
       const squash = 1 - Math.max(0, 0.14 - hop) * 0.9
       const s: Vec3 = [this.size * (2 - squash), this.size * squash, this.size * (2 - squash)]
       const p = add(c.at, scale(c.up, hop))
       c.cup.p = c.drink.p = p
-      c.cup.q = c.drink.q = c.pad.q = c.q
+      c.pad.q = c.q
+      c.cup.q = c.drink.q = this.joy > 0.05 ? qmul(c.q, rotZ(Math.sin(clock * 9 + c.seed * 2) * Math.min(1, this.joy) * 0.22)) : c.q
       c.cup.s = c.drink.s = s
       const rich = c.eyes.rich
       if (rich && eye) {

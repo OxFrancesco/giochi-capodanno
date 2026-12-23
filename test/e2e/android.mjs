@@ -23,19 +23,21 @@ const calm = () => sh("am force-stop com.google.android.apps.nexuslauncher; am b
 const shoot = (name) => writeFileSync(`${out}/${String(pictures++).padStart(2, "0")}-${browser}-${name}.png`, adb("exec-out", "screencap", "-p"))
 const APP = browser === "brave" ? sh("pm list packages").match(/package:(\S*brave\S*)/)?.[1] : "com.android.chrome"
 const G = 9.81, deg = Math.PI / 180
+/** Android works out how a phone is held from the raw gyroscope, so both have to say it. */
+const spin = (v) => (sensor("gyroscope-uncalibrated", 0, 0, v), sensor("gyroscope", 0, 0, v))
 const sensor = (name, ...v) => adb("emu", "sensor", "set", name, v.map((x) => x.toFixed(3)).join(":"))
 /** How far the phone is turned against the clock, seen from its front: 0 upright, 90 with its top to the left. */
 let at = 0
 /** Turns it there like a hand does, in about a third of a second: gravity and the gyroscope say the same thing. */
 const turn = async (to, ms = 320) => {
   const from = at, began = Date.now()
-  sensor("gyroscope", 0, 0, (to - from) * deg / (ms / 1000))
+  spin((to - from) * deg / (ms / 1000))
   for (let k = 0; k < 1; await wait(12)) {
     k = Math.min(1, (Date.now() - began) / ms)
     at = from + (to - from) * k
     sensor("acceleration", G * Math.sin(at * deg), G * Math.cos(at * deg), 0.05)
   }
-  sensor("gyroscope", 0, 0, 0)
+  spin(0)
 }
 
 // A TV with a room of its own, which only listens.

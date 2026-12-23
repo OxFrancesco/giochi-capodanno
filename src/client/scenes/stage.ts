@@ -68,6 +68,8 @@ export type StageEvent =
 export interface Hud {
   /** The big word in the middle: a countdown, or what just happened. */
   readonly big: string
+  /** It is over, but the picture hasn't shown it yet: no results until then. */
+  readonly hold: boolean
   readonly place: number
   readonly lap: number
   readonly item: number | null
@@ -82,10 +84,10 @@ export interface Hud {
   /** 0 not drifting, then 1 more for each step the drift is worth. */
   readonly drift: number
   /** Whose karts a TV shows, one picture each. */
-  readonly views: ReadonlyArray<{ readonly id: string; readonly place: number; readonly lap: number }>
+  readonly views: ReadonlyArray<{ readonly id: string; readonly place: number; readonly lap: number; readonly item: number | null }>
 }
 
-export const NO_HUD: Hud = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
+export const NO_HUD: Hud = { big: "", hold: false, place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
 
 /** A scene that films itself, for everything that isn't a table. */
 export interface Film {
