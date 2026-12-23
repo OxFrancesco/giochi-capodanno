@@ -260,7 +260,7 @@ describe("the roads", () => {
     const s = { t: 0, angle: 0.7, power: 1, stopped: false }
     let far = 0, at = 0
     for (; !over(s); s.t += 1 / 120) if (lunge(s) > far) far = lunge(s), at = s.t
-    expect(far).toBeGreaterThan(0.75)
+    expect(far).toBeGreaterThan(0.6)
     expect(Math.abs(at - LANDS)).toBeLessThan(0.12)
     expect(lunge(s)).toBeLessThan(0.05)
     const hand = fromAngles(20, 80, 5)

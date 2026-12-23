@@ -1180,8 +1180,8 @@ a.btn {
   left: calc(50% + 1.25rem);
 }
 .view .icon {
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 2.5rem;
+  height: 2.5rem;
   flex: none;
 }
 .view .icon-detail {

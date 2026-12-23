@@ -11,7 +11,7 @@ import { sensors, wheel } from "../motion/sensors.ts"
 import { freeTurning, lockSideways } from "../motion/start.ts"
 import { Hum, play, shake, tunes } from "../motion/sound.ts"
 import { clouds, facingEye, PAD_ARROWS, paintArrow, paintLine, paintPad, paintRamp, paintRoad, planetItems, railShape, roadShape, Sparks, stars, starsShape } from "../motion/space.ts"
-import { ahead, HALF, LANES, place, RAMP, type Spot, spotAt, type Track, trackOf } from "../motion/track.ts"
+import { ahead, EDGE, HALF, LANES, place, RAMP, type Spot, spotAt, type Track, trackOf } from "../motion/track.ts"
 import { Crowd, Eyes, faceYaw } from "./faces.ts"
 import { dressPiece, hexOf } from "./props.ts"
 import { type Film, type Hud, NO_HUD, playerOf, type Scene, type Shot, type Stage, type StageArgs } from "./stage.ts"
@@ -79,7 +79,7 @@ interface Spill {
 
 const WHEELS = [[-0.62, -0.64, 0.56], [0.62, -0.64, 0.56], [-0.68, 0.62, 0.66], [0.68, 0.62, 0.66]] as const
 /** What a drift throws up, by how much it is worth. */
-const CHARGE = ["#dff3ff", "#5fd4ff", "#ffc53d", "#ff4f9a"]
+const CHARGE = ["#dff3ff", "#1ea2ff", "#ff9200", "#ff2a86"]
 /** Messages a second about my own kart. */
 const TALK = 24
 /** How far the phone turns for a full turn of the wheel, in radians. */
@@ -357,7 +357,7 @@ export class KartScene implements Scene {
     for (let i = 0; i < many; i++) {
       const s = i / many * track.length, spot = spotAt(track, s)
       for (const side of [-1, 1]) {
-        this.lights.push({ s, it: item("mote", { p: place(spot, side * (HALF + 0.05), 0.66), s: [0.3, 0.3, 0.3], c: [...colors[i % 3], 1], glow: 1, shine: 0, shadow: false }) })
+        this.lights.push({ s, it: item("mote", { p: place(spot, side * (HALF + 0.75), 0.5), s: [0.3, 0.3, 0.3], c: [...colors[i % 3], 1], glow: 1, shine: 0, shadow: false }) })
       }
     }
     this.brackets = []
@@ -1119,7 +1119,11 @@ export class KartScene implements Scene {
           continue
         }
         const away = Math.hypot(...sub(glass.p, this.eye))
-        if (away < 4.2) continue
+        // They shrink away before they could cover the map or the names.
+        const small = clamp((away - 4.6) / 2.2, 0, 1)
+        if (small < 0.05) continue
+        glass.s = scale([0.95, 0.95, 0.95], small)
+        drop.s = scale([0.55, 0.55, 0.55], small)
         glass.mesh = away > 30 ? "m:ice.far" : "m:ice"
         drop.mesh = away > 22 ? "m:cap.far" : "m:cap"
         // The cap stands up and turns, like a coin, so its picture is seen.
@@ -1236,7 +1240,7 @@ export class KartScene implements Scene {
       b.rolled += (k.v + (boosted ? 6 : 0)) * dt / 0.3
       b.trick = k.tricking ? b.trick + dt : 0
       // A drift begins with a hop, and the back swings out.
-      if (drifting && !b.slid && !flying) b.hopping = 4.7
+      if (drifting && !b.slid && !flying) b.hopping = 5.3
       b.slid = drifting
       if (b.hop > 0 || b.hopping > 0) {
         b.hopping -= 24 * dt
@@ -1259,8 +1263,8 @@ export class KartScene implements Scene {
       const idle = Math.sin(this.clock * 31 + k.s) * (k.v < 2 ? 0.012 : 0.005)
       const ground = Math.max(k.y, climb(track, k.s, k.x)) + b.hop
       // However it is turned, no corner of it goes through a rail.
-      const reach = 0.92 * Math.abs(Math.cos(h)) + 1.28 * Math.abs(Math.sin(h))
-      const aside = Math.max(0, HALF - 0.16 - Math.min(reach, 1.75))
+      const reach = 1.12 * Math.abs(Math.cos(h)) + 1.3 * Math.abs(Math.sin(h))
+      const aside = Math.max(0, HALF - 0.16 - Math.min(reach, 1.85))
       const px = clamp(k.x, -aside, aside)
       const p = place(spot, px, ground)
       const on = (x: number, y: number, z: number) => add(p, add(add(scale(right, x), scale(spot.u, y)), scale(f, -z)))
@@ -1346,6 +1350,12 @@ export class KartScene implements Scene {
         }
       }
       b.lit = boosted
+      // Metal along the rail.
+      const scrape = !flying && k.v > 8 && Math.abs(k.x) > EDGE - 0.04 && Math.random() < 0.7
+      if (scrape) {
+        const side = Math.sign(k.x)
+        this.sparks.add({ p: place(spot, side * (HALF - 0.12), 0.34), v: add(scale(f, k.v * (0.3 + Math.random() * 0.4)), add(scale(spot.r, -side * (1 + Math.random() * 4)), scale(spot.u, 1 + Math.random() * 4))), color: Math.random() < 0.4 ? "#ffffff" : "#ffb84d", size: 0.2, life: 0.22, pull: scale(spot.u, -16), glow: 1.4, streak: 0.045 })
+      }
       const sliding = !flying && b.hop === 0 && ((drifting && k.v > 8) || spinning || Math.abs(k.h - k.m) > 0.22)
       if ((b.spat += dt) < 0.032) continue
       const passed = b.spat
@@ -1362,7 +1372,7 @@ export class KartScene implements Scene {
           for (const x of [-0.68, 0.68]) {
             for (let i = 0; i < 9; i++) {
               const a = i / 9 * Math.PI * 2
-              this.sparks.add({ p: on(x, 0.3, 0.7), v: add(scale(f, k.v * 0.85), add(scale(right, Math.cos(a) * 6.5), scale(spot.u, Math.sin(a) * 6.5))), color: CHARGE[worth], size: 0.26, life: 0.24, glow: 3, streak: 0.05 })
+              this.sparks.add({ p: on(x, 0.3, 0.7), v: add(scale(f, k.v * 0.85), add(scale(right, Math.cos(a) * 6.5), scale(spot.u, Math.sin(a) * 6.5))), color: CHARGE[worth], size: 0.28, life: 0.24, glow: 0.8, streak: 0.05 })
             }
           }
         }
@@ -1377,26 +1387,24 @@ export class KartScene implements Scene {
               life: 0.3 + worth * 0.05,
               streak: 0.05,
               pull: scale(spot.u, -15),
-              glow: 2.2
+              // Any brighter and every colour turns white.
+              glow: worth === 0 ? 1.2 : 0.7
             })
           }
         }
       }
       if (!drifting) b.worth = 0
       if (k.tricking && b.trick < 0.5) {
-        for (let i = 0; i < 2; i++) this.sparks.add({ p: on((Math.random() - 0.5) * 1.6, 0.5 + Math.random(), (Math.random() - 0.5) * 1.6), v: scale(f, k.v * 0.8), color: ["#ffe066", "#ffffff", b.drink][i % 3], size: 0.2, life: 0.45, mesh: "cube", glow: 2 })
+        for (let i = 0; i < 2; i++) this.sparks.add({ p: on((Math.random() - 0.5) * 1.6, 0.5 + Math.random(), (Math.random() - 0.5) * 1.6), v: scale(f, k.v * 0.8), color: ["#ffe066", "#ffffff", b.drink][i % 3], size: 0.12, life: 0.4, mesh: "cube", glow: 1.2 })
       }
       if (boosted) {
         this.sparks.add({
           p: on((Math.random() - 0.5) * 0.7, 0.45, 1.5),
           v: add(scale(f, k.v * 0.3), scale(spot.u, 0.6 + Math.random())),
           color: Math.random() < 0.4 ? "#ffffff" : b.drink,
-          size: 0.16 + Math.random() * 0.16,
-          life: 0.7,
-          grow: 1.4,
-          clear: 0.7,
-          glow: 1.1,
-          smoke: true
+          size: 0.14 + Math.random() * 0.08,
+          life: 0.28,
+          glow: 1.1
         })
       } else if (k.v < 4 && Math.random() < 0.3) this.puff(on(Math.random() < 0.5 ? -0.24 : 0.24, 0.42, 1.25), add(scale(f, -1.2), scale(spot.u, 0.6)), 0.13, 0.6)
     }
@@ -1429,14 +1437,21 @@ export class KartScene implements Scene {
     if (boost < 0.3 || this.stage.calm) return []
     const k = this.at(this.seeing)
     if (!k) return []
+    const look = normalize(this.look)
     return this.streaks.map(({ a, far, it, z }) => {
       const along = 13 - ((this.clock * 2.6 + z) % 1) * 20
       const spot = spotAt(track, k.s + along)
-      it.hidden = false
       it.p = place(spot, k.x * 0.7 + Math.cos(a) * far * 1.35, 2.6 + Math.sin(a) * far * 0.95)
       it.q = fromAxes(spot.r, spot.t, cross(spot.r, spot.t))
       it.s = [0.035, 4.5, 0.035]
       it.c[3] = 0.34 * boost
+      // Only around the rim: nothing crosses the kart or the road ahead.
+      const rim = [-2.25, 2.25].every((end) => {
+        const d = sub(add(it.p, scale(spot.t, end)), this.eye)
+        const front = d[0] * look[0] + d[1] * look[1] + d[2] * look[2]
+        return front > 0.4 && Math.hypot(...sub(d, scale(look, front))) / front > 0.62
+      })
+      it.hidden = !rim
       return it
     })
   }

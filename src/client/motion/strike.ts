@@ -7,7 +7,7 @@ import { add, clamp, cross, fromAxes, normalize, type Quat, scale, turnTo, type 
 export const LANDS = 0.3
 const OVER = 0.72
 /** How far a lunge goes: from its own mark to where the blade reaches the other one. */
-const LUNGE = 0.85
+const LUNGE = 0.72
 
 export interface Strike {
   t: number
@@ -48,7 +48,7 @@ const cut = (s: Strike, t: number): Vec3 => {
   const go = clamp((t - COIL) / (LANDS - COIL), 0, 1), through = 1 - (1 - clamp((t - LANDS) / 0.12, 0, 1)) ** 2
   // Stopped where it landed, it bounces back.
   const at = s.stopped && t > LANDS ? -0.75 * smooth(LANDS + 0.1, 0.5, t) : -0.95 * (1 - go ** 1.7) + through * 1.05
-  return add(scale([Math.cos(s.angle), Math.sin(s.angle), 0], Math.sin(at)), [0, 0.16, -0.9 * Math.cos(at)])
+  return add(scale([Math.cos(s.angle), Math.sin(s.angle), 0], Math.sin(at)), [0, 0.2, -0.78 * Math.cos(at)])
 }
 /** The hand, with the cut laid over it while it lasts. `t` asks about a moment a little earlier. */
 export const held = (hand: Quat, s: Strike | null, t = s?.t ?? 0): Quat =>
@@ -63,21 +63,26 @@ export const twist = (s: Strike) => {
   return Math.cos(s.angle) * (first * 0.6 - through * (s.stopped ? 0.2 : 0.75))
 }
 
-/** A piece of what a blade sweeps over: narrow at the hand, as wide as the turn at the tip. Its middle points to -z. */
-export const sweepShape = (): Shape => {
-  const near = 0.45
-  return {
-    v: [-0.5 * near, 0, -near, 0, 1, 0, 0, 0, 0, 0.5 * near, 0, -near, 0, 1, 0, 0, 0, 0, -0.5, 0, -1, 0, 1, 0, 0, 0, 0, 0.5, 0, -1, 0, 1, 0, 0, 0, 0],
-    i: [0, 1, 2, 2, 1, 3]
-  }
+/** Turns no further than `most` radians. */
+export const towards = (from: Quat, to: Quat, most: number): Quat => {
+  const angle = 2 * Math.acos(Math.min(1, Math.abs(from[0] * to[0] + from[1] * to[1] + from[2] * to[2] + from[3] * to[3])))
+  return angle <= most ? to : turnTo(from, to, most / angle)
 }
-/** Where that piece goes, between a blade at `a` and at `b`, both `long` from the hand. */
-export const sweep = (a: Vec3, b: Vec3, long: number): { readonly q: Quat; readonly s: Vec3 } | null => {
+/** The nearest way a blade can point without going under the floor, which is `down` below the hand for its whole length. */
+export const lifted = (along: Vec3, down: number): Vec3 => {
+  if (along[1] >= down) return along
+  const flat = Math.hypot(along[0], along[2]), rest = Math.sqrt(1 - down * down)
+  // Straight down has no side to go to, so it goes to its own right.
+  return flat < 0.05 ? [rest, down, 0] : [along[0] / flat * rest, down, along[2] / flat * rest]
+}
+
+/** A piece of the ribbon behind the tip of a blade that turned from `a` to `b`: a flat strip `wide` along the blade. */
+export const ribbon = (hand: Vec3, a: Vec3, b: Vec3, long: number, wide: number): { readonly p: Vec3; readonly q: Quat; readonly s: Vec3 } | null => {
   const mid = normalize(add(a, b)), across = add(b, scale(a, -1))
-  const wide = Math.hypot(...across)
-  if (wide < 0.012) return null
-  const x = scale(across, 1 / wide), back = scale(mid, -1)
-  return { q: fromAxes(x, normalize(cross(back, x)), back), s: [wide * long * 1.04, 1, long] }
+  const chord = Math.hypot(...across)
+  if (chord < 0.006) return null
+  const x = scale(across, 1 / chord), z = scale(mid, -1), far = long - wide / 2
+  return { p: add(hand, scale(mid, far)), q: fromAxes(x, normalize(cross(z, x)), z), s: [chord * far * 1.08, 1, wide] }
 }
 
 /** A burst with long and short points, facing z: where two blades meet, or one lands. */

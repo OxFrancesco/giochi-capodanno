@@ -133,7 +133,8 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   k.w += (wanted - k.w) * near(dt, spinning ? 14 : k.drifting ? 8 : 12)
   const ds = k.v * Math.cos(k.m) / clamp(1 - bend * k.x, 0.5, 1.6) * dt
   // The road bends away under the kart.
-  const away = bend * ds * (1 - HELP)
+  // In the air nobody can steer much, so there the road takes the kart along.
+  const away = bend * ds * (1 - (flying ? 0.92 : HELP))
   k.h += k.w * dt - away
   k.m += -away
   // Hands off, it slowly lines up with the road.
@@ -155,7 +156,7 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
     const side = Math.sign(k.x)
     k.x = side * EDGE
     const hit = (k.v * Math.sin(k.m) + k.push) * side
-    if (hit > 5) {
+    if (hit > 3.8) {
       // Thrown back into the road, slower the straighter it went in.
       bumps.push("rail")
       k.push = -side * Math.min(7.5, hit * 0.6)
@@ -282,7 +283,8 @@ export const heard = (k: Kart, m: ReadonlyArray<number>) => {
 export const steerTo = (track: Track, k: Kart, lane: number): number => {
   const most = Math.max(0.5, yawAt(k.v))
   const bend = spotAt(track, k.s + 2 + k.v * 0.16).k
-  const hold = bend * k.v * (1 - HELP) / most
+  // In the air the road does it.
+  const hold = k.y > 0 ? 0 : bend * k.v * (1 - HELP) / most
   const point = clamp((lane - k.x) * 0.13, -0.42, 0.42)
   return clamp(hold + (point - k.h * 0.6 - k.m * 0.4) * 3.2 / most, -1, 1)
 }

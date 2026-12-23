@@ -353,7 +353,10 @@ export class Sparks {
   /** Everything but what would be a smudge on the lens. */
   seen(eye: Vec3) {
     const out: Array<Item> = []
-    for (const { it } of this.bits) if ((it.p[0] - eye[0]) ** 2 + (it.p[1] - eye[1]) ** 2 + (it.p[2] - eye[2]) ** 2 > 9) out.push(it)
+    for (const { bit, it } of this.bits) {
+      // Smoke grows, so it has to be gone sooner.
+      if ((it.p[0] - eye[0]) ** 2 + (it.p[1] - eye[1]) ** 2 + (it.p[2] - eye[2]) ** 2 > (bit.smoke ? 20 : 9)) out.push(it)
+    }
     return out
   }
 }
