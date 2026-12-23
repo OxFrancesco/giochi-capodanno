@@ -1,9 +1,9 @@
-import { botMove } from "../game/bot.ts"
+import { botTurn, type Level } from "../game/bot.ts"
 import { begin, RECORD_VERSION, type Recording, type Step, take, winners } from "../game/replay.ts"
 import * as Rooms from "../game/room.ts"
 import { type Lang, words } from "../shared/i18n.ts"
 import type { Mods } from "../shared/mods.ts"
-import { type Action, type GameId, PROTOCOL, type ServerMessage, UNO_GRACE } from "../shared/protocol.ts"
+import { type Action, type GameId, PROTOCOL, type ServerMessage } from "../shared/protocol.ts"
 import { say } from "../shared/say.ts"
 import type { News, Table } from "./play.ts"
 import { config, save } from "./store.ts"
@@ -91,6 +91,7 @@ export const online = (options: {
 export const solo = (options: {
   readonly name: string
   readonly bots: number
+  readonly level: Level
   readonly lang: Lang
   readonly mods: Mods | null
   readonly game: GameId | null
@@ -98,7 +99,7 @@ export const solo = (options: {
   readonly onOver: (recording: Recording) => void
 }) =>
 (on: (news: News) => void): Table => {
-  const { bots, game, lang, mods, name, onOver, speed } = options
+  const { bots, game, lang, level, mods, name, onOver, speed } = options
   const w = words(lang)
   const room = Rooms.makeRoom("SOLO", Date.now())
   room.rng = Math.floor(Math.random() * 2 ** 31)
@@ -133,31 +134,16 @@ export const solo = (options: {
     next()
   }
   const show = () => on({ t: "seen", seen: { snap: Rooms.view(room, me), you: me, mods: room.mods ?? null, lang } })
-  /** Whatever the computer players do next, after as long as a person would take. */
+  /** Whatever the computer players do next, after as long as a person would take. The clock of the rules isn't sped up. */
   const next = () => {
     clearTimeout(timer)
-    const g = room.game
-    if (g === null || g.phase === "over") return
-    const later = (ms: number, by: string, a: Action) => (timer = setTimeout(() => act({ at: Date.now(), by, a }), ms / speed))
-    if (g.kind === "uno" && g.exposed !== null) {
-      const { exposed } = g
-      const bot = room.players.find((p) => p.id !== me && p.id !== exposed)
-      // They usually remember to say it, and they do notice when you don't. The clock of the rules isn't sped up.
-      if (exposed !== me && chance(4) > 0) return later(900, exposed, { t: "uno" })
-      if (bot && (exposed === me || botMove(room, chance)?.[0] !== me)) {
-        return timer = setTimeout(() => act({ at: Date.now(), by: bot.id, a: { t: "catch" } }), UNO_GRACE + 1200)
-      }
-    }
-    const move = botMove(room, chance)
-    if (move === null || move[0] === me) return
-    // A team mate waits for you to be ready.
-    if (g.kind === "battle" && g.phase === "place" && g.teams[g.ready[0] ? 1 : 0].includes(me)) return
-    later(g.kind === "battle" ? 1100 : 1400, ...move)
+    const turn = botTurn(room, chance, Date.now())
+    if (turn) timer = setTimeout(() => act({ at: Date.now(), by: turn.by, a: turn.action }), turn.wait / speed + (turn.least ?? 0))
   }
 
   Rooms.using(room, Date.now())
   Rooms.addPlayer(room, name, me, "", Date.now())
-  for (let i = 1; i <= bots; i++) Rooms.addPlayer(room, `${w.cli.bot} ${i}`, `bot${i}`, "", Date.now())
+  for (let i = 1; i <= bots; i++) Rooms.addPlayer(room, `${w.cli.bot} ${i}`, `bot${i}`, "", Date.now()).bot = level
   room.log = []
   if (mods) act({ at: Date.now(), by: me, a: { t: "mods", mods } })
   if (game) act({ at: Date.now(), by: me, a: { t: "start", game } })

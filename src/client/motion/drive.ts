@@ -21,6 +21,8 @@ export interface Kart {
   vy: number
   /** Did a trick in this jump: landing gives a burst. */
   trick: boolean
+  /** How fast this one can go, 1 for people. */
+  pace?: number
   item: number | null
 }
 export interface Controls {
@@ -93,7 +95,7 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   k.drifting = drifting
 
   const help = 1 + 0.1 * clamp(behind / 70, 0, 1)
-  const top = spinning ? 5 : (k.boost > 0 ? BURST : TOP * (1 - 0.07 * Math.abs(steer) - (drifting ? 0.05 : 0))) * help
+  const top = spinning ? 5 : (k.boost > 0 ? BURST : TOP * (k.pace ?? 1) * (1 - 0.07 * Math.abs(steer) - (drifting ? 0.05 : 0))) * help
   k.v += (top - k.v) * (1 - Math.exp(-dt * (k.v > top ? (spinning ? 5 : 1.8) : k.boost > 0 ? 5 : 1.15)))
 
   // Turning is a little stronger when slow, so nobody gets stuck against the edge.

@@ -1,5 +1,5 @@
 // One whole game, from an empty room to a winner and the rematch, tapped through the real interface by every phone.
-//   [SAY=en] [RULES=1] node full.mjs http://localhost:3000 <alcolizzato|viafine|uno|battle> <players> [seconds]
+//   [SAY=en] [RULES=1] [BOTS=3 LEVEL=2] node full.mjs http://localhost:3000 <alcolizzato|viafine|uno|battle> <players> [seconds]
 // SAY=en plays it in English, RULES=1 with house rules the host saved before.
 // 3D drawing is off and motion is reduced, so it runs at full speed. The taps, the camera and the rules are the real ones.
 import { createRequire } from "node:module"
@@ -7,9 +7,11 @@ import { words } from "../../src/shared/i18n.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 const [, , base, game, count, seconds = "150"] = process.argv
 const n = Number(count)
+// Computer players, and how good they are: 0, 1 or 2. With them one phone is enough.
+const bots = Number(process.env.BOTS ?? 0), level = Number(process.env.LEVEL ?? 1)
 const lang = process.env.SAY ?? "it"
 const w = words(lang)
-const tag = `${game} x${n} ${lang}${process.env.RULES ? " house rules" : ""}`
+const tag = `${game} x${n} ${lang}${process.env.RULES ? " house rules" : ""}${bots ? ` with ${bots} bots at level ${level}` : ""}`
 const PIECES = [10, 6, 4, 9, 1]
 const BACKS = [5, 7, 6, 2, 4]
 const DRINKS = [2, 4, 1, 0, 5]
@@ -90,6 +92,19 @@ check("a taken colour can't be tapped", n < 2 || await phones[0].page.evaluate((
 })())
 
 const host = phones[0].page
+/** Adds computer players from the lobby, the way a host does. */
+const addBots = async () => {
+  await host.getByRole("button", { name: `${w.bots}: ${w.more}` }).waitFor()
+  for (let i = 0; i < bots; i++) {
+    await host.getByRole("button", { name: `${w.bots}: ${w.more}` }).click()
+    for (let k = 0; k < 100 && snap.players.length !== n + i + 1; k++) await wait(30)
+  }
+  await host.locator(".bots .tab", { hasText: w.botLevels[level] }).click()
+  for (let k = 0; k < 100 && snap.players.some((p) => (p.bot ?? level) !== level); k++) await wait(30)
+  check("the bots are in, at the level the host chose", snap.players.filter((p) => p.bot === level).length === bots)
+}
+if (n === 1 && bots > 0) check("alone, the button says what to do", await host.getByRole("button", { name: w.aloneHint }).isDisabled())
+if (bots > 0) await addBots()
 await host.locator(".game", { hasText: w.games[game] }).click()
 // DICE=2 asks for two dice at a small table too.
 if (process.env.DICE) await host.getByRole("button", { name: process.env.DICE === "2" ? w.twoDice : w.oneDie }).click()
@@ -101,7 +116,7 @@ if (process.env.RULES) {
   await host.getByRole("button", { name: w.done }).click()
   check("everyone reads which rules are on", (await Promise.all(phones.map((p) => p.page.getByText(w.withRules("Casa")).waitFor({ timeout: 5000 }).then(() => true, () => false)))).every(Boolean))
 }
-await host.getByRole("button", { name: w.start(n) }).click()
+await host.getByRole("button", { name: w.start(n + bots) }).click()
 for (let i = 0; i < 100 && snap.game === null; i++) await wait(50)
 
 /** A page that stops answering is the worst thing that can happen, so say where it is stuck. */
@@ -252,7 +267,7 @@ while (snap.game?.phase !== "over" && (Date.now() - began) / 1000 < Number(secon
     break
   }
 }
-if (game === "alcolizzato" || game === "viafine") check(`${dice} dice were thrown, saw ${far}`, far === dice && dice === (process.env.DICE ? Number(process.env.DICE) : n > 8 ? 2 : 1))
+if (game === "alcolizzato" || game === "viafine") check(`${dice} dice were thrown, saw ${far}`, far === dice && dice === (process.env.DICE ? Number(process.env.DICE) : n + bots > 8 ? 2 : 1))
 check("the game reaches the end", snap.game?.phase === "over")
 if (snap.game?.phase !== "over") {
   console.log(`FAIL ${tag}: not finished after ${moves} taps, ${JSON.stringify(snap.game.pos ?? snap.game.counts ?? snap.game.shots.map((x) => x.length))}`)
@@ -263,7 +278,7 @@ if (snap.game?.phase !== "over") {
 await wait(500)
 for (const phone of phones) for (let i = 0; i < 8 && (await see(phone.page)).drink; i++) await phone.page.getByRole("button", { name: w.drunk, exact: true }).click(), phone.drinks++
 const ends = await Promise.all(phones.map((p) => see(p.page)))
-check("everyone had a turn", n > 12 || [...turns.values()].every((t) => t > 0))
+check("everyone had a turn", n + bots > 12 || [...turns.values()].every((t) => t > 0))
 if (n > 12) console.log(`      ${[...turns.values()].filter((t) => t > 0).length} of ${n} had a turn`)
 check(`every phone shows the result: ${ends.map((e) => e.title).join(" | ")}`, ends.every((e) => [w.dragon(""), w.finishes_(""), w.won(""), w.weWon, w.weLost].some((x) => e.title.endsWith(x))))
 if (game === "battle" && snap.game.winner !== null) {
@@ -272,7 +287,8 @@ if (game === "battle" && snap.game.winner !== null) {
 } else check("all the phones name the same winner", new Set(ends.map((e) => e.title)).size === 1)
 check("only the host can start again", ends[0].buttons.includes(w.rematch) && ends.slice(1).every((e) => !e.buttons.includes(w.rematch)))
 check("the page says which language it is in", await host.evaluate(() => document.documentElement.lang) === lang)
-check("someone was told to drink", phones.some((p) => p.drinks > 0))
+check("someone was told to drink", bots > 0 || phones.some((p) => p.drinks > 0))
+check("no bot ever drank", snap.players.every((p) => p.bot === undefined || p.drinks === 0))
 const result = ends[0].title
 await press(host, w.rematch)
 await wait(500)
@@ -283,7 +299,7 @@ await host.getByRole("button", { name: w.players, exact: true }).click({ timeout
 })
 await host.getByRole("button", { name: w.changeGame }).click()
 await wait(300)
-check("the host can go back and change game", snap.game === null && await phones[1].page.getByText(w.hostChoosing(NAMES[0])).isVisible())
+check("the host can go back and change game", snap.game === null && (n < 2 || await phones[1].page.getByText(w.hostChoosing(NAMES[0])).isVisible()))
 console.log(`${problems.length === 0 ? "ok  " : "FAIL"} ${tag}: "${result}", ${moves} taps${cells.size ? `, ${cells.size} different cells, ${dice} dice` : ""}, drinks ${phones.map((p) => `${p.name} ${p.drinks}`).join(" ")}, longest pause ${(pause / 1000).toFixed(1)} s, ${Math.round((Date.now() - began) / 1000)} s`)
 if (process.env.WATCH || problems.length) for (const [why, k] of missed) console.log("      missed", k, why)
 for (const p of [...new Set(problems)].slice(0, 8)) console.log("     ", p)

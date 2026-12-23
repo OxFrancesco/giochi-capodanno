@@ -383,6 +383,9 @@ h2 {
   display: grid;
   gap: 0.5rem;
 }
+.bots {
+  gap: 0.25rem;
+}
 .beside {
   grid-template-columns: 1fr 1.6fr;
   align-items: center;
@@ -546,6 +549,8 @@ h2 {
   position: absolute;
   inset: auto 0 0;
   display: grid;
+  /* A long word on a button never makes the panel wider than the phone. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.875rem;
   max-height: 66dvh;
   overflow-y: auto;
@@ -564,6 +569,12 @@ h2 {
   margin: -0.5rem -1rem calc(-1.125rem - env(safe-area-inset-bottom, 0px));
   padding: 0.5rem 1rem calc(1.125rem + env(safe-area-inset-bottom, 0px));
   background: var(--card);
+}
+.foot .btn.grow {
+  padding: 0 0.75rem;
+  line-height: 1.15;
+  text-wrap: balance;
+  white-space: normal;
 }
 .dock > div:empty {
   display: none;
@@ -1160,4 +1171,21 @@ dialog::backdrop {
   border: 0;
   opacity: 0;
   font-size: 1rem;
+}
+
+/* The smallest phones. */
+@media (max-width: 350px) {
+  .foot {
+    flex-wrap: wrap;
+  }
+  .foot .btn {
+    flex: 1;
+  }
+  .foot .btn.grow {
+    flex-basis: 100%;
+  }
+  .invite .qr {
+    width: 7rem;
+    height: 7rem;
+  }
 }

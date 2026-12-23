@@ -1,7 +1,7 @@
 import { said } from "../shared/i18n.ts"
 import { KART_RULES, TRACKS } from "../shared/mods.ts"
 import { type Action, type KartView, RACE_CLOSES } from "../shared/protocol.ts"
-import { clock, drink, int, log, modsOf, nameOf, player, refuse, Refused, type Room } from "./room.ts"
+import { clock, drink, int, isBot, log, modsOf, nameOf, player, refuse, Refused, type Room } from "./room.ts"
 
 /**
  * The race. Every phone drives its own kart and tells the others where it is (see `live` in the worker), so the room
@@ -28,6 +28,8 @@ const COUNTDOWN = 5000
 const FASTEST_LAP = 9000
 /** How far a phone's own clock may be from the room's before the room uses its own. */
 const DRIFT = 3000
+/** How long the computers still have once every person has finished. */
+const BOTS_CLOSE = 6000
 
 export const start = (room: Room, ids: ReadonlyArray<string>): State => {
   const { items, laps, track } = modsOf(room).kart ?? KART_RULES
@@ -37,7 +39,8 @@ export const start = (room: Room, ids: ReadonlyArray<string>): State => {
     laps,
     items,
     order: [...ids],
-    ready: [],
+    // Computers are always ready.
+    ready: ids.filter((id) => isBot(room, id)),
     phase: "ready",
     startsAt: 0,
     times: {},
@@ -71,7 +74,12 @@ export const settle = (room: Room, g: State) => {
   const here = g.order.filter((id) => player(room, id)?.online)
   if (here.length === 0) return
   if (g.phase === "ready" && here.every((id) => g.ready.includes(id))) go(g)
-  else if (g.phase === "race" && g.closesAt !== null && here.every((id) => id in g.times)) end(room, g)
+  else if (g.phase === "race" && g.closesAt !== null) {
+    const people = here.filter((id) => !isBot(room, id))
+    if (here.every((id) => id in g.times)) end(room, g)
+    // Nobody wants to wait long for a computer.
+    else if (people.length > 0 && people.every((id) => id in g.times)) g.closesAt = Math.min(g.closesAt, clock.now() + BOTS_CLOSE)
+  }
 }
 
 export const act = (room: Room, g: State, by: string, a: Action) => {

@@ -27,6 +27,10 @@ Live at https://play.oddofrancesco.com, as the Cloudflare Worker `giochi-capodan
 - `src/cli` the terminal version
 - `cloudflare.config.ts` the Worker, its domain, its settings and its Durable Objects
 
+The host can add up to 11 computer players in the lobby, easy, medium or hard, so one person alone can play everything. The
+room itself plays for them, by the same rules: `src/game/bot.ts` for the games with turns, `racers.ts` and `duelists.ts`
+for the race and the duel. They never drink.
+
 Up to 30 players a room. The boards use two dice above 8 players, or whatever the host picks. A room and its finished
 games stay for 30 days after the last move.
 
@@ -58,7 +62,7 @@ custom squares let them through, so every board can be finished.
 curl -fsSL https://play.oddofrancesco.com/cli | sh   # needs Node 22
 giochi                      # a menu
 giochi new                  # a room, with a link for the phones
-giochi solo drunks --bots 3 # alone, without a network
+giochi solo drunks --bots 3 --level 3 # alone, without a network, against hard ones
 giochi replay BKQT          # any finished game of a room, move by move
 giochi rules show > mine.json && giochi rules save mine.json "Mine" && giochi rules use Mine
 ```

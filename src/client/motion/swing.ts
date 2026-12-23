@@ -1,5 +1,5 @@
 import { type Vec3 } from "../gpu/math.ts"
-import { across, angleBetween } from "./sensors.ts"
+import { across, angleBetween } from "./hands.ts"
 
 /** A swing, as the angle its tip travels at, seen by whoever swings: 0 to the right, up at a quarter turn. */
 export interface Swing {

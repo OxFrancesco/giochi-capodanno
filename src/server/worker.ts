@@ -1,5 +1,8 @@
 import { DurableObject } from "cloudflare:workers"
 import { Schema } from "effect"
+import { botTurn } from "../game/bot.ts"
+import { Duelists } from "../game/duelists.ts"
+import { Racers } from "../game/racers.ts"
 import { begin, type Entry, RECORD_VERSION, type Recording, type Step, take, winners } from "../game/replay.ts"
 import * as Rooms from "../game/room.ts"
 import { cleanKept, Kept, NOTHING } from "../shared/account.ts"
@@ -40,6 +43,9 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
   /** Where everyone is in a race or a duel, waiting to go out together. */
   private live = new Map<string, Live>()
   private flushing = false
+  /** The computer players: one thought at a time in the games with turns, or many a second in the other two. */
+  private thought: ReturnType<typeof setTimeout> | undefined
+  private playing: { readonly by: Racers | Duelists; readonly game: Rooms.Game; readonly timer: ReturnType<typeof setInterval> } | null = null
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env)
@@ -53,7 +59,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     if (this.room) this.room.rng ??= seed()
     // A new version drops the sockets without telling the room, so count who is really here.
     const here = new Set(ctx.getWebSockets().map((ws) => seatOf(ws).you))
-    for (const p of this.room?.players ?? []) if (p.online && !here.has(p.id)) this.presence(p, false)
+    for (const p of this.room?.players ?? []) if (p.online && p.bot === undefined && !here.has(p.id)) this.presence(p, false)
     void ctx.blockConcurrencyWhile(async () => {
       this.alarmAt = await ctx.storage.getAlarm()
     })
@@ -120,8 +126,13 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
       live = cleanLive(JSON.parse(raw))
     } catch { /* not a message */ }
     if (live === null) return
+    this.playing?.by.hear(seat.you, live, Date.now())
     if (live[0] === "e") return this.tell({ t: "event", by: seat.you, e: live.slice(1) })
     this.live.set(seat.you, live.slice(1))
+    this.flush()
+  }
+
+  private flush() {
     if (this.flushing) return
     this.flushing = true
     setTimeout(() => {
@@ -130,6 +141,53 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
       this.live = new Map()
       this.tell({ t: "live", m })
     }, FLUSH)
+  }
+
+  // ---------- the computer players ----------
+
+  /** After every change: does one of them have something to do? They only play while somebody is there to see it. */
+  private think(room: Rooms.Room) {
+    clearTimeout(this.thought ?? null)
+    const g = room.game
+    const bots = room.players.flatMap((p) => (p.bot === undefined ? [] : [{ id: p.id, level: p.bot }]))
+    const moving = (g?.kind === "kart" && g.phase === "race") || (g?.kind === "blades" && g.phase === "fight")
+    if (this.playing && (!moving || this.playing.game !== g || bots.length === 0)) {
+      clearInterval(this.playing.timer)
+      this.playing = null
+    }
+    if (bots.length === 0 || g === null || !Rooms.peopleHere(room)) return
+    if (moving) {
+      if (this.playing) return
+      const by = g.kind === "kart" ? new Racers(g, bots, Date.now()) : new Duelists(g as Extract<Rooms.Game, { kind: "blades" }>, bots, Date.now())
+      this.playing = { by, game: g, timer: setInterval(() => this.play(), FLUSH) }
+      return
+    }
+    const turn = botTurn(room, (n) => Math.floor(Math.random() * n), Date.now())
+    if (turn === null) return
+    this.thought = setTimeout(() => this.move(turn.by, turn.action), turn.wait + (turn.least ?? 0))
+  }
+
+  private play() {
+    const { playing, room } = this
+    if (!playing || !room) return
+    const { acts, events, moves } = playing.by.tick(Date.now())
+    for (const [id, live] of moves) this.live.set(id, live)
+    if (moves.length > 0) this.flush()
+    for (const [by, e] of events) this.tell({ t: "event", by, e })
+    for (const [by, action] of acts) this.move(by, action)
+  }
+
+  private move(by: string, action: Action) {
+    const { room } = this
+    if (!room || !Rooms.player(room, by)) return
+    try {
+      this.step(room, { at: Date.now(), by, a: action })
+    } catch (error) {
+      // Somebody was quicker. The next change makes it think again.
+      if (!(error instanceof Rooms.Refused)) throw error
+      return
+    }
+    this.publish(room)
   }
 
   private tell(message: ServerMessage) {
@@ -157,7 +215,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     const now = Date.now()
     if (this.ctx.getWebSockets().length === 0 && now - room.touched >= KEEP) return this.forget()
     const host = Rooms.player(room, room.host)
-    if (host && !host.online && now - host.seen >= HOST_GRACE && room.players.some((p) => p.online)) {
+    if (host && !host.online && now - host.seen >= HOST_GRACE && Rooms.peopleHere(room)) {
       this.step(room, { at: now, host: true })
       this.publish(room)
     } else this.wakeLater(room)
@@ -234,7 +292,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
 
     let you: Rooms.Player | null = null
     if (!m.tv) {
-      you = room.players.find((p) => m.token !== null && p.token === m.token) ??
+      you = room.players.find((p) => m.token !== null && p.bot === undefined && p.token === m.token) ??
         // Same name on a new browser while the old one is gone: give the seat back.
         room.players.find((p) => !p.online && name !== "" && p.name.toLowerCase() === name.toLowerCase()) ?? null
       if (you === null) {
@@ -291,12 +349,13 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
       const seat = seatOf(ws)
       if (ws !== except && seat.joined) send(ws, { t: "state", s: Rooms.view(room, seat.you) })
     }
+    this.think(room)
   }
 
   /** Wakes the room to replace a missing host, or to clear itself long after the last move. */
   private wakeLater(room: Rooms.Room) {
     const host = Rooms.player(room, room.host)
-    const at = host && !host.online && room.players.some((p) => p.online) ? host.seen + HOST_GRACE : room.touched + KEEP
+    const at = host && !host.online && Rooms.peopleHere(room) ? host.seen + HOST_GRACE : room.touched + KEEP
     // An alarm that rings early only sets the next one, so later times don't need a write.
     if (this.alarmAt !== null && this.alarmAt <= at) return
     this.alarmAt = at
@@ -304,6 +363,9 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
   }
 
   private async forget() {
+    clearTimeout(this.thought ?? null)
+    clearInterval(this.playing?.timer ?? null)
+    this.playing = null
     this.room = null
     this.entries = []
     this.written = null

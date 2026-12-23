@@ -1,7 +1,7 @@
 import type { Action, Alert, GameId, Snapshot } from "../shared/protocol.ts"
-import { type Said, said } from "../shared/i18n.ts"
+import { BOT_NAMES, type Said, said } from "../shared/i18n.ts"
 import { cleanMods, type Mods, ORIGINAL } from "../shared/mods.ts"
-import { BIG_TABLE, COLORS, LEVEL_COUNT, MAX_PLAYERS, sips } from "../shared/protocol.ts"
+import { BIG_TABLE, BOT_LEVELS, COLORS, LEVEL_COUNT, MAX_BOTS, MAX_PLAYERS, sips } from "../shared/protocol.ts"
 import { cleanStyle, defaultStyle, type Look, type Style } from "../shared/style.ts"
 import * as Battle from "./battle.ts"
 import * as Blades from "./blades.ts"
@@ -17,6 +17,8 @@ export interface Player {
   online: boolean
   drinks: number
   seen: number
+  /** A computer player, and how good it is. It never drinks. */
+  bot?: number
   style?: Style // missing in rooms saved before styles existed
   /** Sips this player can still take right now. It fills up again with time. */
   pace?: { left: number; at: number }
@@ -91,6 +93,9 @@ export const makeRoom = (code: string, now: number): Room => ({
 })
 
 export const player = (room: Room, id: string) => room.players.find((p) => p.id === id)
+export const isBot = (room: Room, id: string) => player(room, id)?.bot !== undefined
+/** Whether anybody is here to play with. */
+export const peopleHere = (room: Room) => room.players.some((p) => p.bot === undefined && p.online)
 export const nameOf = (room: Room, id: string) => player(room, id)?.name ?? "?"
 
 const rollOf = (room: Room) => room.game?.kind === "board" ? room.game.roll?.n ?? 0 : 0
@@ -124,7 +129,8 @@ const pour = (room: Room, p: Player, n: number): number => {
 }
 
 export const drink = (room: Room, ids: ReadonlyArray<string>, n: number, why: Said) => {
-  const to = [...new Set(ids)].filter((id) => player(room, id))
+  const to = [...new Set(ids)].filter((id) => player(room, id) && !isBot(room, id))
+  const people = room.players.filter((p) => p.bot === undefined).length
   if (to.length === 0 || n <= 0) return
   const drinking = new Map<number, Array<string>>()
   const spared: Array<string> = []
@@ -136,7 +142,7 @@ export const drink = (room: Room, ids: ReadonlyArray<string>, n: number, why: Sa
   for (const [got, who] of drinking) room.alerts.push({ id: room.nextId++, to: who, n: got, why, roll: rollOf(room) })
   while (room.alerts.length > 12) room.alerts.shift()
   const text = [...drinking].map(([got, who]) =>
-    who.length === room.players.length && who.length > 2
+    who.length === people && who.length > 2
       ? said("drinksAll", got)
       : who.length > 3
       ? said("drinksMany", who.length, got)
@@ -164,7 +170,12 @@ const isFree = (room: Room, color: number, id: string) =>
   Number.isInteger(color) && color >= 0 && color < COLORS.length && !room.players.some((p) => p.id !== id && p.color === color)
 
 export const addPlayer = (room: Room, name: string, id: string, token: string, now: number, look?: Look): Player => {
-  if (room.players.length >= MAX_PLAYERS) refuse("roomFull")
+  if (room.players.length >= MAX_PLAYERS) {
+    // A person is worth more than a computer.
+    const spare = room.players.findLast((p) => p.bot !== undefined)
+    if (spare === undefined || room.game !== null) refuse("roomFull")
+    else removePlayer(room, spare.id)
+  }
   const used = new Set(room.players.map((p) => p.color))
   let color = 0
   while (used.has(color)) color++
@@ -195,16 +206,35 @@ export const removePlayer = (room: Room, id: string) => {
   log(room, said("leaves", name))
   if (game?.kind === "kart") Kart.leave(room, game, id)
   else if (game?.kind === "blades") Blades.leave(room, game, id)
+  // Computers don't stay in a room by themselves.
+  if (!room.players.some((p) => p.bot === undefined)) room.players = []
   if (room.players.length < 2) room.game = null
   if (room.host === id) passHost(room)
 }
 
 export const passHost = (room: Room) => {
-  const next = room.players.find((p) => p.online && p.id !== room.host) ?? room.players.find((p) => p.id !== room.host)
+  const people = room.players.filter((p) => p.bot === undefined && p.id !== room.host)
+  const next = people.find((p) => p.online) ?? people[0]
   if (next) {
     room.host = next.id
     log(room, said("hostNow", next.name))
   } else if (!player(room, room.host)) room.host = ""
+}
+
+/** The host fills the table with computers, or sends them away. */
+const setBots = (room: Room, n: number, level: number) => {
+  const bots = () => room.players.filter((p) => p.bot !== undefined)
+  const people = room.players.length - bots().length
+  const most = Math.min(MAX_BOTS, MAX_PLAYERS - people, n)
+  while (bots().length > most) removePlayer(room, bots().at(-1)!.id)
+  while (bots().length < most) {
+    const name = BOT_NAMES.find((x) => !room.players.some((p) => p.name === x)) ?? "Bot"
+    let id = ""
+    do id = `bot${int(1e8).toString(36)}`
+    while (player(room, id))
+    addPlayer(room, name, id, "", clock.now()).bot = level
+  }
+  for (const p of bots()) p.bot = level
 }
 
 /** Someone went away or came back. Only the race and the duel care: they go on without waiting for a turn. */
@@ -266,6 +296,11 @@ export const act = (room: Room, by: string, a: Action): void => {
       if (a.dice !== 1 && a.dice !== 2) refuse("badValue")
       room.dice = a.dice
       return
+    case "bots":
+      if (!host) refuse("hostOnly")
+      if (!Number.isInteger(a.n) || a.n < 0 || !Number.isInteger(a.level) || a.level < 0 || a.level >= BOT_LEVELS) refuse("badValue")
+      if (g) refuse("rulesInLobby")
+      return setBots(room, a.n, a.level)
     case "mods":
       if (!host) refuse("hostOnly")
       if (g && g.phase !== "over") refuse("rulesInLobby")
@@ -307,13 +342,14 @@ export const view = (room: Room, you: string | null, now = Date.now()): Snapshot
   dice: diceOf(room),
   rules: room.rules ?? 0,
   notice: room.notice ?? null,
-  players: room.players.map(({ id, name, color, online, drinks, style }) => ({
+  players: room.players.map(({ bot, id, name, color, online, drinks, style }) => ({
     id,
     name,
     color,
     online,
     drinks,
-    style: style ?? defaultStyle(color)
+    style: style ?? defaultStyle(color),
+    ...(bot === undefined ? {} : { bot })
   })),
   game: room.game === null
     ? null

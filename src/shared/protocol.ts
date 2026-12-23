@@ -31,6 +31,7 @@ export const Action = Schema.Union([
   Schema.Struct({ t: Schema.Literal("level"), level: N }),
   Schema.Struct({ t: Schema.Literal("dice"), dice: N }),
   Schema.Struct({ t: Schema.Literal("mods"), mods: Mods }),
+  Schema.Struct({ t: Schema.Literal("bots"), n: N, level: N }), // how many computer players, and how good
   // board games
   Schema.Struct({ t: Schema.Literal("roll") }),
   Schema.Struct({ t: Schema.Literal("done") }),
@@ -74,7 +75,8 @@ export type ClientMessage = typeof ClientMessage.Type
 
 // ---------- from the server to the phone ----------
 
-export const PlayerView = Schema.Struct({ id: S, name: S, color: N, online: B, drinks: N, style: Style })
+/** `bot` is how good a computer player is: 0 easy, 1 medium, 2 hard. People don't have it. */
+export const PlayerView = Schema.Struct({ id: S, name: S, color: N, online: B, drinks: N, style: Style, bot: Schema.optional(Schema.NullOr(N)) })
 export type PlayerView = typeof PlayerView.Type
 
 // `roll` is the dice throw that caused it: phones wait for that animation.
@@ -268,6 +270,9 @@ export const COLORS = [
   "#1b4332", "#a5d8ff", "#d9480f", "#c0eb75", "#343a40", "#eebefa", "#0b7285", "#f1f3f5",
   "#b08968", "#00f5d4", "#ff006e", "#6b705c", "#fee440", "#a3b1ff"
 ]
+/** The most computer players in a room, and how good they can be. */
+export const MAX_BOTS = 11
+export const BOT_LEVELS = 3
 /** Never more than there are colours: everyone has their own. */
 export const MAX_PLAYERS = 30
 

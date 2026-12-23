@@ -7,6 +7,9 @@ export const LANGS: ReadonlyArray<Lang> = ["it", "en"]
 export type Param = string | number | ReadonlyArray<string>
 export type Said = string | { readonly k: string; readonly a: ReadonlyArray<Param> }
 
+/** What the computer players are called, in every language. */
+export const BOT_NAMES: ReadonlyArray<string> = ["Negroni", "Mojito", "Bellini", "Paloma", "Mimosa", "Daiquiri", "Margarita", "Hugo", "Garibaldi", "Sidecar", "Zombie"]
+
 const list = (names: ReadonlyArray<string>, and: string) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} ${and} ${names[names.length - 1]}`
 const sipsIt = (n: number) => (n === 1 ? "un sorso" : `${n} sorsi`)
@@ -171,7 +174,12 @@ const it = {
   calm: "Si gioca con calma.",
   oneDie: "Un dado",
   twoDice: "Due dadi",
-  waitOthers: "Aspetta gli altri",
+  bots: "Bot",
+  botLevels: ["Facile", "Medio", "Difficile"],
+  botLevel: "Livello",
+  botsAbout: "Giocano con te e non bevono mai.",
+  aloneHint: "Aspetta o metti un bot",
+  isBot: "bot",
   start: (n: number) => `Inizia in ${n}`,
   yourStyle: "Il tuo stile",
   rules: "Regole",
@@ -405,7 +413,7 @@ const it = {
   giochi login | logout      entra nel tuo account
 
   Giochi: alcolizzato, viafine, drunks, battle
-  Opzioni: --name NOME  --lang it|en  --bots N  --rules NOME|file.json  --speed N  --server URL`,
+  Opzioni: --name NOME  --lang it|en  --bots N  --level 1|2|3  --rules NOME|file.json  --speed N  --server URL`,
     what: "Cosa vuoi fare?",
     menu: ["Crea una stanza", "Entra in una stanza", "Gioca da solo contro il computer", "Rivedi una partita", "Esci"],
     which: "Quale gioco?",
@@ -595,7 +603,12 @@ const en: Words = {
   calm: "A slow game.",
   oneDie: "One die",
   twoDice: "Two dice",
-  waitOthers: "Wait for others",
+  bots: "Bots",
+  botLevels: ["Easy", "Medium", "Hard"],
+  botLevel: "Difficulty",
+  botsAbout: "They play with you and never drink.",
+  aloneHint: "Wait or add a bot",
+  isBot: "bot",
   start: (n) => `Start with ${n}`,
   yourStyle: "Your style",
   rules: "Rules",
@@ -820,7 +833,7 @@ const en: Words = {
   giochi login | logout      use your account
 
   Games: alcolizzato, viafine, drunks, battle
-  Options: --name NAME  --lang it|en  --bots N  --rules NAME|file.json  --speed N  --server URL`,
+  Options: --name NAME  --lang it|en  --bots N  --level 1|2|3  --rules NAME|file.json  --speed N  --server URL`,
     what: "What do you want to do?",
     menu: ["Create a room", "Join a room", "Play alone against the computer", "Watch a game again", "Quit"],
     which: "Which game?",

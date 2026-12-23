@@ -1,7 +1,7 @@
 import { said } from "../shared/i18n.ts"
 import { BLADE_RULES } from "../shared/mods.ts"
 import { type Action, type BladesView, DUEL_LASTS, GONE_AFTER } from "../shared/protocol.ts"
-import { clock, drink, int, log, modsOf, nameOf, player, refuse, Refused, type Room, shuffle } from "./room.ts"
+import { clock, drink, int, isBot, log, modsOf, nameOf, player, refuse, Refused, type Room, shuffle } from "./room.ts"
 
 /**
  * The duel. Phones send their swings straight to each other, and whoever is struck knows best whether their blade was in
@@ -40,7 +40,7 @@ export const start = (room: Room, ids: ReadonlyArray<string>): State => ({
   kind: "blades",
   hits: (modsOf(room).blades ?? BLADE_RULES).hits,
   order: [...ids],
-  ready: [],
+  ready: ids.filter((id) => isBot(room, id)),
   phase: "ready",
   round: 0,
   duels: [],

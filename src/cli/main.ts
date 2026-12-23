@@ -1,3 +1,4 @@
+import type { Level } from "../game/bot.ts"
 import { existsSync } from "node:fs"
 import { parseArgs } from "node:util"
 import { type Entry, RECORD_VERSION, type Recording } from "../game/replay.ts"
@@ -24,6 +25,7 @@ const { values: options, positionals } = (() => {
         name: { type: "string" },
         lang: { type: "string" },
         bots: { type: "string" },
+        level: { type: "string" },
         rules: { type: "string" },
         speed: { type: "string" },
         server: { type: "string" },
@@ -62,6 +64,12 @@ const gameFrom = (raw: string | undefined): GameId | null => {
   const id = raw.toLowerCase() === "drunks" ? "uno" : raw.toLowerCase()
   if ((MOVING as ReadonlyArray<string>).includes(id)) return stop(w.cli.onlyPhones)
   return (GameId.literals as ReadonlyArray<string>).includes(id) ? id as GameId : stop(w.cli.unknown(raw))
+}
+const levelFrom = (raw: string | undefined): Level => {
+  if (raw === undefined) return 1
+  const word = raw.toLowerCase()
+  const i = [w.botLevels, words(lang === "it" ? "en" : "it").botLevels].map((all) => all.findIndex((x) => x.toLowerCase() === word)).find((x) => x !== -1)
+  return (i ?? Math.round(number(raw, 2, 1, 3)) - 1) as Level
 }
 const askGame = async () => {
   const games = GameId.literals.filter((id) => !MOVING.includes(id))
@@ -121,6 +129,8 @@ const alone = async (wanted: GameId | null) => {
     open: solo({
       name,
       bots: Math.round(number(options.bots, 2, 1, MAX_PLAYERS - 1)),
+      // 1 easy, 2 medium, 3 hard, or one of those words.
+      level: levelFrom(options.level),
       lang,
       mods: await rulesFor(rules),
       game,

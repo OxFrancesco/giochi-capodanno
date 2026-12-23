@@ -1,5 +1,5 @@
 // The race or the duel, played by real pages that are tilted and swung like phones.
-//   [SAY=en] [TOUCH=1] [TV=1] [SHOTS=folder] [GPU=webgl2] [TRACK=0] [LAPS=1] node motion.mjs http://localhost:3000 <kart|blades> <players> [seconds]
+//   [SAY=en] [TOUCH=1] [TV=1] [SHOTS=folder] [GPU=webgl2] [TRACK=0] [LAPS=1] [BOTS=3 LEVEL=2] node motion.mjs http://localhost:3000 <kart|blades> <players> [seconds]
 // The tilt goes in as the browser's own motion events. TOUCH=1 sends none, as in a browser that blocks them.
 // With SHOTS it draws in 3D and needs a screen (DISPLAY); without, 3D is off and everything else is real.
 import { mkdirSync } from "node:fs"
@@ -8,10 +8,11 @@ import { words } from "../../src/shared/i18n.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 const [, , base, game, count, seconds = "150"] = process.argv
 const n = Number(count)
+const bots = Number(process.env.BOTS ?? 0), level = Number(process.env.LEVEL ?? 1)
 const { GPU, LAPS = "1", SAY = "it", SHOTS, TOUCH, TRACK = "-1", TV } = process.env
 const w = words(SAY)
 const NAMES = ["Marco", "Giulia", "Luca", "Sara", "Davide", "Chiara", "Vincenzo", "Aurora", "Federico", "Giorgio", "Martina", "Elena", "Simone", "Paola", "Matteo", "Irene", "Nicola", "Bea", "Tommaso", "Anna", "Pietro", "Lucia", "Enrico", "Marta", "Silvia", "Fabio", "Noemi", "Carlo", "Greta", "Dario"]
-const tag = `${game} x${n} ${SAY}${TOUCH ? " touch" : ""}${game === "kart" ? ` road ${TRACK}` : ""}`
+const tag = `${game} x${n} ${SAY}${TOUCH ? " touch" : ""}${game === "kart" ? ` road ${TRACK}` : ""}${bots ? ` with ${bots} bots at level ${level}` : ""}`
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const began = Date.now()
 const problems = []
@@ -83,6 +84,18 @@ const shoot = async (name, page = phones[0].page) => {
 }
 
 const host = phones[0].page
+/** Adds computer players from the lobby, the way a host does. */
+const addBots = async () => {
+  await host.getByRole("button", { name: `${w.bots}: ${w.more}` }).waitFor()
+  for (let i = 0; i < bots; i++) {
+    await host.getByRole("button", { name: `${w.bots}: ${w.more}` }).click()
+    for (let k = 0; k < 100 && snap.players.length !== n + i + 1; k++) await wait(30)
+  }
+  await host.locator(".bots .tab", { hasText: w.botLevels[level] }).click()
+  for (let k = 0; k < 100 && snap.players.some((p) => (p.bot ?? level) !== level); k++) await wait(30)
+  check("the bots are in, at the level the host chose", snap.players.filter((p) => p.bot === level).length === bots)
+}
+if (bots > 0) await addBots()
 await host.locator(".game", { hasText: w.games[game] }).click()
 if (game === "kart") {
   await host.getByRole("button", { name: w.rules, exact: true }).click()
@@ -91,7 +104,7 @@ if (game === "kart") {
   await host.getByRole("button", { name: w.done }).click()
 }
 await shoot(`${game}-lobby`)
-await host.getByRole("button", { name: w.start(n) }).click()
+await host.getByRole("button", { name: w.start(n + bots) }).click()
 await host.getByRole("button", { name: w.imReady }).waitFor()
 // The pictures are of the detailed models, once every phone has them.
 if (SHOTS) for (const p of [...phones.map((p) => p.page), ...(screen ? [screen] : [])]) await p.waitForFunction(() => document.querySelector("canvas").dataset.rich === "1", null, { timeout: 60_000 })
@@ -149,7 +162,7 @@ if (game === "kart") {
     await wait(SHOTS ? 60 : 40)
   }
   void order
-  check("everyone's place went around the room", seen.spots.size === n)
+  check(`everyone's place went around the room, ${seen.spots.size}`, seen.spots.size === n + bots)
   check(`someone used what they picked up: ${JSON.stringify(seen.events)}`, n < 3 || Object.keys(seen.events).length > 0)
 } else {
   await wait(3500)
@@ -203,7 +216,7 @@ if (game === "kart") {
     }
     await wait(140)
   }
-  check(`swings were seen: ${JSON.stringify(seen.events)}`, (seen.events.swing ?? 0) > n)
+  check(`swings were seen: ${JSON.stringify(seen.events)}`, (seen.events.swing ?? 0) > n + bots / 2)
 }
 
 check("it reaches the end", over())
@@ -224,12 +237,12 @@ const winner = snap.players.find((p) => p.id === snap.game.winner)?.name
 const title = game === "kart" ? w.raceWins(winner) : w.duelWins(winner)
 const titles = await Promise.all(phones.map((p) => p.page.locator(".heading h2").first().innerText().catch(() => "")))
 check(`every phone names the winner: ${[...new Set(titles)].join(" | ")}`, titles.every((t) => t === title))
-check("someone drank, and not the winner", phones.some((p) => p.drank) && !phones.find((p) => p.name === winner)?.drank)
+check("someone drank, and not the winner", (bots > 0 || phones.some((p) => p.drank)) && !phones.find((p) => p.name === winner)?.drank)
 check("the page is upright again", await host.evaluate(() => document.documentElement.dataset.turn) === undefined)
 check(`motion was ${TOUCH ? "missing" : "used"}`, true)
 await host.getByRole("button", { name: w.rematch }).click()
 await wait(500)
-check("the rematch waits for everyone again", snap.game.phase === "ready" && snap.game.ready.length === 0)
+check("the rematch waits for everyone again", snap.game.phase === "ready" && snap.game.ready.length === bots)
 if (TOUCH) check("a phone without motion says so", await host.getByText(w.noMotion).isVisible())
 await host.getByRole("button", { name: w.players, exact: true }).click()
 await host.getByRole("button", { name: w.changeGame }).click()

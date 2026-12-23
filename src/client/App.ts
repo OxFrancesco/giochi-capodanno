@@ -15,6 +15,9 @@ import {
   GameId,
   GRID,
   type KartView,
+  MAX_BOTS,
+  MAX_PLAYERS,
+  type PlayerView,
   playable,
   shipCells,
   SHIPS,
@@ -33,7 +36,7 @@ import { motionAnswer } from "./motion/start.ts"
 import { memory, Net, type NetEvent, stayAwake } from "./net.ts"
 import type { Stage, StageArgs, StageEvent } from "./scenes/stage.ts"
 import { CARD_COLORS, cardName, cardPicture, faceOf } from "./ui/cards.ts"
-import { Button, Icon, Input, PlainButton, Qr, Toggle } from "./ui/kit.ts"
+import { Button, Icon, Input, PlainButton, Qr, Stepper, Toggle } from "./ui/kit.ts"
 import { boardOf, rulesDock } from "./ui/rules.ts"
 
 const GAMES = GameId.literals
@@ -249,6 +252,7 @@ const placeShip = (k: number, x: number, y: number, v: boolean) => {
   return act({ t: "place", ship: k, v, x: Math.min(x, GRID - (v ? 1 : len)), y: Math.min(y, GRID - (v ? len : 1)) })
 }
 
+const isBot = (p: PlayerView) => p.bot !== undefined && p.bot !== null
 const plain = (url: string) => url.replace(/^https?:\/\//, "")
 const link = (origin: string, snap: Snapshot) => `${origin}/${snap.code}`
 const dot = (h: H, color: number) => h.span.class("dot").style({ background: COLORS[color % COLORS.length] })
@@ -382,12 +386,32 @@ const diceChoice = (h: H, model: Model, snap: Snapshot) => {
   )
 }
 
+/** Computer players: how many, and how good they all are. */
+const botsChoice = (h: H, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  const bots = snap.players.filter((p) => isBot(p))
+  const n = bots.length
+  const level = bots[0]?.bot ?? 1
+  const most = Math.min(MAX_BOTS, MAX_PLAYERS - (snap.players.length - n))
+  return h.div.class("options", "bots").attrs({ role: "group", "aria-label": w.bots }).children(
+    Stepper(h, { label: w.bots, value: n, low: 0, high: most, less: w.less, more: w.more, onChange: (n) => act({ t: "bots", n, level }) }),
+    n > 0 && h.div.class("tabs").attrs({ role: "group", "aria-label": w.botLevel }).children(
+      w.botLevels.map((name, i) =>
+        PlainButton(h, { onPress: act({ t: "bots", n, level: i }) }).key(String(i))
+          .class("tab", level === i && "on").attr("aria-pressed", level === i ? "true" : "false").children(name)
+      )
+    ),
+    n > 0 && h.p.class("muted").children(w.botsAbout)
+  )
+}
+
 const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
   const w = words(model.lang)
   const host = snap.host === model.you
   const alone = snap.players.length < 2
   return h.section.class("dock").children(
     invite(h, model, snap, model.you !== null),
+    host && botsChoice(h, model, snap),
     host
       ? h.div.class("games").children(
         GAMES.map((id) =>
@@ -405,7 +429,7 @@ const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
       Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class(!host && "grow").children(w.yourStyle),
       host && Button(h, { onPress: Message.OpenedRules(), variant: "secondary" }).children(w.rules),
       host && Button(h, { onPress: act({ t: "start", game: model.game }), disabled: alone }).class("grow")
-        .children(alone ? w.waitOthers : w.start(snap.players.length))
+        .children(alone ? w.aloneHint : w.start(snap.players.length))
     )
   )
 })
@@ -707,10 +731,11 @@ const people = AppDef.fragment((h, model: Model, snap: Snapshot) => {
           dot(h, p.color),
           h.span.class("grow").children(p.name, p.id === model.you && ` ${w.you}`),
           p.id === snap.host && h.span.class("muted").children(w.leads),
+          isBot(p) && h.span.class("muted").children(`${w.isBot}, ${w.botLevels[p.bot ?? 1].toLowerCase()}`),
           !p.online && h.span.class("muted").children(w.away),
           host && p.id !== model.you &&
             Button(h, { onPress: act({ t: "kick", id: p.id }), variant: "ghost", size: "sm" }).children(w.remove),
-          h.span.class("mono").attr("aria-label", w.sips(p.drinks)).children(String(p.drinks))
+          !isBot(p) && h.span.class("mono").attr("aria-label", w.sips(p.drinks)).children(String(p.drinks))
         )
       )
     ),
