@@ -289,7 +289,7 @@ export class KartScene implements Scene {
       burn: 0,
       bubble: item("ball", { c: [0.55, 0.85, 1, 0.16], shine: 0.5, glow: 0.2, shadow: false, hidden: true }),
       tag: item("quad", { s: [2.3, 1, 0.45], c: [0, 0, 0, 0], glow: 0.5, shine: 0, shadow: false }),
-      under: item("disc", { c: [0.01, 0.008, 0.02, 0.3], shine: LIGHT, glow: 0, shadow: false }),
+      under: item("mote", { c: [0.01, 0.008, 0.02, 0.3], shine: LIGHT, glow: 0, shadow: false }),
       drink: "#ffffff",
       kind: 0,
       rolled: 0,
@@ -1177,7 +1177,7 @@ export class KartScene implements Scene {
           if (far < 60) out.push(b.bubble, b.tag)
         } else if (far < 60) out.push(b.chrome, ...b.rims, b.bubble, b.tag)
         if (far < 50 && !b.under.hidden) out.push(b.under)
-        if (far < 38) out.push(...b.eyes.items)
+        if (far < (this.bodies.size > 12 ? 20 : 38)) out.push(...b.eyes.items)
       }
     }
     if (g.phase === "race") out.push(...this.rush(track))
@@ -1327,7 +1327,7 @@ export class KartScene implements Scene {
       b.tag.p = on(0, 1.75, 0)
       b.under.p = place(spot, px, climb(track, k.s, k.x) + 0.035)
       b.under.q = q
-      b.under.s = [1.55, 0.004, 2.3]
+      b.under.s = [1.75, 0.006, 2.6]
       // In the air the real shadow is enough.
       b.under.hidden = k.y > 0.12
 

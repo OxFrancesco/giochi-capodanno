@@ -43,7 +43,14 @@ const bots = await Promise.all(Array.from({ length: n - 1 }, (_, i) =>
   })))
 await page.locator(".game", { hasText: w.games[game] }).click()
 await page.getByRole("button", { name: w.start(n) }).click()
-await page.getByRole("button", { name: w.imReady }).click()
+// This page has no gyroscope: it says so, and plays with a thumb.
+{
+  const ask = page.getByRole("button", { name: w.turnOn }), thumb = page.getByRole("button", { name: w.withThumb }), ready = page.getByRole("button", { name: w.imReady, disabled: false })
+  await ask.or(thumb).or(ready).first().waitFor()
+  if (await ask.isVisible()) await ask.click()
+  if (!await ready.isVisible()) await thumb.click()
+  await ready.click()
+}
 for (const b of bots) b.send({ t: "ready" })
 for (let i = 0; i < 100 && bots[0].snap.game?.phase === "ready"; i++) await wait(50)
 check("everyone is in", bots[0].snap.game.order.length === n && bots[0].snap.game.phase !== "ready")
