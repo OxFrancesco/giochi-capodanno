@@ -8,7 +8,7 @@ import { Music } from "../motion/music.ts"
 import { Hum, play, shake, tunes } from "../motion/sound.ts"
 import { freeTurning } from "../motion/start.ts"
 import { clouds, facingEye, planetItems, Sparks, stars, starsShape } from "../motion/space.ts"
-import { burstShape, crossed, cutting, held, LANDS as LANDS_IN, lunge, over, ringShape, type Strike, sweep, sweepShape, tall as tallness, twist } from "../motion/strike.ts"
+import { aimed, burstShape, cutting, held, LANDS as LANDS_IN, lunge, over, ringShape, type Strike, sweep, sweepShape, tall as tallness, twist } from "../motion/strike.ts"
 import { stops, type Swing, Swings } from "../motion/swing.ts"
 import { Crowd, Eyes, faceYaw } from "./faces.ts"
 import { dressPiece, hexOf } from "./props.ts"
@@ -69,13 +69,15 @@ const LANDS = LANDS_IN * 1000
 const STUNNED = 850
 /** Two swings this close stop each other. */
 const TOGETHER = 320
-const APART = 1.95
+const APART = 2.05
 const LONG = 2.15
+/** How high two blades meet. */
+const MEET = 1.95
 const UPRIGHT: Quat = [0, 0, 0, 1]
 /** How far the arena shifts when someone has taken every hit but the last. */
 const RETREAT = 2.3
 /** The end of a duel stays on the screen this long. */
-const HOLD = 1900
+const HOLD = 1350
 const STEP = 1 / 40
 
 export class BladesScene implements Scene {
@@ -134,6 +136,7 @@ export class BladesScene implements Scene {
   private hero: string | null = null
   private readonly rings = [0, 1, 2].map(() => ({ kind: "hit" as "hit" | "block", life: 0.2, it: item("own2", { glow: 1, shine: LIGHT, shadow: false, hidden: true, c: [1, 0.9, 0.6, 0.9] }), t: 9, size: 1 }))
   private ringed = 0
+  private clashed = -9
 
   constructor(private readonly stage: Stage) {
     stage.shapes([starsShape(500, 300), sweepShape(), burstShape(), ringShape()])
@@ -359,7 +362,7 @@ export class BladesScene implements Scene {
     this.freeze = 0.16
     this.slow = 0.3
     this.jolt = 0.6
-    this.say(words(args.lang).duel.thrownOut, 1900)
+    this.say(words(args.lang).duel.thrownOut, 950)
     play.fall()
     play.cheer()
     this.crowd.cheer(2.4)
@@ -381,7 +384,7 @@ export class BladesScene implements Scene {
     this.punch = 1
     const by = hurt === this.near ? this.far : this.near
     const away = hurt === this.near ? 1 : -1
-    this.ring("hit", [hurt.x * 0.5, 1.7, hurt.z - away * 0.7], by.color, 1.15)
+    this.ring("hit", [hurt.x * 0.5, 1.7, hurt.z - away * 0.7], by.color, 0.85)
     // Drops of lime and of the colour that hit, all going the way of the blow.
     for (let i = 0; i < 18; i++) {
       this.sparks.add({ p: [hurt.x * 0.5, 1.6, hurt.z - away * 0.5], v: [(Math.random() - 0.5) * 9, 2 + Math.random() * 6, away * (3 + Math.random() * 9)], color: i % 3 === 0 ? "#d9f26b" : i % 3 === 1 ? by.color : "#ffffff", size: 0.24, life: 0.5 + Math.random() * 0.25, pull: [0, -17, 0], glow: 1.2, streak: 0.03 })
@@ -503,19 +506,22 @@ export class BladesScene implements Scene {
 
   /** `by` had its blade in the way. */
   private clash(by: Fighter) {
+    // When both cut at once, both phones say so. It is one clash.
+    if (this.time - this.clashed < 0.4) return
+    this.clashed = this.time
     const other = by === this.near ? this.far : this.near
     play.clash()
     shake(40, 30, 40)
     this.jolt = 0.28
-    this.freeze = 0.09
+    this.freeze = 0.12
     by.brace = 0.32
-    by.cross = other.cross = 0.3
+    by.cross = other.cross = 0.34
     by.backing += 3
     other.backing += 4.5
     // Both swung: both blades bounce.
     for (const f of [by, other]) if (f.strike) f.strike = { ...f.strike, t: Math.max(f.strike.t, LANDS_IN), stopped: true }
-    const at: Vec3 = [0, 1.9, this.center + (by === this.near ? 0.55 : -0.55)]
-    this.ring("block", at, "#ffd870", 0.62)
+    const at: Vec3 = [0, MEET, this.center]
+    this.ring("block", at, "#ffd870", 0.5)
     // Needles straight out from where the blades touch.
     for (let i = 0; i < 14; i++) {
       const a = i / 14 * Math.PI * 2 + Math.random() * 0.2, fast = 9 + Math.random() * 7
@@ -628,10 +634,9 @@ export class BladesScene implements Scene {
       f.back = clamp(f.back + f.backing * dt, -0.4, f === near && this.hero !== null ? 0.75 : 1.4)
       f.cross = Math.max(0, f.cross - dt)
       // A hand is never quite still.
-      const sway = qmul(rotZ(Math.sin(this.time * 2.1 + (f === near ? 0 : 1.7)) * 0.035), rotX(Math.sin(this.time * 1.6 + (f === near ? 0.8 : 0)) * 0.03))
+      const sway = qmul(rotZ(Math.sin(this.time * 2.1 + (f === near ? 0 : 1.7)) * 0.075), rotX(Math.sin(this.time * 2.9 + (f === near ? 0.8 : 0)) * 0.05))
       const show = (t: number) => {
-        const q = held(qmul(sway, f.q), f.strike, t)
-        return f.cross > 0 ? crossed(q, Math.min(1, f.cross * 9)) : q
+        return held(qmul(sway, f.q), f.strike, t)
       }
       if (f.strike && cutting(f.strike)) {
         // The cut is quicker than the pictures: its trace is drawn from moments in between.
@@ -639,7 +644,7 @@ export class BladesScene implements Scene {
       }
       f.shown = show(f.strike?.t ?? 0)
       // Small steps to the side its blade goes.
-      f.x = lerp(f.x, g.phase === "fight" ? bladeOf(f.q)[0] * 0.38 + Math.sin(this.clock * 1.3 + (f === near ? 0 : 2)) * 0.12 : 0, 1 - Math.exp(-dt * 5))
+      f.x = lerp(f.x, g.phase === "fight" ? bladeOf(f.q)[0] * 0.38 + Math.sin(this.clock * 1.7 + (f === near ? 0 : 2)) * 0.24 : 0, 1 - Math.exp(-dt * 5))
       f.trail.unshift({ q: f.shown, at: this.time })
       while (f.trail.length > 2 && f.trail[f.trail.length - 1].at < this.time - 0.15) f.trail.pop()
       f.pain = Math.max(0, f.pain - dt)
@@ -665,8 +670,8 @@ export class BladesScene implements Scene {
         } else {
           play.go()
           shake(100)
-          this.say(w.start, 420)
-          for (const f of [this.near, this.far]) f.squashing += 3.4
+          if (first) this.say(w.start, 420)
+          for (const f of [this.near, this.far]) f.squashing -= 4.5
         }
       }
     }
@@ -742,10 +747,12 @@ export class BladesScene implements Scene {
       // It goes along with a lunge, and a hit shakes it.
       const go = this.near.strike ? lunge(this.near.strike) * 0.3 : 0
       const x = this.near.x * 0.35
+      // And gives way when I am pushed back.
+      const give = Math.max(0, this.near.back) * 1.1
       // On the side of the hand that holds the blade, so a cut goes through the open half of the picture.
       return tall
-        ? film([1.6 + shake + x, 4.1 - thrown, 7.3 + c * 0.75 - go], [0.1 + x, 1.75 - thrown * 0.6 + shake * 0.4, (ready ? 0 : -0.7) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.98 - this.punch * 0.07)
-        : film([2.95 + shake + x + Math.sin(t * 2.8) * 0.05, 3.55 - thrown + Math.sin(t * 1.9) * 0.05, 5.55 + c * 0.75 - go], [0.15 + x, 1.75 - thrown * 0.6 + shake * 0.4, (ready ? 0 : -0.8) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.84 - this.punch * 0.07 - thrown * 0.06)
+        ? film([1.9 + shake + x, 4.5 - thrown, 7.3 + c * 0.75 - go + give], [0.1 + x, 1.75 - thrown * 0.6 + shake * 0.4, (ready ? 0 : -0.7) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.98 - this.punch * 0.07)
+        : film([3.3 + shake + x + Math.sin(t * 2.8) * 0.08, 4.05 - thrown + Math.sin(t * 1.9) * 0.07, 5.55 + c * 0.75 - go + give], [0.15 + x, 1.75 - thrown * 0.6 + shake * 0.4, (ready ? 0 : -0.8) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.84 - this.punch * 0.07 - thrown * 0.06)
     }
     const a = Math.sin(t * 0.22) * 0.5
     const far = (tall ? 11.5 : 8.4) + Math.abs(c) * 0.4
@@ -763,7 +770,8 @@ export class BladesScene implements Scene {
     fly.forEach((f, side) => {
       if (f.id === "") return
       if (party && f.id !== g.winner) return
-      if (f.fly > 2.4) return
+      // Gone for good: whoever flies towards the camera isn't seen again behind it.
+      if (f.fly > (side === 0 && this.hero !== null ? 0.62 : 2.4)) return
       // The far one is turned around, blade and all. The winner turns to the camera.
       const around = side === 0 ? UPRIGHT : rotY(Math.PI)
       const out_ = side === 0 ? 1 : -1
@@ -773,15 +781,15 @@ export class BladesScene implements Scene {
       const s = party ? null : f.strike
       const step = s ? lunge(s) : 0
       // On its toes while it waits.
-      const toes = g.phase === "fight" && !s && f.pain <= 0 && f.fly === 0 ? Math.abs(Math.sin(this.clock * 4.6 + side * 1.3)) : 0
+      const toes = g.phase !== "over" && !s && f.pain <= 0 && f.fly === 0 ? Math.abs(Math.sin(this.clock * 5.2 + side * 1.3)) : 0
       const base: Vec3 = f.fly > 0
         ? [Math.sin(f.fly * 2) * 0.4, 0.04 + 7.5 * f.fly - 8.5 * f.fly * f.fly, z + out_ * f.fly * 7]
-        : [party ? 0 : f.x * out_, 0.04 + hop + toes * 0.07 + Math.max(0, step) * 0.12 * (s && s.t < LANDS_IN ? 1 : 0), z + out_ * (f.back - step + (toes - 0.5) * 0.05)]
+        : [party ? 0 : f.x * out_, 0.04 + hop + toes * 0.15 + Math.max(0, step) * 0.12 * (s && s.t < LANDS_IN ? 1 : 0), z + out_ * (f.back - step + (toes - 0.5) * 0.12)]
       // The winner holds its stick up high.
       if (party) f.shown = turnTo(f.shown, qmul(rotZ(Math.sin(this.won * 5.2) * 0.3), rotX(0.15)), 0.2)
       const b = bladeOf(f.shown)
       const lean = clamp(b[0], -1, 1) * 0.12
-      const breath = Math.sin(this.clock * 10 / 1.6 + side * 2) * 0.026
+      const breath = Math.sin(this.clock * 10.5 + side * 2) * 0.034
       const beat = f.squash + breath + (s ? tallness(s) - 1 : 0)
       const size: Vec3 = [2.5 * (1 - beat * 0.6), 2.5 * (1 + beat), 2.5 * (1 - beat * 0.6)]
       // Everyone leans towards the fight, and back when it hurts.
@@ -793,12 +801,14 @@ export class BladesScene implements Scene {
       // Its eyes follow the other blade, and jump back to its owner now and then.
       const other = bladeOf((side === 0 ? this.far : this.near).shown)
       const dart = Math.sin(this.clock * 0.9 + side * 2.2) > 0.2 ? -other[0] * 0.8 : Math.sin(this.clock * 2.3 + side) > 0.6 ? 0.5 : 0
-      f.eyes.put(f.kind, f.piece.p, pose, size, this.clock, { shut: f.pain > 0.3 && f.fly === 0, x: dart, y: b[1] * 0.3 - 0.1, wide: f.pain > 0 || f.fly > 0 ? 1 : 0, narrow: f.fast ? 1 : g.phase === "fight" ? 0.35 : 0 })
-      f.piece.glow = f.shine + push * 1.4
+      f.eyes.put(f.kind, f.piece.p, pose, size, this.clock, { shut: f.pain > 0.3 && f.fly === 0, x: dart, y: b[1] * 0.3 - 0.1, wide: f.fly > 0 ? 1 : 0, narrow: f.fast ? 1 : g.phase === "fight" ? 0.35 : 0 })
+      // A flash, no longer than a blink.
+      f.piece.glow = f.shine + Math.max(0, f.pain - 0.58) * 12
       f.foot.p = base
       const { rich } = this.stage
       if (rich) {
-        f.foot.p = add(base, [0, -0.03, 0])
+        // The cap under it comes a moment later.
+        f.foot.p = add(base, [0, -0.03 - hop - toes * 0.15, out_ * (s && s.t < LANDS_IN ? Math.max(0, step) * 0.35 : 0)])
         f.foot.s = [1.75, 0.55, 1.75]
       }
       // The hand goes a little where the blade goes.
@@ -806,10 +816,12 @@ export class BladesScene implements Scene {
         const tip = bladeOf(q)
         const hand: Vec3 = [0.62 + tip[0] * 0.45, 1.05 + tip[1] * 0.4, -0.75 + tip[2] * 0.3]
         // The hands go most of the way with the body, so they never come off it.
-        const hold = f.fly > 0 ? pose : turnTo(around, pose, 0.75)
-        return { at: add(base, turned(hold, hand)), q: qmul(hold, q) }
+        const hold = f.fly > 0 ? pose : turnTo(around, pose, f.pain > 0 ? 1 : 0.8)
+        return { at: add(base, turned(hold, hand)), q: qmul(hold, q), hold }
       }
-      const { at, q } = place(f.shown)
+      const { at, hold, q: free } = place(f.shown)
+      // Blade against blade: both go through the same place, so they really touch.
+      const q = f.cross > 0 && f.fly === 0 ? turnTo(free, aimed(at, [0, MEET, this.center]), Math.min(1, f.cross * 8)) : free
       const along = turned(q, [0, 1, 0])
       f.cork.p = add(at, scale(along, -0.36))
       f.cork.q = q
@@ -840,7 +852,7 @@ export class BladesScene implements Scene {
         // The fingers close around the handle, and the wrist stays behind it whichever way the stick is turned.
         grip.q = q
         grip.s = [1.02, 1.02, 1.02]
-        const up = f.fly > 0 ? pose : turnTo(around, pose, 0.85)
+        const up = f.fly > 0 ? pose : turnTo(around, pose, f.pain > 0 ? 1 : 0.85)
         const bob = Math.sin(this.clock * 3.1 + side) * 0.035
         guard.p = add(base, turned(up, [-0.66 + b[0] * 0.08, 1.02 + bob, -0.5 - push * 0.3]))
         guard.q = qmul(up, qmul(rotY(-0.5), rotX(-0.5)))
@@ -853,7 +865,7 @@ export class BladesScene implements Scene {
         it.hidden = true
         if (!z || !y || f.fly > 0 || party) return
         const age = (this.time - y.at) / 0.13
-        const piece = age < 1 ? sweep(turned(qmul(f.fly > 0 ? pose : around, z.q), [0, 1, 0]), turned(qmul(around, y.q), [0, 1, 0]), LONG + 0.5) : null
+        const piece = age < 1 ? sweep(turned(qmul(hold, z.q), [0, 1, 0]), turned(qmul(hold, y.q), [0, 1, 0]), LONG + 0.5) : null
         if (!piece || !quick || (s !== null && !s.stopped && y.at < this.time - s.t + 0.1)) return
         it.hidden = false
         it.p = add(at, scale(along, -0.02))
@@ -867,7 +879,7 @@ export class BladesScene implements Scene {
       f.foot.hidden = f.fly > 0 || party
       out.push(f.piece, ...f.eyes.items, f.foot, f.cork, f.core, f.glow, f.olive, f.heart, ...f.gloves, ...f.ghosts, f.tag)
     })
-    out.push(...this.sparks.items, ...this.rings.map((r) => r.it))
+    out.push(...this.sparks.seen(this.eye), ...this.rings.map((r) => r.it))
     return out
   }
 

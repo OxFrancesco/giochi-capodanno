@@ -1180,8 +1180,21 @@ a.btn {
   left: calc(50% + 1.25rem);
 }
 .view .icon {
-  width: 1.5rem;
-  height: 1.5rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+}
+.view .icon-detail {
+  color: inherit;
+}
+.view .has {
+  margin-top: 0.25rem;
+  padding: 0.25rem 0.625rem 0.25rem 0.375rem;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  text-shadow: none;
+  animation: arrive 260ms var(--ease-out);
 }
 :is(.split-3, .split-4) .view:nth-of-type(-n + 2) {
   bottom: calc(50% + 1.25rem);

@@ -20,7 +20,7 @@ const STUNS = [1500, 1100, 850]
 const GUARDS = [[1800, 3600], [1300, 2600], [800, 1700]]
 
 /** As on the phones (client/scenes/blades.ts). */
-const LANDS = 260
+const LANDS = 300
 const TOGETHER = 320
 const STRIKES = 170
 

@@ -125,7 +125,7 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   // ---------- speed ----------
   const help = 1 + 0.1 * clamp(behind / 70, 0, 1)
   const top = spinning ? 5 : (k.boost > 0 ? BURST : TOP * (k.pace ?? 1) * (1 - 0.05 * Math.abs(steer) - (k.drifting ? 0.03 : 0))) * help
-  k.v += (top - k.v) * near(dt, k.v > top ? (spinning ? 5 : 1.5) : k.boost > 0 ? 5.5 : k.v < 14 ? 1.9 : 1.35)
+  k.v += (top - k.v) * near(dt, k.v > top ? (spinning ? 5 : 1.5) : k.boost > 0 ? 5.5 : k.v < 15 ? 2.4 : 1.35)
 
   // ---------- turning ----------
   const most = yawAt(k.v)
@@ -191,7 +191,7 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
 }
 
 /** How close two karts can get, along the road and across it. */
-const LONG = 2.05, WIDE = 1.75
+const LONG = 2.65, WIDE = 2
 /** Two karts that touch push each other apart. It moves only `k`: the other one is moved by whoever drives it. */
 export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; readonly m: number; readonly v: number; readonly y: number }, dt: number): boolean => {
   const ds = k.s - o.s, dx = k.x - o.x
@@ -199,7 +199,7 @@ export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; rea
   const deepX = WIDE - Math.abs(dx), deepS = LONG - Math.abs(ds)
   // Nose to tail: the one behind slows down to the speed of the one in front.
   if (deepS < deepX * 0.8) {
-    k.s += Math.sign(ds || 1) * deepS * Math.min(1, dt * 10)
+    k.s += Math.sign(ds || 1) * deepS * Math.min(1, dt * 18)
     if (ds < 0 && k.v > o.v) {
       const hard = k.v - o.v > 5
       k.v = Math.max(8, o.v - 0.5)
@@ -208,7 +208,7 @@ export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; rea
     return false
   }
   const side = dx === 0 ? (k.s > o.s ? 1 : -1) : Math.sign(dx)
-  k.x += side * deepX * Math.min(1, dt * 14)
+  k.x += side * deepX * Math.min(1, dt * 20)
   if (k.push * side > 2.4) return false
   const meet = (o.v * Math.sin(o.m) - (k.v * Math.sin(k.m) + k.push)) * side
   k.push = side * Math.max(3, Math.min(6.5, 2.4 + meet * 0.7))

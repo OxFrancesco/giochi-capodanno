@@ -113,7 +113,7 @@ export class Chase {
     const u = normalize(sub(this.u, scale(this.f, dot(this.u, this.f))))
     this.high = lerp(this.high, Math.max(ground, k.y * 0.8) + 1e-4, near(seconds, 9))
     this.boost = lerp(this.boost, k.boosted ? 1 : 0, near(seconds, k.boosted ? 13 : 3.6))
-    this.far = lerp(this.far, 5 + this.boost * 1.5 + (k.spinning ? 0.8 : 0), near(seconds, 5))
+    this.far = lerp(this.far, 5 + this.boost * 2.1 + (k.spinning ? 0.8 : 0), near(seconds, 5))
     this.fov = lerp(this.fov, 0.94 + fast * 0.1 + this.boost * 0.27 + (tall ? 0.28 : 0), near(seconds, 9))
     this.jolt = Math.max(0, this.jolt - seconds)
 

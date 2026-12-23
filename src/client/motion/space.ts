@@ -122,9 +122,9 @@ export const paintRoad = (ctx: CanvasRenderingContext2D, whole: number, h: numbe
   under.addColorStop(1, "#5b4bd0")
   ctx.fillStyle = under
   ctx.fillRect(w, 0, whole - w, h)
-  ctx.fillStyle = "#26233f"
+  ctx.fillStyle = "#322c5c"
   ctx.fillRect(0, 0, w, h)
-  ctx.fillStyle = "#2b2847"
+  ctx.fillStyle = "#39336a"
   ctx.fillRect(0, 0, w, h / 2)
   ctx.fillStyle = "#e8654f"
   ctx.fillRect(0, 0, w * 0.045, h / 2)
@@ -135,19 +135,30 @@ export const paintRoad = (ctx: CanvasRenderingContext2D, whole: number, h: numbe
   ctx.fillStyle = "rgb(247 244 238 / 0.75)"
   ctx.fillRect(w * 0.49, h * 0.12, w * 0.02, h * 0.42)
 }
+/** Arrows from edge to edge, twice as many as a pad shows: the part that is seen slides along. */
+export const PAD_ARROWS = 3
 export const paintPad = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
-  ctx.fillStyle = "#ffd76a"
-  for (let i = 0; i < 3; i++) {
-    const y = h * (0.06 + i * 0.32)
+  ctx.fillStyle = "#3a1650"
+  ctx.fillRect(0, 0, w, h)
+  const each = h / (PAD_ARROWS * 2)
+  for (let i = -1; i < PAD_ARROWS * 2; i++) {
+    const y = i * each
+    const fire = ctx.createLinearGradient(0, y, 0, y + each * 1.6)
+    fire.addColorStop(0, "#fff0a0")
+    fire.addColorStop(1, "#ff6a1a")
+    ctx.fillStyle = fire
     ctx.beginPath()
     ctx.moveTo(w * 0.5, y)
-    ctx.lineTo(w * 0.96, y + h * 0.17)
-    ctx.lineTo(w * 0.96, y + h * 0.3)
-    ctx.lineTo(w * 0.5, y + h * 0.13)
-    ctx.lineTo(w * 0.04, y + h * 0.3)
-    ctx.lineTo(w * 0.04, y + h * 0.17)
+    ctx.lineTo(w * 0.93, y + each * 0.85)
+    ctx.lineTo(w * 0.93, y + each * 1.4)
+    ctx.lineTo(w * 0.5, y + each * 0.55)
+    ctx.lineTo(w * 0.07, y + each * 1.4)
+    ctx.lineTo(w * 0.07, y + each * 0.85)
     ctx.fill()
   }
+  ctx.fillStyle = "#4ee6ff"
+  ctx.fillRect(0, 0, w * 0.045, h)
+  ctx.fillRect(w * 0.955, 0, w * 0.045, h)
 }
 export const paintLine = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
   const side = h / 2
@@ -339,7 +350,10 @@ export class Sparks {
     this.bits = this.bits.filter((b) => b.left > 0)
   }
 
-  get items() {
-    return this.bits.map((b) => b.it)
+  /** Everything but what would be a smudge on the lens. */
+  seen(eye: Vec3) {
+    const out: Array<Item> = []
+    for (const { it } of this.bits) if ((it.p[0] - eye[0]) ** 2 + (it.p[1] - eye[1]) ** 2 + (it.p[2] - eye[2]) ** 2 > 9) out.push(it)
+    return out
   }
 }

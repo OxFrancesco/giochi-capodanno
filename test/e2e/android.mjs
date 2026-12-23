@@ -106,24 +106,12 @@ if (browser === "brave") {
   }
   shoot("after-the-tap")
   check("the button opens Chrome", await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'ResumedActivity' || true")), 30_000) !== null)
-  const moved = await until(async () => {
-    for (const [, name] of sh("cat /proc/net/unix | grep -a devtools_remote || true").matchAll(/@(\S*devtools_remote\S*)/g)) {
-      adb("forward", "tcp:9444", `localabstract:${name}`)
-      const b = await chromium.connectOverCDP("http://localhost:9444").catch(() => null)
-      const agent = await fetch("http://localhost:9444/json/version").then((r) => r.json(), () => null)
-      const p = agent?.["Android-Package"] === "com.android.chrome" ? b?.contexts().flatMap((c) => c.pages()).find((x) => x.url().includes(code)) : null
-      if (p) return p
-      await b?.close()
-    }
-    return null
-  }, 60_000)
-  check("Chrome has the page of the room", moved !== null)
-  if (moved) {
-    check("without asking for a name, because it is the same seat", await moved.locator(".code").waitFor({ timeout: 40_000 }).then(() => true, () => false))
-    check("the address doesn't show the seat", !moved.url().includes("seat="))
-    await moved.waitForTimeout(3500)
-    check("in Chrome nothing is blocked", !(await moved.getByText(w.chromeLobby).isVisible()))
-  }
+  /** Everything written on the glass, whichever app shows it. */
+  const read = () => (sh("uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml || true").match(/(?:text|content-desc)="[^"]+"/g) ?? []).join(" ")
+  const text = await until(() => { const t = read(); return t.includes(code) && t.includes(w.share) ? t : null }, 60_000)
+  check("Chrome shows the room, without asking for a name", text !== null && !text.includes(w.yourName))
+  check("the address doesn't show the seat", text !== null && !text.includes("seat="))
+  check("in Chrome nothing is blocked", text !== null && !text.includes(w.openChrome))
   shoot("moved-to-chrome")
   check("it is the same person in the same room, not a second one", snap.players.filter((p) => p.bot === undefined || p.bot === null).length === 1 && snap.players.find((p) => p.id === me)?.online === true)
 } else {

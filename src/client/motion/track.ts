@@ -21,7 +21,7 @@ export interface Track {
   readonly boxes: ReadonlyArray<number>
   /** Strips that push you forward: distance and side. */
   readonly pads: ReadonlyArray<readonly [s: number, x: number]>
-  /** Where wooden ramps end and karts take off. They stand in the middle of the road. */
+  /** Where wooden ramps end and karts take off. They fill the whole road. */
   readonly ramps: ReadonlyArray<number>
   readonly planets: ReadonlyArray<Planet>
   /** How far the road gets from the middle of the scene. */
@@ -37,8 +37,8 @@ export interface Planet {
 export const HALF = 5
 /** Karts can't get nearer to the edge than this. */
 export const EDGE = HALF - 1.05
-/** Half a ramp, how long it is and how high it ends. */
-export const RAMP = { half: 2.6, long: 5, high: 1.15 }
+/** Half a ramp, how long it is and how high it ends. It goes from rail to rail, so nobody drives into its side. */
+export const RAMP = { half: HALF, long: 5, high: 1.15 }
 /** Boxes of a row, from left to right. */
 export const LANES = [-3.3, -1.1, 1.1, 3.3]
 /** How far apart the spots are, about. */
