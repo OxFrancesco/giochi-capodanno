@@ -87,6 +87,8 @@ if (browser === "brave") {
   const link = await page.getByRole("link", { name: w.openChrome }).boundingBox()
   const { ratio, top } = await page.evaluate(() => ({ ratio: devicePixelRatio, top: (outerHeight - innerHeight) }))
   console.log("the button is at", JSON.stringify(link), "ratio", ratio, "bars", top, "| goes to", await page.getByRole("link", { name: w.openChrome }).getAttribute("href").then((x) => x.replace(/seat=[^#]+/, "seat=...")))
+  // Chrome has been used before on any real phone, so it doesn't start with its welcome page.
+  sh("am set-debug-app --persistent com.android.chrome")
   // Page to glass: the page starts under the bars of the browser.
   const [, sw] = sh("wm size").match(/(\d+)x(\d+)/).map(Number)
   const view = JSON.parse(await page.evaluate(() => JSON.stringify({ w: innerWidth, y: Math.max(0, screen.height - innerHeight) })))
@@ -100,7 +102,24 @@ if (browser === "brave") {
   }
   shoot("after-the-tap")
   check("the button opens Chrome", await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'ResumedActivity' || true")), 30_000) !== null)
-  await wait(9000)
+  const moved = await until(async () => {
+    for (const [, name] of sh("cat /proc/net/unix | grep -a devtools_remote || true").matchAll(/@(\S*devtools_remote\S*)/g)) {
+      adb("forward", "tcp:9444", `localabstract:${name}`)
+      const b = await chromium.connectOverCDP("http://localhost:9444").catch(() => null)
+      const agent = await fetch("http://localhost:9444/json/version").then((r) => r.json(), () => null)
+      const p = agent?.["Android-Package"] === "com.android.chrome" ? b?.contexts().flatMap((c) => c.pages()).find((x) => x.url().includes(code)) : null
+      if (p) return p
+      await b?.close()
+    }
+    return null
+  }, 60_000)
+  check("Chrome has the page of the room", moved !== null)
+  if (moved) {
+    check("without asking for a name, because it is the same seat", await moved.locator(".code").waitFor({ timeout: 40_000 }).then(() => true, () => false))
+    check("the address doesn't show the seat", !moved.url().includes("seat="))
+    await moved.waitForTimeout(3500)
+    check("in Chrome nothing is blocked", !(await moved.getByText(w.chromeLobby).isVisible()))
+  }
   shoot("moved-to-chrome")
   check("it is the same person in the same room, not a second one", snap.players.filter((p) => p.bot === undefined || p.bot === null).length === 1 && snap.players.find((p) => p.id === me)?.online === true)
 } else {
