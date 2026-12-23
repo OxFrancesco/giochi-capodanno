@@ -143,6 +143,11 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   const room = EDGE - Math.abs(k.x)
   if (room < 1.4 && k.h * k.x > 0) k.h -= Math.sign(k.x) * Math.min(Math.abs(k.h), dt * 1.1 * (1 - room / 1.4))
   if (spinning) k.h *= Math.exp(-dt * 3)
+  // A jump straightens out, so whoever took off a little sideways doesn't land in a rail.
+  if (flying) {
+    k.h *= Math.exp(-dt * 2)
+    k.m *= Math.exp(-dt * 2)
+  }
   k.h = clamp(k.h, -1.1, 1.1)
   // Tyres: what it does follows where it points. In a drift they let go, and it slides outwards.
   k.m = clamp(k.m + (k.h - k.m) * near(dt, flying ? 1.2 : spinning ? 2 : k.drifting ? 3.6 : 10), -1.1, 1.1)

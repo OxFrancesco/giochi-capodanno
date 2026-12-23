@@ -789,7 +789,7 @@ export class BladesScene implements Scene {
         ? [Math.sin(f.fly * 2) * 0.4, 0.04 + 7.5 * f.fly - 8.5 * f.fly * f.fly, z + out_ * f.fly * 7]
         : [party ? 0 : f.x * out_, 0.04 + hop + toes * 0.15 + Math.max(0, step) * 0.12 * (s && s.t < LANDS_IN ? 1 : 0), z + out_ * (f.back - step + (toes - 0.5) * 0.12)]
       // The winner holds its stick up high.
-      if (party) f.shown = turnTo(f.shown, qmul(rotZ(Math.sin(this.won * 5.2) * 0.3), rotX(0.15)), 0.2)
+      if (party) f.shown = turnTo(f.shown, qmul(rotZ(-0.55 + Math.sin(this.won * 5.2) * 0.2), rotX(0.2)), 0.2)
       const b = bladeOf(f.shown)
       const lean = clamp(b[0], -1, 1) * 0.12
       const breath = Math.sin(this.clock * 10.5 + side * 2) * 0.034
