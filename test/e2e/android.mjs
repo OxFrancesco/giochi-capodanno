@@ -1,5 +1,6 @@
 // A real Android phone (Google's emulator, with virtual sensors) and a real browser, tilted by hand.
-//   node android.mjs <chrome|brave> <folder for pictures>
+//   node android.mjs <chrome|brave|chrome-3d> <folder for pictures>
+// The emulator draws a picture a second at best, so what a hand does is checked without 3D, and `chrome-3d` only looks.
 // Needs adb with one emulator, the site on :3000 of this machine, and playwright-core.
 import { execFileSync, spawn } from "node:child_process"
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -15,6 +16,8 @@ const until = async (f, ms = 60_000) => { for (const end = Date.now() + ms; Date
 const problems = []
 const check = (what, ok) => (console.log(ok ? "ok  " : "FAIL", what), ok || problems.push(what), ok)
 let pictures = 0
+/** The launcher of the emulator likes to stop answering, and then its complaint covers everything. */
+const calm = () => sh("am force-stop com.google.android.apps.nexuslauncher; am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true")
 const shoot = (name) => writeFileSync(`${out}/${String(pictures++).padStart(2, "0")}-${browser}-${name}.png`, adb("exec-out", "screencap", "-p"))
 const APP = browser === "brave" ? sh("pm list packages").match(/package:(\S*brave\S*)/)?.[1] : "com.android.chrome"
 const G = 9.81, deg = Math.PI / 180
@@ -52,8 +55,9 @@ for (const quiet of ["global hide_error_dialogs 1", "secure immersive_mode_confi
 for (const app of [APP, "com.android.chrome"]) sh(`pm grant ${app} android.permission.POST_NOTIFICATIONS || true`)
 const go = (app) => sh(`am start -a android.intent.action.VIEW -d '${base}/${code}' ${app}`)
 sh(`am set-debug-app --persistent ${APP}`)
-sh("echo '_ --disable-fre --no-default-browser-check --no-first-run --enable-unsafe-swiftshader --ignore-gpu-blocklist' > /data/local/tmp/chrome-command-line")
+sh(`echo '_ --disable-fre --no-default-browser-check --no-first-run ${browser === "chrome" ? "--disable-3d-apis" : "--enable-unsafe-swiftshader --ignore-gpu-blocklist"}' > /data/local/tmp/chrome-command-line`)
 console.log(sh(`dumpsys package ${APP} | grep versionName`).trim(), "| Android", sh("getprop ro.build.version.release").trim())
+calm()
 go(APP)
 const attach = async () => {
   adb("forward", "tcp:9333", "localabstract:chrome_devtools_remote")
@@ -74,11 +78,27 @@ await page.getByLabel(w.yourName).fill("Fran")
 await page.getByRole("button", { name: w.enter, exact: true }).click()
 const me = (await until(() => snap.players.find((p) => p.name === "Fran"))).id
 await wait(2500)
+calm()
 
 if (browser === "brave") {
-  check("in Brave the room says that motion is blocked", await page.getByText(w.chromeLobby).isVisible())
+  check("in Brave the room says that motion is blocked", await page.getByText(w.chromeLobby).waitFor().then(() => true, () => false))
   shoot("lobby")
-  await page.getByRole("link", { name: w.openChrome }).tap()
+  // A real finger on the glass, because browsers only leave for another app after one.
+  const link = await page.getByRole("link", { name: w.openChrome }).boundingBox()
+  const { ratio, top } = await page.evaluate(() => ({ ratio: devicePixelRatio, top: (outerHeight - innerHeight) }))
+  console.log("the button is at", JSON.stringify(link), "ratio", ratio, "bars", top, "| goes to", await page.getByRole("link", { name: w.openChrome }).getAttribute("href").then((x) => x.replace(/seat=[^#]+/, "seat=...")))
+  // Page to glass: the page starts under the bars of the browser.
+  const [, sw] = sh("wm size").match(/(\d+)x(\d+)/).map(Number)
+  const view = JSON.parse(await page.evaluate(() => JSON.stringify({ w: innerWidth, y: Math.max(0, screen.height - innerHeight) })))
+  const scale = sw / view.w
+  const bars = Number(sh("dumpsys window | grep -m1 -oE 'statusBars[^]]*frame=\\[0,0\\]\\[[0-9]+,[0-9]+' | grep -oE '[0-9]+$' || echo 0").trim() || 0)
+  const x = Math.round((link.x + link.width / 2) * scale)
+  // The bar of the browser is 56 dp high.
+  for (const y of [bars + 56 * scale, bars, view.y * scale]) {
+    sh(`input tap ${x} ${Math.round((link.y + link.height / 2) * scale + y)}`)
+    if (await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'")), 6000)) break
+  }
+  shoot("after-the-tap")
   check("the button opens Chrome", await until(() => /com\.android\.chrome/.test(sh("dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity'")), 30_000) !== null)
   await wait(9000)
   shoot("moved-to-chrome")
@@ -106,12 +126,13 @@ if (browser === "brave") {
   await wait(snap.game.startsIn + 1500)
   const steer = async (a) => {
     await wheel(a)
-    await wait(900)
+    await wait(browser === "chrome" ? 700 : 4000)
     const s = live.get(me)?.[6] ?? null
     shoot(`kart-turned-${a}`)
     return s
   }
   const straight = await steer(0), right = await steer(25), left = await steer(-25)
+  console.log("a picture takes", await page.evaluate(() => document.querySelector("canvas").dataset.pace ?? "no 3D"))
   console.log("steering: straight", straight, "right", right, "left", left)
   check("straight goes straight", Math.abs(straight) < 0.15)
   check("turned to the right it steers right", right > 0.4)
@@ -136,7 +157,7 @@ if (browser === "brave") {
   const upright = [...live.get(me)]
   shoot("blades-upright")
   await turn(-90)
-  await wait(900)
+  await wait(browser === "chrome" ? 700 : 4000)
   const side = [...live.get(me)]
   shoot("blades-side")
   const same = Math.abs([0, 1, 2, 3].reduce((sum, i) => sum + upright[i] * side[i], 0))
@@ -149,7 +170,7 @@ if (browser === "brave") {
   await until(() => snap.game.duels[0].startsIn < 100, 9000)
   for (const to of [0, -100, 0, -100]) await turn(to), await wait(900)
   shoot("blades-cut")
-  check(`quick turns are cuts, ${swings} of 4`, swings >= 2)
+  if (browser === "chrome") check(`quick turns are cuts, ${swings} of 4`, swings >= 2)
 }
 sh("pkill -INT screenrecord || true")
 film.kill()
