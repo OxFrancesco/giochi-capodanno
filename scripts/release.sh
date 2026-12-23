@@ -10,7 +10,7 @@
 # SECRETS_FILE is only for the first time, or to change a secret: a dotenv file with SESSION_SECRET=...
 set -e
 cd "$(dirname "$0")/.."
-SITE=${SITE:-https://giochi.oddofrancesco.com}
+SITE=${SITE:-https://play.oddofrancesco.com}
 NEW=$PWD/.cloudflare/output
 LIVE=$PWD/.cloudflare/live # what the last release published, kept for this
 ASSETS=v1/workers/default/assets/assets

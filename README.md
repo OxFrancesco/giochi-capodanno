@@ -5,7 +5,7 @@ person opens a room and the others scan a code. Drinks are sips, water counts, a
 
 ![Four phone screens: the hand-drawn board, a square being rewritten, a rule for one Uno card, and a game of Uno in Italian](docs/screens.webp)
 
-Live at https://giochi.oddofrancesco.com, as the Cloudflare Worker `giochi-capodanno`.
+Live at https://play.oddofrancesco.com, as the Cloudflare Worker `giochi-capodanno`.
 
 - `src/shared` the two boards, the messages between phone and server, and what people can change
   - `i18n.ts` every word, in both languages. The server says what happened, and each screen puts it in its own language
@@ -33,7 +33,7 @@ custom squares let them through, so every board can be finished.
 ## In the terminal
 
 ```sh
-curl -fsSL https://giochi.oddofrancesco.com/cli | sh   # needs Node 22
+curl -fsSL https://play.oddofrancesco.com/cli | sh   # needs Node 22
 giochi                      # a menu
 giochi new                  # a room, with a link for the phones
 giochi solo uno --bots 3    # alone, without a network

@@ -13,7 +13,9 @@ export default defineConfig(({ mode }) => {
       entrypoint,
       compatibilityDate: "2026-12-01",
       workersDev: false,
-      domains: testing ? [] : ["giochi.oddofrancesco.com"],
+      // The second one is the old address: links there are forwarded to the first by a redirect rule in Cloudflare, but
+      // terminals installed before the change still talk to it.
+      domains: testing ? [] : ["play.oddofrancesco.com", "giochi.oddofrancesco.com"],
       // Anything without a file goes to the Worker, which knows a room link from a missing script.
       assets: { runWorkerFirst: ["/ws", "/ws/*", "/auth/*", "/api/*"] },
       env: {

@@ -1,9 +1,9 @@
 #!/bin/sh
 # Giochi di Capodanno in the terminal.
-#   curl -fsSL https://giochi.oddofrancesco.com/cli | sh
+#   curl -fsSL https://play.oddofrancesco.com/cli | sh
 # Puts one file in ~/.local/bin. To remove it: rm ~/.local/bin/giochi
 set -eu
-SITE="${GIOCHI_SERVER:-https://giochi.oddofrancesco.com}"
+SITE="${GIOCHI_SERVER:-https://play.oddofrancesco.com}"
 DIR="${GIOCHI_BIN:-$HOME/.local/bin}"
 
 case "${LC_ALL:-${LANG:-}}" in it*) IT=1 ;; *) IT= ;; esac

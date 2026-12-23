@@ -41,7 +41,7 @@ const lang: Lang = options.lang ? pickLang(options.lang) : config.lang ?? pickLa
 // Choosing a language once is enough.
 if (options.lang && options.lang !== config.lang) save({ lang })
 const w = words(lang)
-const server = (options.server ?? process.env.GIOCHI_SERVER ?? "https://giochi.oddofrancesco.com").replace(/\/$/, "")
+const server = (options.server ?? process.env.GIOCHI_SERVER ?? "https://play.oddofrancesco.com").replace(/\/$/, "")
 const number = (raw: string | undefined, usual: number, low: number, high: number) => {
   const n = Number(raw ?? usual)
   return Number.isFinite(n) ? Math.min(high, Math.max(low, n)) : usual
