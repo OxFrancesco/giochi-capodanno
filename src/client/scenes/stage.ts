@@ -131,7 +131,6 @@ const TABLE_RADIUS = 26
 const FOV = 0.62
 const TOP_BAR = 56
 const DESKTOP = 900
-const TV_CODE = 184
 const PLAIN = "giochi:webgl2"
 const SHARP = [2, 1.5, 1.15, 0.85]
 
@@ -400,7 +399,8 @@ export class Stage {
     const dock = document.querySelector<HTMLElement>(".dock")
     const beside = width > DESKTOP && dock !== null && dock.offsetWidth < width / 2
     const left = beside ? dock.offsetLeft + dock.offsetWidth : 0
-    const right = this.args.tv && this.args.snap?.game ? TV_CODE : 0
+    const code = this.args.tv && this.args.snap?.game ? document.querySelector<HTMLElement>(".tv-invite") : null
+    const right = code ? width - code.offsetLeft + 24 : 0
     const panel = beside ? 0 : dock?.offsetHeight ?? 0
     const room = clamp((height - panel - TOP_BAR) / height, 0.3, 1)
     const span = (width - left - right) / width

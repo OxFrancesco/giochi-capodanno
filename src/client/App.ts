@@ -34,6 +34,7 @@ import { isBrave } from "./motion/sensors.ts"
 import { tunes } from "./motion/sound.ts"
 import { motionAnswer } from "./motion/start.ts"
 import { memory, Net, type NetEvent, stayAwake } from "./net.ts"
+import { ownRoom } from "./tv.ts"
 import type { Stage, StageArgs, StageEvent } from "./scenes/stage.ts"
 import { CARD_COLORS, cardName, cardPicture, faceOf } from "./ui/cards.ts"
 import { Button, Icon, Input, PlainButton, Qr, Stepper, Toggle } from "./ui/kit.ts"
@@ -55,9 +56,11 @@ class SendAction extends Command.Service<SendAction>()("giochi/SendAction", {
   }))
 }
 
-const EnterRoom = Command.make("EnterRoom", { args: { code: Schema.String, tv: Schema.Boolean } }, ({ code, tv }) =>
+const EnterRoom = Command.make("EnterRoom", { args: { code: Schema.String, tv: Schema.Boolean, own: Schema.Boolean } }, ({ code, own, tv }) =>
   Effect.sync(() => {
-    history.replaceState(null, "", `/${code}${tv ? "/tv" : ""}${location.search}`)
+    // A TV with its own room keeps the short address, which is the one worth saving on it.
+    if (own) ownRoom.set(code)
+    history.replaceState(null, "", `/${own ? "tv" : code + (tv ? "/tv" : "")}${location.search}`)
     stayAwake()
     return Component.noop
   }))
@@ -65,6 +68,14 @@ const EnterRoom = Command.make("EnterRoom", { args: { code: Schema.String, tv: S
 const LeaveRoom = Command.make("LeaveRoom", {}, () =>
   Effect.sync(() => {
     history.replaceState(null, "", `/${location.search}`)
+    return Component.noop
+  }))
+
+/** The room of this TV is gone, or the page is older than the server: load again and make a new one. */
+const NewTvRoom = Command.make("NewTvRoom", {}, () =>
+  Effect.sync(() => {
+    ownRoom.set(null)
+    setTimeout(() => location.reload(), 3000)
     return Component.noop
   }))
 
@@ -333,7 +344,8 @@ const home = AppDef.fragment((h, model: Model) => {
     h.p.class("lead").children(w.lead),
     h.div.class("options").children(
       Button(h, { onPress: Message.ChoseStep({ step: "create" }) }).class("full", "tall").attr("data-types", "").children(w.create),
-      Button(h, { onPress: Message.ChoseStep({ step: "join" }), variant: "secondary" }).class("full", "tall").attr("data-types", "").children(w.enterWithCode)
+      Button(h, { onPress: Message.ChoseStep({ step: "join" }), variant: "secondary" }).class("full", "tall").attr("data-types", "").children(w.enterWithCode),
+      h.a.class("btn", "btn-ghost", "btn-size-default", "full", "as-tv").attr("href", "/tv").children(w.asTv)
     ),
     model.can && model.member !== null && h.div.class("row").children(
       h.p.class("muted", "grow").children(w.member(model.member)),
@@ -409,8 +421,15 @@ const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
   const w = words(model.lang)
   const host = snap.host === model.you
   const alone = snap.players.length < 2
+  if (model.you === null) {
+    return h.section.class("dock", "dock-lobby").children(
+      h.p.class("lead").children(w.scan),
+      invite(h, model, snap, false),
+      snap.players.length > 0 && h.p.class("muted").children(w.hostChoosing(nameIn(snap, snap.host)))
+    )
+  }
   return h.section.class("dock").children(
-    invite(h, model, snap, model.you !== null),
+    invite(h, model, snap, true),
     host && botsChoice(h, model, snap),
     host
       ? h.div.class("games").children(
@@ -423,9 +442,9 @@ const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
       : null,
     host && boardOf(model.game) !== null && diceChoice(h, model, snap),
     host && levels(h, model, snap),
-    !host && h.p.class("lead").children(model.you === null ? w.scan : w.hostChoosing(nameIn(snap, snap.host))),
+    !host && h.p.class("lead").children(w.hostChoosing(nameIn(snap, snap.host))),
     model.mods !== null && !isOriginal(model.mods) && h.p.class("muted").children(w.withRules(model.mods.name)),
-    model.you !== null && h.div.class("row", "foot").children(
+    h.div.class("row", "foot").children(
       Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class(!host && "grow").children(w.yourStyle),
       host && Button(h, { onPress: Message.OpenedRules(), variant: "secondary" }).children(w.rules),
       host && Button(h, { onPress: act({ t: "start", game: model.game }), disabled: alone }).class("grow")
@@ -1015,8 +1034,8 @@ const AppNoDeps = AppDef.make({
     name: $.props.name,
     code: $.props.code,
     step: "start" as const,
-    session: $.props.code !== "" && ($.props.tv || $.props.known)
-      ? { n: 0, code: $.props.code, name: $.props.name, tv: $.props.tv }
+    session: $.props.tv || ($.props.code !== "" && $.props.known)
+      ? { n: 0, code: $.props.code || ownRoom.get(), name: $.props.name, tv: $.props.tv }
       : null,
     you: null,
     snap: null,
@@ -1048,7 +1067,7 @@ const AppNoDeps = AppDef.make({
     SubmittedJoin: ($) => $.model.code.length === 4 ? $.combine(join($.model.code)) : $.combine(toast(words($.model.lang).fourLetters)),
     PressedCreate: ($) => $.combine(join(null)),
     Welcomed: ($, { code, you }) =>
-      $.evolve({ you: you === "" ? null : you, code, lost: false, acked: -1, noticed: -1 }).run(EnterRoom.make({ code, tv: $.props.tv })),
+      $.evolve({ you: you === "" ? null : you, code, lost: false, acked: -1, noticed: -1 }).run(EnterRoom.make({ code, tv: $.props.tv, own: $.props.tv && $.props.code === "" })),
     ReceivedState: ($, { snap }) => {
       const m = $.model
       const before = drinkFor(m)?.id
@@ -1158,6 +1177,7 @@ const AppNoDeps = AppDef.make({
             styling: (s) => s && { ...s, look: lookOf($.model.snap, $.model.you) }
           }), tell)
       }
+      if ($.props.tv && $.props.code === "") return $.run(NewTvRoom.make({}))
       return $.combine(
         ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, code: "", settled: 0 }),
         tell

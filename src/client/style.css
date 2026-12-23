@@ -966,18 +966,50 @@ dialog::backdrop {
     border-radius: var(--radius);
   }
 }
+/* A TV is far away, and says it is anything from 960 to 3840 wide: everything grows with it. */
+.on-tv {
+  font-size: 16px;
+  font-size: clamp(16px, 1.45vw, 56px);
+}
 .tv .bar h1 {
-  font-size: 1.75rem;
+  font-size: 1.25rem;
 }
 .tv .log {
-  top: 4rem;
-  font-size: 1.375rem;
+  font-size: 1.125rem;
+}
+/* During a game the table matters more than the words. */
+.tv .dock:not(.dock-lobby) {
+  width: 18rem;
 }
 .tv .heading h2 {
-  font-size: 1.75rem;
+  font-size: 1.5rem;
 }
-.tv .heading p {
-  font-size: 1.0625rem;
+.tv .lead {
+  color: var(--foreground);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.tv .invite,
+.tv .invite-text {
+  display: grid;
+  justify-items: center;
+}
+.tv .invite .qr {
+  width: 19rem;
+  height: 19rem;
+}
+.tv .invite .code {
+  font-size: 2.5rem;
+}
+/* On a computer only: a phone is never the TV. */
+.as-tv {
+  display: none;
+}
+@media (min-width: 900px) and (hover: hover) and (pointer: fine) {
+  .as-tv {
+    display: inline-flex;
+    text-decoration: none;
+  }
 }
 .tv-invite {
   position: absolute;
@@ -986,7 +1018,7 @@ dialog::backdrop {
   display: grid;
   gap: 0.5rem;
   justify-items: center;
-  font-size: 1.375rem;
+  font-size: 1.25rem;
   letter-spacing: 0.12em;
 }
 /* Some pictures behind it are bright. */
@@ -1170,7 +1202,7 @@ dialog::backdrop {
   font-weight: 500;
 }
 .tv .order li {
-  font-size: 1.375rem;
+  font-size: 1.125rem;
 }
 .order .mono {
   width: 2ch;

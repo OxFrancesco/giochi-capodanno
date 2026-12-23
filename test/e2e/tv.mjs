@@ -1,0 +1,101 @@
+// A TV that makes its own room: nobody types a code, and it keeps working whatever the phones do.
+//   DISPLAY=:77 node tv.mjs http://localhost:3000 out
+import { mkdirSync } from "node:fs"
+import { createRequire } from "node:module"
+import { words } from "../../src/shared/i18n.ts"
+const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
+const [, , base, out] = process.argv
+mkdirSync(out, { recursive: true })
+const w = words("it")
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+let bad = 0
+const check = (what, ok) => (ok || bad++, console.log(`${ok ? "ok  " : "FAIL"} ${what}`))
+const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: false, args: ["--no-sandbox", "--ignore-gpu-blocklist", "--use-angle=gl"] })
+const open = async (options, path) => {
+  const page = await (await browser.newContext({ locale: "it-IT", ...options })).newPage()
+  page.on("pageerror", (e) => (bad++, console.log("FAIL", String(e.stack).slice(0, 300))))
+  await page.goto(base + path)
+  return page
+}
+const phone = (path) => open({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true }, path)
+const button = (p, name) => p.getByRole("button", { name, exact: true })
+const codeOf = async (p) => (await p.locator(".code").waitFor(), (await p.locator(".code").innerText()).trim())
+const sits = async (p, name) => {
+  await p.getByLabel(w.yourName).fill(name)
+  await button(p, w.enter).tap()
+  await p.locator(".foot").waitFor()
+}
+const fits = (p) => p.evaluate(() => [...document.querySelectorAll(".dock, .dock *, .tv-invite, .bar h1")].every((e) => {
+  const r = e.getBoundingClientRect()
+  return r.width === 0 || (r.left >= 0 && r.top >= 0 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1)
+}))
+
+const tv = await open({ viewport: { width: 1920, height: 1080 } }, "/tv")
+const code = await codeOf(tv)
+check("a TV at /tv has a room without touching anything", /^[A-Z]{4}$/.test(code))
+check("and keeps the short address", new URL(tv.url()).pathname === "/tv")
+const qr = await tv.locator(".invite .qr").boundingBox()
+check(`the code to scan is big: ${Math.round(qr.width)} of 1080`, qr.width > 480)
+await wait(1500)
+check("everything is on the screen", await fits(tv))
+await tv.screenshot({ path: `${out}/1-tv.png` })
+await tv.reload()
+check("loading it again keeps the room", await codeOf(tv) === code)
+
+const marco = await phone(`/${code}`)
+await sits(marco, "Marco")
+await tv.getByText(w.hostChoosing("Marco")).waitFor()
+check("the first to scan runs the room", await button(marco, w.rules).isVisible())
+await button(marco, w.people ?? w.players).tap()
+await marco.getByRole("button", { name: w.leave }).tap()
+await tv.waitForFunction(() => !document.querySelector(".dock .muted + .muted") && document.querySelectorAll(".dock > .muted").length === 0)
+const giulia = await phone(`/${code}`)
+await sits(giulia, "Giulia")
+check("after everyone left, the same code still works", true)
+const luca = await phone(`/${code}`)
+await sits(luca, "Luca")
+await wait(1500)
+await tv.screenshot({ path: `${out}/2-people.png` })
+check("everything is on the screen with people", await fits(tv))
+for (const [game, name] of [["uno", "3-drunks"], ["alcolizzato", "4-board"], ["battle", "5-battle"], ["kart", "6-race"], ["blades", "7-duel"]]) {
+  await giulia.locator(".game", { hasText: w.games[game] }).tap()
+  await button(giulia, w.start(2)).tap()
+  await tv.locator(".tv-invite").waitFor()
+  await wait(3500)
+  await tv.screenshot({ path: `${out}/${name}.png` })
+  check(`${w.games[game]} fits`, await fits(tv))
+  await giulia.evaluate(() => document.querySelector("dialog.drink[open] button")?.click())
+  await giulia.locator(".bar .btn").filter({ has: giulia.locator(".mono") }).first().tap()
+  await button(giulia, w.changeGame).tap()
+  await tv.locator(".invite").waitFor()
+  await giulia.keyboard.press("Escape")
+  await wait(300)
+}
+
+const smart = await open({ viewport: { width: 1280, height: 720 }, userAgent: "Mozilla/5.0 (SMART-TV; LINUX; Tizen 7.0) AppleWebKit/537.36 (KHTML, like Gecko) 94.0.4606.31/7.0 TV Safari/537.36" }, "/")
+const other = await codeOf(smart)
+check("a TV gets there from the plain address, with a room of its own", other !== code && new URL(smart.url()).pathname === "/tv")
+await wait(1200)
+await smart.screenshot({ path: `${out}/8-small-tv.png` })
+check("it fits at 1280", await fits(smart))
+await smart.setViewportSize({ width: 960, height: 540 })
+await wait(600)
+check("it fits at 960", await fits(smart))
+await smart.keyboard.press("Enter")
+await wait(500)
+check("OK fills the screen", await smart.evaluate(() => document.fullscreenElement !== null))
+
+const desk = await open({ viewport: { width: 1440, height: 860 } }, "/")
+await desk.getByRole("link", { name: w.asTv }).waitFor()
+await wait(1200)
+await desk.screenshot({ path: `${out}/9-computer.png` })
+await desk.getByRole("link", { name: w.asTv }).click()
+check("a computer becomes the TV with one click", /^[A-Z]{4}$/.test(await codeOf(desk)))
+const small = await phone("/")
+await button(small, w.create).waitFor()
+check("a phone isn't offered that", !await small.getByText(w.asTv).isVisible())
+const old = await open({ viewport: { width: 1280, height: 720 } }, `/${code}/tv`)
+check("the address with a code still shows that room", await codeOf(old) === code)
+await browser.close()
+console.log(bad === 0 ? "tv: all good" : `tv: ${bad} failed`)
+process.exit(bad === 0 ? 0 : 1)

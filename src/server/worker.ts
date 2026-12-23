@@ -13,8 +13,9 @@ import { type AuthEnv, handleAuth, json, sessionOf } from "./auth.ts"
 // One Durable Object per room. It sleeps while nobody taps, with every phone still connected.
 
 const ALPHABET = "BCDFGHJKLMNPQRSTVWXZ" // no vowels: no accidental words, nothing that reads as 0 or 1
-/** A room and its replays go away this long after the last move. */
+/** A room and its replays go away this long after the last move, or sooner if nobody ever sat down. */
 const KEEP = 30 * 86_400_000
+const KEEP_EMPTY = 3 * 3_600_000
 /** Finished games a room remembers. */
 const REPLAYS = 50
 const HOST_GRACE = 30_000
@@ -213,7 +214,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     const { room } = this
     if (!room) return
     const now = Date.now()
-    if (this.ctx.getWebSockets().length === 0 && now - room.touched >= KEEP) return this.forget()
+    if (this.ctx.getWebSockets().length === 0 && now - room.touched >= this.keep(room)) return this.forget()
     const host = Rooms.player(room, room.host)
     if (host && !host.online && now - host.seen >= HOST_GRACE && Rooms.peopleHere(room)) {
       this.step(room, { at: now, host: true })
@@ -283,7 +284,8 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     const name = Rooms.cleanName(m.name)
     if (m.code === null) {
       if (this.room) return fail("createAgain")
-      if (name === "") return fail("writeName")
+      // A TV makes a room for whoever scans it.
+      if (name === "" && !m.tv) return fail("writeName")
       this.room = Rooms.makeRoom(seat.code, now)
       this.room.rng = seed()
     }
@@ -324,8 +326,9 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
         send(ws, { t: "error", message: action.t === "kick" ? said("kicked") : "", fatal: true })
       }
     }
-    // An empty room stays only for its replays.
-    if (room.players.length === 0 && this.replays().length === 0) this.ctx.waitUntil(this.forget())
+    // An empty room stays only for its replays, or for the TV that shows its code.
+    const watched = this.ctx.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN && seatOf(ws).joined && seatOf(ws).you === null)
+    if (room.players.length === 0 && this.replays().length === 0 && !watched) this.ctx.waitUntil(this.forget())
     else this.publish(room)
   }
 
@@ -352,10 +355,14 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     this.think(room)
   }
 
+  private keep(room: Rooms.Room) {
+    return room.players.length === 0 && this.replays().length === 0 ? KEEP_EMPTY : KEEP
+  }
+
   /** Wakes the room to replace a missing host, or to clear itself long after the last move. */
   private wakeLater(room: Rooms.Room) {
     const host = Rooms.player(room, room.host)
-    const at = host && !host.online && Rooms.peopleHere(room) ? host.seen + HOST_GRACE : room.touched + KEEP
+    const at = host && !host.online && Rooms.peopleHere(room) ? host.seen + HOST_GRACE : Math.max(room.touched + this.keep(room), Date.now() + 60_000)
     // An alarm that rings early only sets the next one, so later times don't need a write.
     if (this.alarmAt !== null && this.alarmAt <= at) return
     this.alarmAt = at
@@ -450,7 +457,7 @@ export default {
         : new Response(recording, { headers: { "content-type": "application/json", "cache-control": "no-store" } })
     }
     if (path !== "ws") {
-      if (/^\/[a-z]{4}(\/tv)?\/?$/i.test(pathname)) return env.ASSETS.fetch(new Request(`${origin}/`, request))
+      if (/^\/([a-z]{4}(\/tv)?|tv)\/?$/i.test(pathname)) return env.ASSETS.fetch(new Request(`${origin}/`, request))
       // Never the page instead of a script: a phone would keep it for a year.
       return new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } })
     }

@@ -1,3 +1,4 @@
+import "./old.ts" // before everything else
 import { Effect, Layer } from "effect"
 import { BrowserHost } from "effect/ui/html"
 import { pickLang, words } from "../shared/i18n.ts"
@@ -5,10 +6,14 @@ import { App } from "./App.ts"
 import { kept } from "./keep.ts"
 import { tunes } from "./motion/sound.ts"
 import { memory } from "./net.ts"
+import { beTv, isTv } from "./tv.ts"
 import "./style.css"
 
-// A room link is the code itself: /BKQT to play, /BKQT/tv for a big screen. ?lang=en chooses the language of a TV.
-const [, code = "", tv] = location.pathname.toUpperCase().match(/^\/([A-Z]{4})(\/TV)?\/?$/) ?? []
+// A room link is the code itself: /BKQT to play, /BKQT/tv for a big screen. /tv is a big screen that makes its own room.
+// ?lang=en chooses the language of a TV.
+const [, code = "", big] = location.pathname.toUpperCase().match(/^\/([A-Z]{4})(\/TV)?\/?$/) ?? []
+const tv = big !== undefined || (code === "" && (isTv || /^\/tv\/?$/i.test(location.pathname)))
+if (tv) beTv()
 const search = new URLSearchParams(location.search)
 const mine = kept()
 const lang = search.has("lang") ? pickLang(search.get("lang")) : mine.lang ?? pickLang(navigator.language)
@@ -36,7 +41,7 @@ addEventListener("click", (e) => {
 const Main = Layer.suspend(() =>
   BrowserHost.mount(App, {
     code,
-    tv: tv !== undefined,
+    tv,
     name: memory.get("name") ?? "",
     known: code !== "" && memory.get(code) !== null,
     origin: location.origin,

@@ -34,7 +34,10 @@ for the race and the duel. They never drink.
 Up to 30 players a room. The boards use two dice above 8 players, or whatever the host picks. A room and its finished
 games stay for 30 days after the last move.
 
-A room link is the code: `/BKQT` to play, `/BKQT/tv` for a TV, `/BKQT/tv?lang=en` for a TV in English.
+For a TV, open `/tv` on it: it makes a room and shows a code to scan. The browser of a TV gets there from the plain address
+too. OK on the remote fills the screen and turns the sound on.
+
+A room link is the code: `/BKQT` to play, `/BKQT/tv` to show a room that already exists, `?lang=en` for a TV in English.
 
 ## Moving the phone
 
