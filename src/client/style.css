@@ -561,6 +561,75 @@ h2 {
   background: var(--card);
   box-shadow: var(--shadow-lg);
 }
+/* Panels scroll without a bar. Until the end is reached, what is below fades out under an arrow instead. */
+.dock,
+.sheet,
+.places {
+  scrollbar-width: none;
+}
+.dock::-webkit-scrollbar,
+.sheet::-webkit-scrollbar,
+.places::-webkit-scrollbar {
+  display: none;
+}
+.foot::before,
+.dock:not(.dock-uno, :has(.foot))::after,
+.sheet::after,
+.places::after {
+  content: "";
+  display: block;
+  height: 3.5rem;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") 50% calc(100% - 0.25rem) / 1.5rem no-repeat,
+    linear-gradient(to top, var(--card) 45%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+.foot::before {
+  position: absolute;
+  inset: auto 0 100%;
+}
+.sheet::after,
+.places::after {
+  position: sticky;
+  bottom: 0;
+  margin-top: -3.5rem;
+}
+/* A panel without a fixed row of buttons: over its own edges, and without taking room. */
+.dock:not(.dock-uno, :has(.foot))::after {
+  position: sticky;
+  bottom: calc(-1.125rem - env(safe-area-inset-bottom, 0px));
+  z-index: 1;
+  margin: -4.375rem -1rem calc(-1.125rem - env(safe-area-inset-bottom, 0px));
+}
+/* Where the browser can't tie it to the scrolling, main.ts says when there is more. */
+[data-more] .foot::before,
+[data-more]::after {
+  opacity: 1;
+}
+@supports (animation-timeline: scroll()) {
+  .foot::before,
+  .dock:not(.dock-uno, :has(.foot))::after,
+  .sheet::after,
+  .places::after {
+    animation: more-below auto linear both, nudge 1.2s 0.6s ease-in-out 3;
+    animation-timeline: scroll(nearest), auto;
+  }
+}
+@keyframes more-below {
+  from,
+  85% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes nudge {
+  50% {
+    background-position: 50% calc(100% + 0.125rem), 0 0;
+  }
+}
 /* The main action stays in reach when a small phone has to scroll the panel. */
 .foot {
   position: sticky;
@@ -878,6 +947,8 @@ dialog::backdrop {
   .dock {
     inset: auto auto 1.5rem 1.5rem;
     width: 25rem;
+    /* All the room under the top bar. */
+    max-height: calc(100dvh - 6rem);
     border-radius: var(--radius);
   }
   .dock-uno {
@@ -927,6 +998,12 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .foot::before,
+  .dock:not(.dock-uno, :has(.foot))::after,
+  .sheet::after,
+  .places::after {
+    animation-name: more-below, none;
+  }
   *,
   ::backdrop {
     animation-duration: 1ms !important;

@@ -47,3 +47,14 @@ const Main = Layer.suspend(() =>
 )
 
 Layer.launch(Main).pipe(Effect.runFork)
+
+// Panels have no scroll bar, so an arrow says when there is more below. Older browsers can't do that from the styles.
+if (!CSS.supports("animation-timeline: scroll()")) {
+  const look = () => {
+    for (const el of document.querySelectorAll<HTMLElement>(".dock, .sheet[open], .places")) {
+      el.toggleAttribute("data-more", el.scrollHeight - el.clientHeight - el.scrollTop > 8)
+    }
+  }
+  setInterval(look, 300)
+  addEventListener("scroll", look, { capture: true, passive: true })
+}
