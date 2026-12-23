@@ -3,7 +3,7 @@ import type { KartView, LiveMessage } from "../../shared/protocol.ts"
 import { DRINKS, PIECES } from "../../shared/style.ts"
 import { item, type Item, LIGHT, type Rect } from "../gpu/frame.ts"
 import { add, clamp, cross, fromAxes, lerp, mix, normalize, qmul, type Quat, rgb, rotX, rotY, rotZ, scale, sub, type Vec3 } from "../gpu/math.ts"
-import { bounce, boxAt, charged, climb, type Controls, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, steerTo, tell, TOP } from "../motion/drive.ts"
+import { bounce, boxAt, charged, climb, type Controls, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, LONG, SPIN_TIME, steerTo, tell, TOP, WIDE } from "../motion/drive.ts"
 import { Chase, Ghost, type Seen } from "../motion/follow.ts"
 import { live } from "../motion/live.ts"
 import { Music } from "../motion/music.ts"
@@ -45,6 +45,8 @@ interface Body {
   hopping: number
   slid: boolean
   worth: number
+  /** How far it is drawn to the side so that it doesn't stand in another one. */
+  given: number
   /** Seconds since it began to spin around. */
   spun: number
   /** The speed a moment ago: braking dips the nose. */
@@ -302,6 +304,7 @@ export class KartScene implements Scene {
       hopping: 0,
       slid: false,
       worth: 0,
+      given: 0,
       spun: 0,
       was: 0,
       lit: false,
@@ -826,7 +829,7 @@ export class KartScene implements Scene {
     // Karts bounce off each other. Each phone moves only its own.
     for (const o of this.others.values()) {
       const it = o.see()
-      if (!bounce(me, it, dt)) continue
+      if (!bounce(me, it)) continue
       const b = this.bodies.get(you)
       if (b) b.leaning -= Math.sign(me.x - it.x || 1) * 3.2
       play.bump()
@@ -1206,10 +1209,44 @@ export class KartScene implements Scene {
     return Math.hypot(...sub(p, this.eye))
   }
 
+  /**
+   * Messages come a moment late, so two karts may be in each other here and not over there. In the picture they never
+   * are: they give way to the side, and sparks fly where they touch. My own stays where I drive it.
+   */
+  private part(all: Array<{ readonly id: string; readonly at: Seen | null; aside: number }>, track: Track, dt: number) {
+    const you = this.args!.you
+    for (let turn = 0; turn < 2; turn++) {
+      for (let i = 0; i < all.length; i++) {
+        const a = all[i]
+        if (!a.at) continue
+        for (let j = i + 1; j < all.length; j++) {
+          const b = all[j]
+          if (!b.at || Math.abs(a.at.s - b.at.s) > LONG || Math.abs(a.at.y - b.at.y) > 1) continue
+          const dx = a.at.x + a.aside - b.at.x - b.aside
+          // Nose to tail they may be in line, so the closer they are along the road the more room they need across it.
+          const beside = clamp((LONG - Math.abs(a.at.s - b.at.s)) / 0.7, 0, 1)
+          const deep = WIDE * beside - Math.abs(dx)
+          if (deep <= 0) continue
+          const side = dx === 0 ? 1 : Math.sign(dx)
+          const mine = a.id === you ? 0 : b.id === you ? 1 : 0.5
+          a.aside += side * deep * mine
+          b.aside -= side * deep * (1 - mine)
+          if (turn === 0 && !this.stage.calm && Math.random() < dt * 22) {
+            const spot = spotAt(track, (a.at.s + b.at.s) / 2), p = place(spot, (a.at.x + b.at.x) / 2, 0.45)
+            for (let n = 0; n < 3; n++) {
+              this.sparks.add({ p, v: add(scale(spot.t, a.at.v * (0.5 + Math.random() * 0.4)), add(scale(spot.r, (Math.random() - 0.5) * 7), scale(spot.u, 2 + Math.random() * 4))), color: n === 0 ? "#ffffff" : "#ffb03a", size: 0.2, life: 0.2, pull: scale(spot.u, -14), glow: 1.4, streak: 0.045 })
+            }
+          }
+        }
+      }
+    }
+  }
+
   /** Poses every kart: wheels, lean, bounce, driver. */
   private dress(g: KartView, track: Track, dt: number) {
-    const all = g.order.map((id) => ({ id, at: this.at(id) }))
-    for (const { at: k, id } of all) {
+    const all = g.order.map((id) => ({ id, at: this.at(id), aside: 0 }))
+    this.part(all, track, dt)
+    for (const { aside: given, at: k, id } of all) {
       const b = this.bodies.get(id)
       if (!b || !k) continue
       const spot = spotAt(track, k.s)
@@ -1263,9 +1300,10 @@ export class KartScene implements Scene {
       const idle = Math.sin(this.clock * 31 + k.s) * (k.v < 2 ? 0.012 : 0.005)
       const ground = Math.max(k.y, climb(track, k.s, k.x)) + b.hop
       // However it is turned, no corner of it goes through a rail.
-      const reach = 1.12 * Math.abs(Math.cos(h)) + 1.3 * Math.abs(Math.sin(h))
-      const aside = Math.max(0, HALF - 0.16 - Math.min(reach, 1.85))
-      const px = clamp(k.x, -aside, aside)
+      const reach = 1.22 * Math.abs(Math.cos(h)) + 1.42 * Math.abs(Math.sin(h))
+      const aside = Math.max(0, HALF - 0.16 - Math.min(reach, 2))
+      b.given = soft(b.given, given, 22)
+      const px = clamp(k.x + b.given, -aside, aside)
       const p = place(spot, px, ground)
       const on = (x: number, y: number, z: number) => add(p, add(add(scale(right, x), scale(spot.u, y)), scale(f, -z)))
       // Fast at first, then it settles: once over, in half a second.
@@ -1321,13 +1359,13 @@ export class KartScene implements Scene {
         const wave = 1 + Math.sin(this.clock * 113 + i * 2 + k.s) * 0.16 + Math.sin(this.clock * 71 + i) * 0.08
         flame.p = core.p = middle(i === 0 ? -0.24 : 0.24, 0.42, 1.24)
         flame.q = core.q = tilt
-        flame.s = [0.5 * b.burn, 0.5 * b.burn, 1.75 * wave * b.burn]
-        core.s = [0.27 * b.burn, 0.27 * b.burn, 0.95 * wave * b.burn]
+        flame.s = [0.5 * b.burn, 0.5 * b.burn, 1.35 * wave * b.burn]
+        core.s = [0.27 * b.burn, 0.27 * b.burn, 0.75 * wave * b.burn]
       })
       b.bubble.hidden = !k.shielded
       const wave = Math.sin(this.clock * 5) * 0.06
       b.bubble.p = on(0, 0.65, 0)
-      b.bubble.s = [2.6 + wave, 2.3 - wave, 2.9 + wave]
+      b.bubble.s = [2.3 + wave, 2.2 - wave, 2.8 + wave]
       b.tag.p = on(0, 1.75, 0)
       b.under.p = place(spot, px, climb(track, k.s, k.x) + 0.035)
       b.under.q = q
@@ -1351,7 +1389,7 @@ export class KartScene implements Scene {
       }
       b.lit = boosted
       // Metal along the rail.
-      const scrape = !flying && k.v > 8 && Math.abs(k.x) > EDGE - 0.04 && Math.random() < 0.7
+      const scrape = !flying && k.v > 8 && Math.abs(k.x) > EDGE - 0.15 && Math.random() < 0.7
       if (scrape) {
         const side = Math.sign(k.x)
         this.sparks.add({ p: place(spot, side * (HALF - 0.12), 0.34), v: add(scale(f, k.v * (0.3 + Math.random() * 0.4)), add(scale(spot.r, -side * (1 + Math.random() * 4)), scale(spot.u, 1 + Math.random() * 4))), color: Math.random() < 0.4 ? "#ffffff" : "#ffb84d", size: 0.2, life: 0.22, pull: scale(spot.u, -16), glow: 1.4, streak: 0.045 })
@@ -1438,6 +1476,7 @@ export class KartScene implements Scene {
     const k = this.at(this.seeing)
     if (!k) return []
     const look = normalize(this.look)
+    const right = normalize(cross(look, this.eyeUp)), high = cross(right, look)
     return this.streaks.map(({ a, far, it, z }) => {
       const along = 13 - ((this.clock * 2.6 + z) % 1) * 20
       const spot = spotAt(track, k.s + along)
@@ -1446,10 +1485,13 @@ export class KartScene implements Scene {
       it.s = [0.035, 4.5, 0.035]
       it.c[3] = 0.34 * boost
       // Only around the rim: nothing crosses the kart or the road ahead.
-      const rim = [-2.25, 2.25].every((end) => {
+      const rim = [-2.25, 0, 2.25].every((end) => {
         const d = sub(add(it.p, scale(spot.t, end)), this.eye)
         const front = d[0] * look[0] + d[1] * look[1] + d[2] * look[2]
-        return front > 0.4 && Math.hypot(...sub(d, scale(look, front))) / front > 0.62
+        if (front < 0.4) return false
+        const off = sub(d, scale(look, front))
+        const across = (off[0] * right[0] + off[1] * right[1] + off[2] * right[2]) / front, up = (off[0] * high[0] + off[1] * high[1] + off[2] * high[2]) / front
+        return (across / 0.86) ** 2 + (up / 0.5) ** 2 > 1
       })
       it.hidden = !rim
       return it

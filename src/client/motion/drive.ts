@@ -196,16 +196,16 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   return bumps
 }
 
-/** How close two karts can get, along the road and across it. */
-const LONG = 2.65, WIDE = 2
+/** How close the middles of two karts can get, along the road and across it. */
+export const LONG = 2.7, WIDE = 2.15
 /** Two karts that touch push each other apart. It moves only `k`: the other one is moved by whoever drives it. */
-export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; readonly m: number; readonly v: number; readonly y: number }, dt: number): boolean => {
+export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; readonly m: number; readonly v: number; readonly y: number }): boolean => {
   const ds = k.s - o.s, dx = k.x - o.x
   if (Math.abs(ds) >= LONG || Math.abs(dx) >= WIDE || Math.abs(k.y - o.y) > 0.9) return false
   const deepX = WIDE - Math.abs(dx), deepS = LONG - Math.abs(ds)
   // Nose to tail: the one behind slows down to the speed of the one in front.
   if (deepS < deepX * 0.8) {
-    k.s += Math.sign(ds || 1) * deepS * Math.min(1, dt * 18)
+    k.s += Math.sign(ds || 1) * deepS * 0.35
     if (ds < 0 && k.v > o.v) {
       const hard = k.v - o.v > 5
       k.v = Math.max(8, o.v - 0.5)
@@ -214,7 +214,11 @@ export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; rea
     return false
   }
   const side = dx === 0 ? (k.s > o.s ? 1 : -1) : Math.sign(dx)
-  k.x += side * deepX * Math.min(1, dt * 20)
+  // Each gives half of the way, at once: karts are solid.
+  k.x += side * deepX * 0.5
+  // Pointing into the other one is over, too.
+  if (k.h * side < 0) k.h *= 0.6
+  if (k.m * side < 0) k.m *= 0.3
   if (k.push * side > 2.4) return false
   const meet = (o.v * Math.sin(o.m) - (k.v * Math.sin(k.m) + k.push)) * side
   k.push = side * Math.max(3, Math.min(6.5, 2.4 + meet * 0.7))

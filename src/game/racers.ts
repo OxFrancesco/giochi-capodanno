@@ -189,7 +189,7 @@ export class Racers {
     }
     for (const id of order) {
       const o = id === r.id ? null : this.at(id)
-      if (o && Math.abs(o.s - k.s) < 3) bounce(k, o, dt)
+      if (o && Math.abs(o.s - k.s) < 3) bounce(k, o)
     }
     const box = this.g.items && !r.done ? boxAt(track, before, k) : null
     if (box) {

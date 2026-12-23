@@ -36,7 +36,7 @@ export interface Planet {
 /** Half of the road's width. */
 export const HALF = 5
 /** Karts can't get nearer to the edge than this. */
-export const EDGE = HALF - 1.35
+export const EDGE = HALF - 1.6
 /** Half a ramp, how long it is and how high it ends. It goes from rail to rail, so nobody drives into its side. */
 export const RAMP = { half: HALF, long: 5, high: 1.15 }
 /** Boxes of a row, from left to right. */

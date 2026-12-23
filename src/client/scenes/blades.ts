@@ -40,6 +40,8 @@ interface Fighter {
   brace: number
   /** Seconds left of standing blade against blade. */
   cross: number
+  /** Seconds since it began, also while everything stands still. */
+  crossing: number
   /** Where it stands across the arena: it moves with its blade. */
   x: number
   /** How the blade is held, as the person holds it, facing ahead. */
@@ -69,7 +71,7 @@ const LANDS = LANDS_IN * 1000
 const STUNNED = 850
 /** Two swings this close stop each other. */
 const TOGETHER = 320
-const APART = 2.05
+const APART = 2.2
 const LONG = 2.15
 /** How high two blades meet. */
 const MEET = 1.95
@@ -233,6 +235,7 @@ export class BladesScene implements Scene {
       backing: 0,
       brace: 0,
       cross: 0,
+      crossing: 0,
       x: 0,
       q: rotX(-0.35),
       goal: rotX(-0.35),
@@ -516,6 +519,7 @@ export class BladesScene implements Scene {
     this.freeze = 0.12
     by.brace = 0.32
     by.cross = other.cross = 0.34
+    by.crossing = other.crossing = 0
     by.backing += 3
     other.backing += 4.5
     // Both swung: both blades bounce.
@@ -633,6 +637,7 @@ export class BladesScene implements Scene {
       // The near one stays in the picture.
       f.back = clamp(f.back + f.backing * dt, -0.4, f === near && this.hero !== null ? 0.75 : 1.4)
       f.cross = Math.max(0, f.cross - dt)
+      f.crossing += real
       // A hand is never quite still.
       const sway = qmul(rotZ(Math.sin(this.time * 2.1 + (f === near ? 0 : 1.7)) * 0.075), rotX(Math.sin(this.time * 2.9 + (f === near ? 0.8 : 0)) * 0.05))
       const show = (t: number) => {
@@ -740,7 +745,7 @@ export class BladesScene implements Scene {
       const round = g.winner === this.far.id && this.hero !== null ? -0.34 : Math.PI - 0.75
       const k = clamp(this.won / 0.95, 0, 1)
       const a = 0.42 + (k * k * (3 - 2 * k)) * round + (this.stage.calm ? 0 : Math.sin(Math.max(0, this.won - 0.95) * 0.5) * 0.5)
-      return film([Math.sin(a) * 6.6, 2.7, Math.cos(a) * 6.6], [0, 1.95, 0], tall ? 1 : 0.8, 20)
+      return film([Math.sin(a) * 6.6, 2.7, Math.cos(a) * 6.6], [0, 1.95, 0], tall ? 1 : 0.8, 4 + this.won * 14)
     }
     this.won = 0
     if (this.near.id !== "" && this.near.id === this.hero) {
@@ -772,24 +777,25 @@ export class BladesScene implements Scene {
     const fly = [this.near, this.far] as const
     fly.forEach((f, side) => {
       if (f.id === "") return
-      if (party && f.id !== g.winner) return
+      // Whoever was thrown off goes on falling while the camera leaves.
+      if (party && f.id !== g.winner && f.fly === 0) return
       // Gone for good: whoever flies towards the camera isn't seen again behind it.
       if (f.fly > (side === 0 && this.hero !== null ? 0.62 : 2.4)) return
       // The far one is turned around, blade and all. The winner turns to the camera.
       const around = side === 0 ? UPRIGHT : rotY(Math.PI)
       const out_ = side === 0 ? 1 : -1
-      const z = party ? f.z * Math.max(0, 1 - this.won * 1.6) : f.z
+      const z = party ? f.z * Math.max(0, 1 - this.won * 2.1) : f.z
       const push = f.pain > 0 ? Math.sin(f.pain / 0.7 * Math.PI) : 0
-      const hop = party ? Math.abs(Math.sin(this.won * 5.2)) * 0.6 : 0
+      const hop = party && f.id === g.winner ? Math.abs(Math.sin(this.won * 5.2)) * 0.6 : 0
       const s = party ? null : f.strike
       const step = s ? lunge(s) : 0
       // On its toes while it waits.
       const toes = g.phase !== "over" && !s && f.pain <= 0 && f.fly === 0 ? Math.abs(Math.sin(this.clock * 5.2 + side * 1.3)) : 0
       const base: Vec3 = f.fly > 0
         ? [Math.sin(f.fly * 2) * 0.4, 0.04 + 7.5 * f.fly - 8.5 * f.fly * f.fly, z + out_ * f.fly * 7]
-        : [party ? 0 : f.x * out_, 0.04 + hop + toes * 0.15 + Math.max(0, step) * 0.12 * (s && s.t < LANDS_IN ? 1 : 0), z + out_ * (f.back - step + (toes - 0.5) * 0.12)]
+        : [f.x * out_ * (party ? Math.max(0, 1 - this.won * 2.1) : 1), 0.04 + hop + toes * 0.15 + Math.max(0, step) * 0.12 * (s && s.t < LANDS_IN ? 1 : 0), z + out_ * (f.back - step + (toes - 0.5) * 0.12)]
       // The winner holds its stick up high.
-      if (party) f.shown = turnTo(f.shown, qmul(rotZ(-0.55 + Math.sin(this.won * 5.2) * 0.2), rotX(0.2)), 0.2)
+      if (party && f.id === g.winner) f.shown = turnTo(f.shown, qmul(rotZ(-0.85 + Math.sin(this.won * 5.2) * 0.12), rotX(0.2)), 0.2)
       const b = bladeOf(f.shown)
       const lean = clamp(b[0], -1, 1) * 0.12
       const breath = Math.sin(this.clock * 10.5 + side * 2) * 0.034
@@ -806,7 +812,7 @@ export class BladesScene implements Scene {
       const dart = Math.sin(this.clock * 0.9 + side * 2.2) > 0.2 ? -other[0] * 0.8 : Math.sin(this.clock * 2.3 + side) > 0.6 ? 0.5 : 0
       f.eyes.put(f.kind, f.piece.p, pose, size, this.clock, { shut: f.pain > 0.3 && f.fly === 0, x: dart, y: b[1] * 0.3 - 0.1, wide: f.fly > 0 ? 1 : 0, narrow: f.fast ? 1 : g.phase === "fight" ? 0.35 : 0 })
       // A flash, no longer than a blink.
-      f.piece.glow = f.shine + Math.max(0, f.pain - 0.6) * (side === 0 && this.hero !== null ? 3 : 9)
+      f.piece.glow = f.shine + Math.max(0, f.pain - 0.6) * (side === 0 && this.hero !== null ? 3 : 4)
       f.foot.p = base
       const { rich } = this.stage
       if (rich) {
@@ -824,7 +830,7 @@ export class BladesScene implements Scene {
       }
       const { at, hold, q: free } = place(f.shown)
       // Blade against blade: both go through the same place, so they really touch.
-      const q0 = f.cross > 0 && f.fly === 0 ? turnTo(free, aimed(at, [0, MEET, this.center]), Math.min(1, f.cross * 8)) : free
+      const q0 = f.cross > 0 && f.fly === 0 ? turnTo(free, aimed(at, [0, MEET, this.center]), Math.min(1, f.cross * 8, f.crossing / 0.07)) : free
       const floor = (0.16 - at[1]) / (LONG + 0.5)
       const wanted = turned(q0, [0, 1, 0])
       const along = f.fly > 0 ? wanted : lifted(wanted, floor)
@@ -874,14 +880,15 @@ export class BladesScene implements Scene {
         const age = (this.time - y.at) / 0.11
         if (age >= 1 || (s !== null && y.at < this.time - s.t + 0.15)) return
         const piece = ribbon(at, dir(z.q), dir(y.q), LONG + 0.52, 1.15 * (1 - age) ** 1.2)
-        if (!piece) return
+        // A blade that was put somewhere else leaves no trace.
+        if (!piece || piece.s[0] > 0.8) return
         it.hidden = false
         it.p = piece.p
         it.q = piece.q
         it.s = piece.s
-        it.c[3] = 0.6 * (1 - age)
+        it.c[3] = 0.48 * (1 - age)
       })
-      f.tag.p = add(base, [0, party ? 2.9 : 3.15, 0])
+      f.tag.p = add(base, [0, party ? 3.3 : 3.15, 0])
       f.tag.q = facingEye(f.tag.p, this.eye, [0, 1, 0])
       f.tag.hidden = (this.hero !== null && !party) || f.fly > 0
       f.foot.hidden = f.fly > 0 || party

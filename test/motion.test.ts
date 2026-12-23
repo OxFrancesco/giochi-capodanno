@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { boxAt, drive, type Kart, luck, newKart, steerTo, tell } from "../src/client/motion/drive.ts"
+import { bounce, boxAt, drive, type Kart, LONG, luck, newKart, steerTo, tell, WIDE } from "../src/client/motion/drive.ts"
 import { type Model, VERTEX_FLOATS } from "../src/client/gpu/mesh.ts"
 import { readModels } from "../src/client/models/read.ts"
 import { TUNES } from "../src/client/motion/music.ts"
@@ -265,6 +265,22 @@ describe("the roads", () => {
     expect(lunge(s)).toBeLessThan(0.05)
     const hand = fromAngles(20, 80, 5)
     expect(Math.abs(hand.reduce((sum, v, i) => sum + v * held(hand, s)[i], 0))).toBeCloseTo(1)
+  })
+  test("karts are solid: people who ram each other for a minute never stand in one another", () => {
+    for (let n = 0; n < TRACKS; n++) {
+      const track = trackOf(n)
+      const karts = [0.97, 1.07, 1, 1.03].map((pace, i) => ({ ...newKart(i), pace }))
+      let deepest = 0
+      for (let c = 0; c < 60; c += 1 / 60) {
+        karts.forEach((k, i) => {
+          const o = karts[(i + 1) % 4]
+          drive(track, k, { steer: steerTo(track, k, Math.abs(o.s - k.s) < 12 ? o.x : Math.sin(c + i) * 2), drift: false }, 0, 1 / 60)
+          for (const q of karts) if (q !== k) bounce(k, q)
+        })
+        for (const a of karts) for (const b of karts) if (a !== b && c > 1 && Math.abs(a.y - b.y) < 0.9) deepest = Math.max(deepest, Math.min(LONG - Math.abs(a.s - b.s), WIDE - Math.abs(a.x - b.x)))
+      }
+      expect(deepest).toBeLessThan(0.35)
+    }
   })
   test("distances go around the start line", () => {
     const track = trackOf(0)
