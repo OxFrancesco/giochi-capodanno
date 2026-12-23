@@ -120,7 +120,7 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
     bumps.push("slide")
   }
   const into = steer * k.side
-  if (k.drifting && !flying) k.charge += dt * (0.8 + 0.45 * into)
+  if (k.drifting && !flying) k.charge += dt * (0.95 + 0.3 * into)
 
   // ---------- speed ----------
   const help = 1 + 0.1 * clamp(behind / 70, 0, 1)

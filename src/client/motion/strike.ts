@@ -76,13 +76,37 @@ export const lifted = (along: Vec3, down: number): Vec3 => {
   return flat < 0.05 ? [rest, down, 0] : [along[0] / flat * rest, down, along[2] / flat * rest]
 }
 
-/** A piece of the ribbon behind the tip of a blade that turned from `a` to `b`: a flat strip `wide` along the blade. */
-export const ribbon = (hand: Vec3, a: Vec3, b: Vec3, long: number, wide: number): { readonly p: Vec3; readonly q: Quat; readonly s: Vec3 } | null => {
-  const mid = normalize(add(a, b)), across = add(b, scale(a, -1))
-  const chord = Math.hypot(...across)
-  if (chord < 0.006) return null
-  const x = scale(across, 1 / chord), z = scale(mid, -1), far = long - wide / 2
-  return { p: add(hand, scale(mid, far)), q: fromAxes(x, normalize(cross(z, x)), z), s: [chord * far * 1.08, 1, wide] }
+/** How much of the blade leaves a ribbon, from the tip down. */
+const RIBBON = 0.42
+/** A slice of a ring, one long at its outer edge, which is at -z. Slices next to each other leave no gaps. */
+export const sliceShape = (): Shape => {
+  const near = 1 - RIBBON
+  return {
+    v: [-0.5 * near, 0, -near, 0, 1, 0, 0, 0, 0, 0.5 * near, 0, -near, 0, 1, 0, 0, 0, 0, -0.5, 0, -1, 0, 1, 0, 0, 0, 0, 0.5, 0, -1, 0, 1, 0, 0, 0, 0],
+    i: [0, 1, 2, 2, 1, 3]
+  }
+}
+/**
+ * A piece of the ribbon behind a blade that went from one place to another. The hand moves too, so what counts is where
+ * the tip was. When the hand did most of the way the piece is a straight strip, otherwise a slice.
+ */
+export const ribbon = (from: { readonly hand: Vec3; readonly along: Vec3 }, to: { readonly hand: Vec3; readonly along: Vec3 }, long: number): { readonly straight: boolean; readonly p: Vec3; readonly q: Quat; readonly s: Vec3 } | null => {
+  const at = (o: typeof from, far: number) => add(o.hand, scale(o.along, far))
+  const a = at(from, long), b = at(to, long), inner = long * (1 - RIBBON)
+  const across = add(b, scale(a, -1)), wide = Math.hypot(...across)
+  if (wide < 0.004) return null
+  const x = scale(across, 1 / wide)
+  // Back towards the hand, square to the way the tip went.
+  const back = scale(add(from.along, to.along), -0.5), off = back[0] * x[0] + back[1] * x[1] + back[2] * x[2]
+  const z = normalize(add(back, scale(x, -off)))
+  const straight = Math.hypot(...add(at(to, inner), scale(at(from, inner), -1))) / wide > 1 - RIBBON / 2
+  const middle = scale(add(a, b), 0.5), deep = RIBBON * long
+  return {
+    straight,
+    p: add(middle, scale(z, straight ? deep / 2 : long)),
+    q: fromAxes(x, normalize(cross(z, x)), z),
+    s: [wide, 1, straight ? deep : long]
+  }
 }
 
 /** A burst with long and short points, facing z: where two blades meet, or one lands. */

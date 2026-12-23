@@ -110,6 +110,8 @@ export class Eyes {
 export class Crowd {
   private readonly people: Array<{ readonly at: Vec3; readonly q: Quat; readonly up: Vec3; readonly cup: Item; readonly drink: Item; readonly pad: Item; readonly eyes: Eyes; readonly seed: number }> = []
   private joy = 0
+  /** Seconds since something made everyone jump. */
+  private leapt = 9
 
   /** Each one stands at a place, facing the way its -z points. */
   constructor(places: ReadonlyArray<{ readonly at: Vec3; readonly q: Quat }>, private readonly size = 1.5, rich = false) {
@@ -131,15 +133,19 @@ export class Crowd {
   }
 
   cheer(how = 1) {
+    if (how >= 0.7) this.leapt = 0
     this.joy = Math.max(this.joy, how)
   }
 
   /** `eye` is the camera: whoever is far from it gets simpler clothes. */
   step(dt: number, clock: number, eye: Vec3 | null = null, near = 0) {
     this.joy = Math.max(0, this.joy - dt * 0.5)
+    this.leapt += dt
     for (const c of this.people) {
       const pace = 5.5 + (c.seed % 3) * 0.7
-      const hop = Math.abs(Math.sin(clock * (pace + Math.min(1, this.joy) * 2.5) + c.seed * (this.joy > 0.2 ? 0.55 : 1.7))) * (0.1 + Math.min(1.5, this.joy) * 0.85)
+      const hop = Math.abs(Math.sin(clock * (pace + Math.min(1, this.joy) * 2.5) + c.seed * (this.joy > 0.2 ? 0.55 : 1.7))) * (0.1 + Math.min(1.5, this.joy) * 0.85) +
+        // One after the other, like a wave.
+        Math.sin(clamp((this.leapt - (c.seed % 5) * 0.03) / 0.38, 0, 1) * Math.PI) * 0.75
       const squash = 1 - Math.max(0, 0.14 - hop) * 0.9
       const s: Vec3 = [this.size * (2 - squash), this.size * squash, this.size * (2 - squash)]
       const p = add(c.at, scale(c.up, hop))

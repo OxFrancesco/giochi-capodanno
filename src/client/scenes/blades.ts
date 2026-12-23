@@ -8,7 +8,7 @@ import { Music } from "../motion/music.ts"
 import { Hum, play, shake, tunes } from "../motion/sound.ts"
 import { freeTurning } from "../motion/start.ts"
 import { clouds, facingEye, planetItems, Sparks, stars, starsShape } from "../motion/space.ts"
-import { aimed, burstShape, cutting, held, LANDS as LANDS_IN, lunge, lifted, over, ribbon, ringShape, type Strike, tall as tallness, towards, twist } from "../motion/strike.ts"
+import { aimed, burstShape, cutting, held, LANDS as LANDS_IN, lunge, lifted, over, ribbon, ringShape, sliceShape, type Strike, tall as tallness, towards, twist } from "../motion/strike.ts"
 import { stops, type Swing, Swings } from "../motion/swing.ts"
 import { Crowd, Eyes, faceYaw } from "./faces.ts"
 import { dressPiece, hexOf } from "./props.ts"
@@ -44,6 +44,8 @@ interface Fighter {
   crossing: number
   /** How the blade was in the last picture. */
   drawn: Quat | null
+  /** Where hand and blade really were in the last pictures, and whether that was part of a cut. */
+  tips: Array<{ readonly hand: Vec3; readonly along: Vec3; readonly at: number; readonly quick: boolean }>
   /** Where it stands across the arena: it moves with its blade. */
   x: number
   /** How the blade is held, as the person holds it, facing ahead. */
@@ -147,7 +149,7 @@ export class BladesScene implements Scene {
   private clashed = -9
 
   constructor(private readonly stage: Stage) {
-    stage.shapes([starsShape(500, 300), burstShape(), ringShape()])
+    stage.shapes([starsShape(500, 300), burstShape(), ringShape(), sliceShape()])
     this.slice = stage.atlas.add(512, 512, paintSlice)
     this.fixed = [
       stars("own0"),
@@ -233,7 +235,7 @@ export class BladesScene implements Scene {
       olive: item("ball", { glow: 1, shine: 0.8, shadow: false }),
       heart: item("ball", { c: [...rgb("#ff5a4a"), 1], glow: 1.2, shadow: false }),
       gloves: [item("m:fist", { shine: 0.7, hidden: true }), item("m:fist", { shine: 0.7, hidden: true })],
-      ghosts: Array.from({ length: 34 }, () => item("quad", { glow: 0.7, shine: LIGHT, shadow: false, hidden: true })),
+      ghosts: Array.from({ length: 34 }, () => item("own3", { glow: 0.7, shine: LIGHT, shadow: false, hidden: true })),
       tag: item("quad", { s: [2, 1, 0.39], c: [0, 0, 0, 0], glow: 0.5, shine: 0, shadow: false }),
       strike: null,
       shown: rotX(-0.35),
@@ -243,6 +245,7 @@ export class BladesScene implements Scene {
       cross: 0,
       crossing: 0,
       drawn: null,
+      tips: [],
       x: 0,
       q: rotX(-0.35),
       goal: rotX(-0.35),
@@ -426,6 +429,7 @@ export class BladesScene implements Scene {
       f.pain = f.fly = f.squash = f.squashing = f.back = f.backing = f.brace = f.cross = 0
       f.strike = null
       f.drawn = null
+      f.tips = []
     }
     dressPiece(f.piece, p.color, p.style)
     const { rich } = this.stage
@@ -664,7 +668,10 @@ export class BladesScene implements Scene {
       }
       // A wrist has its limits: only the cut itself goes as fast as it likes.
       const free = f.strike !== null && cutting(f.strike)
-      f.shown = free ? show(f.strike!.t) : towards(f.shown, show(f.strike?.t ?? 0), dt * (f.strike ? 15 : 30))
+      if (g.phase === "over" && now >= this.until && f.id === g.winner) {
+        // The winner holds its stick up and away from its face.
+        f.shown = towards(f.shown, qmul(rotZ(-0.8 + Math.sin(this.won * 5.2) * 0.1), rotX(0.2)), dt * 7)
+      } else f.shown = free ? show(f.strike!.t) : towards(f.shown, show(f.strike?.t ?? 0), dt * (f.strike ? 15 : 30))
       // Small steps to the side its blade goes.
       f.x = lerp(f.x, g.phase === "fight" ? bladeOf(f.q)[0] * 0.38 + Math.sin(this.clock * 1.7 + (f === near ? 0 : 2)) * 0.24 : 0, 1 - Math.exp(-dt * 5))
       f.trail.unshift({ q: f.shown, at: this.time })
@@ -714,7 +721,7 @@ export class BladesScene implements Scene {
       this.crowd.cheer(0.9)
       this.guests.cheer(1.2)
     }
-    this.jolt = Math.max(0, this.jolt - real)
+    this.jolt = Math.max(0, this.jolt - real * 1.6)
     for (const r of this.rings) {
       // A flash belongs to the instant of the hit, so it doesn't wait while everything else stands still.
       r.t += real
@@ -741,7 +748,7 @@ export class BladesScene implements Scene {
     // In small steps, or a slow phone would make the springs jump.
     for (let left = this.game ? seconds : 0; left > 0; left -= STEP) this.step(Math.min(left, STEP))
     const t = this.stage.calm ? 0 : this.clock
-    const shake = this.jolt > 0 && !this.stage.calm ? Math.sin(this.clock * 70) * this.jolt * 0.35 : 0
+    const hard = this.stage.calm ? 0 : this.jolt * this.jolt
     const g = this.game
     const up: Vec3 = [0, 1, 0]
     const tall = aspect < 1
@@ -751,8 +758,9 @@ export class BladesScene implements Scene {
     const film = (eye: Vec3, at: Vec3, fov: number, follow = 14): Film => {
       const k = this.cam === null || this.stage.calm ? 1 : 1 - Math.exp(-seconds * follow)
       this.cam = this.cam === null ? { eye, at, fov } : { eye: mix(this.cam.eye, eye, k), at: mix(this.cam.at, at, k), fov: lerp(this.cam.fov, fov, k) }
-      this.eye = this.cam.eye
-      return { ...this.cam, up, reach: 10, clear: true }
+      const kick: Vec3 = [Math.sin(this.clock * 83) * hard * 0.42, Math.sin(this.clock * 67 + 1) * hard * 0.34, 0]
+      this.eye = add(this.cam.eye, kick)
+      return { eye: this.eye, at: add(this.cam.at, scale(kick, 0.35)), up, fov: this.cam.fov - this.punch * this.punch * (this.slow > 0 || this.freeze > 0.1 ? 0.1 : 0.06), reach: 10, clear: true }
     }
     if (g?.phase === "over" && !held) {
       // Around the winner, from behind to the front, then slowly from side to side.
@@ -768,19 +776,19 @@ export class BladesScene implements Scene {
       // Over my shoulder, high enough to see the other blade over my own piece.
       const ready = g?.phase === "ready"
       const thrown = Math.min(1, this.far.fly * 1.4)
-      // It goes along with a lunge, and a hit shakes it.
+      // It goes along with a lunge.
       const go = this.near.strike ? lunge(this.near.strike) * 0.3 : 0
       const x = this.near.x * 0.35
       // And gives way when I am pushed back.
       const give = Math.max(0, this.near.back) * 1.1
       // On the side of the hand that holds the blade, so a cut goes through the open half of the picture.
       return tall
-        ? film([1.9 + shake + x, 4.5 - thrown, 7.3 + c * 0.75 - go + give], [0.1 + x, 1.75 - thrown * 0.6 + shake * 0.4, (ready ? 0 : -0.7) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.98 - this.punch * 0.07)
-        : film([3.3 + shake + x + Math.sin(t * 2.8) * 0.08, 4.05 - thrown + Math.sin(t * 1.9) * 0.07, 5.55 + c * 0.75 - go + give], [0.15 + x, 1.75 - thrown * 0.6 + shake * 0.4, (ready ? 0 : -0.8) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.84 - this.punch * 0.07 - thrown * 0.06)
+        ? film([1.9 + x, 4.5 - thrown, 7.3 + c * 0.75 - go + give], [0.1 + x, 1.75 - thrown * 0.6, (ready ? 0 : -0.7) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.98)
+        : film([3.3 + x + Math.sin(t * 2.8) * 0.08, 4.05 - thrown + Math.sin(t * 1.9) * 0.07, 5.55 + c * 0.75 - go + give], [0.15 + x, 1.75 - thrown * 0.6, (ready ? 0 : -0.8) + c * 0.7 - thrown * 2.5 - go * 0.5], 0.84 - thrown * 0.06)
     }
     const a = Math.sin(t * 0.22) * 0.5
     const far = (tall ? 11.5 : 8.4) + Math.abs(c) * 0.4
-    return film([Math.cos(a) * far, 2.9 + shake, Math.sin(a) * far + c * 0.6], [0, 1.6, c * 0.6], 0.8)
+    return film([Math.cos(a) * far, 2.9, Math.sin(a) * far + c * 0.6], [0, 1.6, c * 0.6], 0.8)
   }
 
   items() {
@@ -809,16 +817,16 @@ export class BladesScene implements Scene {
       const toes = g.phase !== "over" && !s && f.pain <= 0 && f.fly === 0 ? Math.abs(Math.sin(this.clock * 5.2 + side * 1.3)) : 0
       const base: Vec3 = f.fly > 0
         ? [Math.sin(f.fly * 2) * 0.4, 0.04 + 7.5 * f.fly - 8.5 * f.fly * f.fly, z + out_ * f.fly * 7]
-        : [f.x * out_ * (party ? Math.max(0, 1 - this.won * 2.1) : 1), 0.04 + hop + toes * 0.15 + Math.max(0, step) * 0.12 * (s && s.t < LANDS_IN ? 1 : 0), z + out_ * (f.back - step + (toes - 0.5) * 0.12)]
-      // The winner holds its stick up high.
-      if (party && f.id === g.winner) f.shown = turnTo(f.shown, qmul(rotZ(-0.85 + Math.sin(this.won * 5.2) * 0.12), rotX(0.2)), 0.2)
+        : [(f.x - (s ? twist(s) * 0.42 : 0) - (!s && f.pain <= 0 && !party ? Math.sin(this.clock * 4.6 + side * 2.4) * 0.06 : 0)) * out_ * (party ? Math.max(0, 1 - this.won * 2.1) : 1), 0.04 + hop + toes * 0.19 + Math.max(0, step) * 0.2 * (s && s.t < LANDS_IN ? 1 : 0), z + out_ * (f.back - step + (toes - 0.5) * 0.12)]
       const b = bladeOf(f.shown)
-      const lean = clamp(b[0], -1, 1) * 0.12
+      const cutTurn = s ? twist(s) : 0
+      const idle = !s && f.pain <= 0 && f.fly === 0 && !party ? Math.sin(this.clock * 4.6 + side * 2.4) : 0
+      const lean = clamp(b[0], -1, 1) * 0.12 - cutTurn * 0.55 + idle * 0.075
       const breath = Math.sin(this.clock * 10.5 + side * 2) * 0.034
       const beat = f.squash + breath + (s ? tallness(s) - 1 : 0)
       const size: Vec3 = [2.5 * (1 - beat * 0.6), 2.5 * (1 + beat), 2.5 * (1 - beat * 0.6)]
       // Everyone leans towards the fight, and back when it hurts.
-      const forward = f.fly > 0 ? f.fly * 9 : push * (side === 0 && this.hero !== null ? 0.16 : 0.6) + f.back * 0.26 - (s ? 0.12 + Math.max(0, step) * 0.26 : f.brace > 0 ? 0.2 : f.fast ? 0.2 : 0.06)
+      const forward = f.fly > 0 ? f.fly * 9 : push * (side === 0 && this.hero !== null ? 0.16 : 0.6) + f.back * 0.26 - (s ? 0.1 + step * 0.5 : f.brace > 0 ? 0.2 : f.fast ? 0.2 : 0.06)
       const pose = qmul(around, qmul(qmul(rotX(forward), rotY(s ? twist(s) : b[0] * -0.22)), [0, 0, Math.sin(-lean / 2), Math.cos(-lean / 2)]))
       f.piece.p = add(base, [0, 0.05, 0])
       f.piece.q = qmul(pose, rotY(faceYaw(f.kind)))
@@ -833,7 +841,7 @@ export class BladesScene implements Scene {
       const { rich } = this.stage
       if (rich) {
         // The cap under it comes a moment later.
-        f.foot.p = add(base, [0, -0.03 - hop - toes * 0.15, out_ * (s && s.t < LANDS_IN ? Math.max(0, step) * 0.35 : 0)])
+        f.foot.p = add(base, [0, -0.03 - hop - toes * 0.19, out_ * (s && s.t < LANDS_IN ? Math.max(0, step) * 0.35 : 0)])
         f.foot.s = [1.75, 0.55, 1.75]
       }
       // The hand goes a little where the blade goes.
@@ -851,11 +859,11 @@ export class BladesScene implements Scene {
       const goal = f.fly > 0
         ? free
         : f.cross > 0
-        ? turnTo(free, aimed(at, [0, MEET, this.center]), Math.min(1, f.cross * 8, f.crossing / 0.08))
+        ? turnTo(free, aimed(at, [0, MEET, this.center]), Math.min(1, f.cross * 8, f.crossing / 0.045))
         : landing > 0
         ? turnTo(free, aimed(at, [foe.x * -out_, CHEST, foe.z]), landing * landing * (3 - 2 * landing))
         : free
-      const swift = s !== null && cutting(s) ? 60 : side === 0 && this.hero !== null && !s && f.cross <= 0 ? 45 : 17
+      const swift = s !== null && cutting(s) ? 60 : side === 0 && this.hero !== null && !s && f.cross <= 0 ? 45 : f.cross > 0 ? 36 : 17
       const q0 = f.drawn = f.drawn === null || party || f.fly > 0 ? goal : towards(f.drawn, goal, swift * this.passed)
       const floor = (0.16 - at[1]) / (LONG + 0.5)
       const wanted = turned(q0, [0, 1, 0])
@@ -896,23 +904,30 @@ export class BladesScene implements Scene {
         guard.q = qmul(up, qmul(rotY(-0.5), rotX(-0.5)))
         guard.s = [0.95, 0.95, 0.95]
       }
-      // A ribbon behind the tip, that gets thinner until it is gone.
-      const quick = s !== null ? cutting(s) : f.fast
-      const dir = (n: Quat) => lifted(turned(qmul(hold, n), [0, 1, 0]), floor)
+      // A ribbon behind the tip, that gets thinner until it is gone. It follows what was really drawn.
+      const quick = f.fly === 0 && !party && f.cross <= 0 && (s !== null ? cutting(s) : f.fast)
+      const newest = f.tips[0]
+      if (!newest || this.time > newest.at + 0.012) f.tips.unshift({ hand: at, along, at: this.time, quick })
+      while (f.tips.length > 14) f.tips.pop()
+      const LASTS = 0.15
       f.ghosts.forEach((it, i) => {
-        const z = f.trail[i], y = f.trail[i + 1]
         it.hidden = true
-        if (!quick || !z || !y || f.fly > 0 || party) return
-        const age = (this.time - y.at) / 0.11
-        if (age >= 1 || (s !== null && y.at < this.time - s.t + 0.15)) return
-        const piece = ribbon(at, dir(z.q), dir(y.q), LONG + 0.52, 1.15 * (1 - age) ** 1.2)
+        // Three pieces between every two pictures, so it stays round.
+        const n = Math.floor(i / 3), z = f.tips[n], y = f.tips[n + 1]
+        if (!z || !y || !z.quick || f.fly > 0 || party) return
+        const from = (i % 3) / 3, to = (i % 3 + 1) / 3
+        const age = (this.time - lerp(z.at, y.at, to)) / LASTS
+        if (age >= 1) return
+        const then = (k: number) => ({ hand: mix(z.hand, y.hand, k), along: normalize(mix(z.along, y.along, k)) })
+        const piece = ribbon(then(from), then(to), LONG + 0.55)
         // A blade that was put somewhere else leaves no trace.
         if (!piece || piece.s[0] > 0.8) return
         it.hidden = false
+        it.mesh = piece.straight ? "quad" : "own3"
         it.p = piece.p
         it.q = piece.q
         it.s = piece.s
-        it.c[3] = 0.48 * (1 - age)
+        it.c[3] = 0.6 * (1 - age) ** 1.5
       })
       f.tag.p = add(base, [0, party ? 3.3 : 3.15, 0])
       f.tag.q = facingEye(f.tag.p, this.eye, [0, 1, 0])

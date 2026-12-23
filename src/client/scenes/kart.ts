@@ -1,7 +1,7 @@
 import { words } from "../../shared/i18n.ts"
 import type { KartView, LiveMessage } from "../../shared/protocol.ts"
 import { DRINKS, PIECES } from "../../shared/style.ts"
-import { item, type Item, LIGHT, type Rect } from "../gpu/frame.ts"
+import { item, type Item, LIGHT, type Rect, SMOKE } from "../gpu/frame.ts"
 import { add, clamp, cross, fromAxes, lerp, mix, normalize, qmul, type Quat, rgb, rotX, rotY, rotZ, scale, sub, type Vec3 } from "../gpu/math.ts"
 import { bounce, boxAt, charged, climb, type Controls, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, LONG, SPIN_TIME, steerTo, tell, TOP, WIDE } from "../motion/drive.ts"
 import { Chase, Ghost, type Seen } from "../motion/follow.ts"
@@ -83,7 +83,7 @@ interface Spill {
 
 const WHEELS = [[-0.62, -0.64, 0.56], [0.62, -0.64, 0.56], [-0.68, 0.62, 0.66], [0.68, 0.62, 0.66]] as const
 /** What a drift throws up, by how much it is worth. */
-const CHARGE = ["#8fdcff", "#1ea2ff", "#ff9200", "#ff2a86"]
+const CHARGE = ["#58c4ff", "#1ea2ff", "#ff9200", "#ff2a86"]
 /** Messages a second about my own kart. */
 const TALK = 24
 /** How far the phone turns for a full turn of the wheel, in radians. */
@@ -117,6 +117,12 @@ export class KartScene implements Scene {
   private floating: Array<{ readonly it: Item; readonly at: Vec3; readonly seed: number }> = []
   private gate: Vec3 = [0, 0, 0]
   private pads: Array<Item> = []
+  /** Planets that turn, and frames of light that breathe. */
+  private globes: Array<{ readonly it: Item; readonly q: Quat; readonly pace: number }> = []
+  private hoops: Array<Item> = []
+  /** People who watch from further along the road. */
+  private fans: Array<{ readonly crowd: Crowd; readonly at: Vec3 }> = []
+  private comet = 3
   private crowd = new Crowd([])
   private readonly streaks = Array.from({ length: 22 }, (_, i) => ({
     it: item("rod", { c: [0.85, 0.93, 1, 0.3], glow: 1, shine: 0, shadow: false, hidden: true }),
@@ -177,7 +183,7 @@ export class KartScene implements Scene {
   private tilted = 0
 
   constructor(private readonly stage: Stage) {
-    this.road = stage.atlas.add(320, 256, paintRoad)
+    this.road = stage.atlas.add(480, 384, paintRoad)
     this.pad = stage.atlas.add(128, 256, paintPad)
     this.line = stage.atlas.add(512, 64, paintLine)
     this.ramp = stage.atlas.add(160, 160, paintRamp)
@@ -265,7 +271,7 @@ export class KartScene implements Scene {
       b.kind = p.style.piece
       b.drink = DRINKS[p.style.drink % DRINKS.length]
       if (this.stage.rich) b.piece.mesh = `m:${b.piece.mesh}`
-      for (const f of b.flames) f.c = [...mix(rgb(b.drink), [1, 0.22, 0.02], 0.78), 0.72]
+      for (const f of b.flames) f.c = [...mix(rgb(b.drink), [1, 0.22, 0.02], 0.78), 0.95]
       b.tag.uv = this.stage.tag(p)
     }
   }
@@ -288,7 +294,7 @@ export class KartScene implements Scene {
       rims: WHEELS.map(() => item("rim", { c: [...rgb("#f4efe2"), 1], shine: 0.9, shadow: false })),
       piece: item("piece0"),
       eyes: new Eyes(this.bodies.size),
-      flames: [0, 1].map(() => item("flame", { glow: 0.5, shine: LIGHT, shadow: false, hidden: true })),
+      flames: [0, 1].map(() => item("flame", { glow: 1.5, shine: SMOKE, shadow: false, hidden: true })),
       cores: [0, 1].map(() => item("flame", { c: [1, 0.86, 0.5, 0.96], glow: 0.9, shine: LIGHT, shadow: false, hidden: true })),
       burn: 0,
       bubble: item("ball", { c: [0.55, 0.85, 1, 0.16], shine: 0.5, glow: 0.2, shadow: false, hidden: true }),
@@ -356,7 +362,9 @@ export class KartScene implements Scene {
     // People on the podium look at the other side of it.
     const checks = this.fixed[this.fixed.length - 1]
     if (rich) this.fixed.push({ ...checks, p: add(place(gate, 0, 5.1), scale(gate.t, 0.2)), q: qmul(turn, qmul(rotY(Math.PI), rotX(Math.PI / 2))) })
+    this.globes = this.fixed.filter((it) => /^m:(orange\.far|cherry|olive|ice|heart)$/.test(it.mesh)).map((it) => ({ it, q: it.q, pace: 0.05 + (Math.abs(it.p[0]) % 7) * 0.008 }))
     this.scenery(track)
+    this.hoops = this.fixed.filter((it) => it.mesh === "m:hoop")
     this.lights = []
     const colors = ["#ffd23f", "#2ec4b6", "#ff5fa2"].map(rgb)
     const many = Math.round(track.length / 11)
@@ -463,6 +471,19 @@ export class KartScene implements Scene {
       const size = 1.7 + (i * 0.53 % 1) * 1.5
       this.floating.push({ at, seed: i, it: item(rich ? "m:umbrella" : "umbrella", { s: [size, size, size], c: [...rgb(color), 1], shine: 0.35, glow: rich ? 0.12 : 0.3, shadow: false }) })
     }
+    this.fans = [0.34, 0.8].map((k) => {
+      const s = k * length, middle = spotAt(track, s)
+      const side = middle.k > 0 ? -1 : 1
+      return {
+        at: middle.p,
+        crowd: new Crowd([-5.4, -1.8, 1.8, 5.4].map((d, i) => {
+          const spot = spotAt(track, s + d)
+          const f = normalize(add(scale(spot.r, -side), scale(spot.t, -0.6)))
+          const flat = normalize(sub(f, scale(spot.u, f[0] * spot.u[0] + f[1] * spot.u[1] + f[2] * spot.u[2])))
+          return { at: place(spot, side * (HALF + 2.3 + (i % 2) * 0.9), 0.1 + (i % 2) * 0.5), q: fromAxes(cross(flat, spot.u), spot.u, scale(flat, -1)) }
+        }), 1.5, rich)
+      }
+    })
     this.crowd = new Crowd([-1, 1].flatMap((side) =>
       [-9, -5.5, -2, 5, 8.5, 12].map((s, i) => {
         const spot = spotAt(track, s)
@@ -722,6 +743,21 @@ export class KartScene implements Scene {
       this.crowd.cheer(0.8)
     }
     this.crowd.step(dt, this.clock, this.eye, this.detail)
+    for (const { at, crowd } of this.fans) {
+      if (Math.hypot(...sub(at, this.eye)) > 95) continue
+      // They cheer for whoever comes by.
+      if (g.phase === "race" && Math.random() < dt * 3 && g.order.some((id) => { const k = this.at(id); return k !== null && Math.hypot(...sub(spotAt(track, k.s).p, at)) < 16 })) crowd.cheer(0.9)
+      crowd.step(dt, this.clock, this.eye, this.detail)
+    }
+    for (const { it, pace, q } of this.globes) it.q = qmul(rotY(this.clock * pace), q)
+    this.hoops.forEach((it, i) => (it.glow = 0.45 + 0.35 * Math.sin(this.clock * 3 + i * 2)))
+    // A shooting star now and then.
+    if (!this.stage.calm && (this.comet -= dt) < 0) {
+      this.comet = 2.5 + Math.random() * 4
+      const ahead_ = normalize(this.look), side = normalize(cross(ahead_, this.eyeUp)), way = Math.random() < 0.5 ? -1 : 1
+      const from = add(this.eye, add(scale(ahead_, 150), add(scale(side, -way * (20 + Math.random() * 60)), scale(this.eyeUp, 45 + Math.random() * 30))))
+      this.sparks.add({ p: from, v: add(scale(side, way * 95), scale(this.eyeUp, -38)), color: "#dff4ff", size: 1.5, life: 0.9, glow: 2, streak: 0.16 })
+    }
     this.sparks.step(dt)
     this.dress(g, track, dt)
     this.write(now)
@@ -1155,6 +1191,7 @@ export class KartScene implements Scene {
     }
     const near = this.detail < 3 ? 26 : 70
     for (const b of this.brackets) if (seen(b.p, near, 0)) out.push(b)
+    for (const { at, crowd } of this.fans) if (seen(at, 85, 10)) out.push(...crowd.items)
     if (seen(this.gate, 85, 14)) out.push(...this.crowd.items)
     if (g.phase === "over") out.push(...this.podium(g, track))
     else {
@@ -1168,7 +1205,13 @@ export class KartScene implements Scene {
         const away = sub(b.body.p, this.eye)
         const far = Math.hypot(...away)
         // Right in front of the lens it would only be in the way.
-        if (id !== this.seeing && g.phase === "race" && (far < 3.1 || (far < 5 && between(b.body.p)))) continue
+        if (id !== this.seeing && g.phase === "race" && far < 2.3) continue
+        const glassy = id !== this.seeing && g.phase === "race" && (far < 3.4 || (far < 6.4 && between(b.body.p)))
+        for (const it of [b.body, b.piece, ...b.tyres]) it.c[3] = glassy ? 0.26 : 1
+        if (glassy) {
+          out.push(b.body, b.piece, ...b.tyres)
+          continue
+        }
         if (far > 12 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] < 0) continue
         // A name reads best from a few lengths away: up close it would cover the road.
         const size = far < 7.5 ? 0 : clamp((far - 7.5) / 1.2, 0, 1) * clamp(far / 11, 0.85, 2.6)
@@ -1270,6 +1313,11 @@ export class KartScene implements Scene {
         b.nosing -= 1.6
       }
       b.high = k.y
+      // A burst pushes it back on its tail.
+      if (boosted && !b.lit && !flying) {
+        b.nosing -= 3.4
+        b.squashing -= 1.6
+      }
       b.squashing += (-b.squash * 190 - b.squashing * 13) * dt
       b.squash = clamp(b.squash + b.squashing * dt, -0.34, 0.3)
       // It leans with how hard it turns, and swings back past the middle when it stops.
@@ -1312,7 +1360,7 @@ export class KartScene implements Scene {
       const ground = Math.max(k.y, climb(track, k.s, k.x)) + b.hop
       // However it is turned, no corner of it goes through a rail.
       const reach = 1.22 * Math.abs(Math.cos(h)) + 1.42 * Math.abs(Math.sin(h))
-      const aside = Math.max(0, HALF - 0.42 - Math.min(reach, 2))
+      const aside = Math.max(0, HALF - 0.6 - Math.min(reach, 2.1))
       b.given = soft(b.given, given, 22)
       const px = clamp(k.x + b.given, -aside, aside)
       const p = place(spot, px, ground)
@@ -1367,11 +1415,11 @@ export class KartScene implements Scene {
       b.flames.forEach((flame, i) => {
         const core = b.cores[i]
         flame.hidden = core.hidden = b.burn < 0.05
-        const wave = 1 + Math.sin(this.clock * 113 + i * 2 + k.s) * 0.16 + Math.sin(this.clock * 71 + i) * 0.08
+        const wave = 1 + Math.sin(this.clock * 151 + i * 2.6) * 0.15 + Math.sin(this.clock * 67 + i * 1.3) * 0.1
         flame.p = core.p = middle(i === 0 ? -0.24 : 0.24, 0.42, 1.24)
         flame.q = core.q = tilt
-        flame.s = [0.5 * b.burn, 0.5 * b.burn, 1.35 * wave * b.burn]
-        core.s = [0.27 * b.burn, 0.27 * b.burn, 0.75 * wave * b.burn]
+        flame.s = [0.72 * b.burn * (2 - wave), 0.72 * b.burn * (2 - wave), 1.6 * wave * b.burn]
+        core.s = [0.25 * b.burn, 0.25 * b.burn, 0.8 * wave * wave * b.burn]
       })
       b.bubble.hidden = !k.shielded
       const wave = Math.sin(this.clock * 5) * 0.06
@@ -1400,7 +1448,7 @@ export class KartScene implements Scene {
       }
       b.lit = boosted
       // Metal along the rail.
-      const scrape = !flying && k.v > 8 && Math.abs(k.x) > EDGE - 0.3 && Math.random() < 0.7
+      const scrape = !flying && k.v > 8 && (Math.abs(k.x) > EDGE - 0.3 || Math.abs(k.x) > aside - 0.05) && Math.random() < 0.7
       if (scrape) {
         const side = Math.sign(k.x)
         this.sparks.add({ p: place(spot, side * (HALF - 0.12), 0.34), v: add(scale(f, k.v * (0.3 + Math.random() * 0.4)), add(scale(spot.r, -side * (1 + Math.random() * 4)), scale(spot.u, 1 + Math.random() * 4))), color: Math.random() < 0.4 ? "#ffffff" : "#ffb84d", size: 0.2, life: 0.22, pull: scale(spot.u, -16), glow: 1.4, streak: 0.045 })

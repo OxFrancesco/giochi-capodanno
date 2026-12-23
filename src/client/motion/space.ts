@@ -122,18 +122,35 @@ export const paintRoad = (ctx: CanvasRenderingContext2D, whole: number, h: numbe
   under.addColorStop(1, "#5b4bd0")
   ctx.fillStyle = under
   ctx.fillRect(w, 0, whole - w, h)
-  ctx.fillStyle = "#322c5c"
+  // Two tones, darker towards the edges, with the shine of the two lines everybody drives.
+  for (const [y, tone] of [[0, "#3d3576"], [h / 2, "#332c62"]] as const) {
+    ctx.fillStyle = tone
+    ctx.fillRect(0, y, w, h / 2)
+  }
+  const across = ctx.createLinearGradient(0, 0, w, 0)
+  for (const [at, tone] of [[0, "rgb(16 10 44 / 0.7)"], [0.16, "rgb(16 10 44 / 0)"], [0.3, "rgb(150 130 255 / 0.16)"], [0.42, "rgb(16 10 44 / 0.05)"], [0.58, "rgb(16 10 44 / 0.05)"], [0.7, "rgb(150 130 255 / 0.16)"], [0.84, "rgb(16 10 44 / 0)"], [1, "rgb(16 10 44 / 0.7)"]] as const) across.addColorStop(at, tone)
+  ctx.fillStyle = across
   ctx.fillRect(0, 0, w, h)
-  ctx.fillStyle = "#39336a"
-  ctx.fillRect(0, 0, w, h / 2)
-  ctx.fillStyle = "#e8654f"
-  ctx.fillRect(0, 0, w * 0.045, h / 2)
-  ctx.fillRect(w * 0.955, 0, w * 0.045, h / 2)
-  ctx.fillStyle = "#f7f4ee"
-  ctx.fillRect(0, h / 2, w * 0.045, h / 2)
-  ctx.fillRect(w * 0.955, h / 2, w * 0.045, h / 2)
-  ctx.fillStyle = "rgb(247 244 238 / 0.75)"
-  ctx.fillRect(w * 0.49, h * 0.12, w * 0.02, h * 0.42)
+  // Slabs, and sugar that glitters in the seams.
+  ctx.strokeStyle = "rgb(12 8 34 / 0.55)"
+  ctx.lineWidth = h * 0.008
+  for (const x of [0.27, 0.73]) ctx.strokeRect(w * x, -h, 0.01, h * 3)
+  for (const y of [0.004, 0.5]) ctx.strokeRect(0, h * y, w, 0.01)
+  const next = dice(11)
+  for (let i = 0; i < 190; i++) {
+    const x = w * (0.06 + next() * 0.88), y = next() * h, r = h * (0.0025 + next() ** 4 * 0.007)
+    ctx.fillStyle = ["rgb(255 255 255 / 0.55)", "rgb(140 220 255 / 0.5)", "rgb(255 150 220 / 0.45)", "rgb(14 9 40 / 0.5)"][i % 4]
+    ctx.fillRect(x, y, r, r * 1.6)
+  }
+  // Curbs in slices, with a line of light inside them.
+  for (let i = 0; i < 4; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "#f0563a" : "#f7f4ee"
+    for (const x of [0, 0.945]) ctx.fillRect(w * x, h * i / 4, w * 0.055, h / 4)
+  }
+  ctx.fillStyle = "#54dcff"
+  for (const x of [0.063, 0.928]) ctx.fillRect(w * x, 0, w * 0.009, h)
+  ctx.fillStyle = "rgb(247 244 238 / 0.85)"
+  ctx.fillRect(w * 0.489, h * 0.12, w * 0.022, h * 0.42)
 }
 /** Arrows from edge to edge, twice as many as a pad shows: the part that is seen slides along. */
 export const PAD_ARROWS = 3

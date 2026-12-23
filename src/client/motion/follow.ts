@@ -102,6 +102,10 @@ export class Chase {
   private dip = 0
   private dipping = 0
   private flew = false
+  /** The kart jumps ahead when a burst begins, and the camera catches up. */
+  private surge = 0
+  private surging = 0
+  private lit = false
 
   /** `turn` looks from another side: 0 from behind, half a turn from the front. `lift` raises it. */
   film(k: Seen, spot: Spot, ground: number, seconds: number, { calm, fast, lift, tall, turn }: { readonly calm: boolean; readonly fast: number; readonly lift: number; readonly tall: boolean; readonly turn: number }, clock: number) {
@@ -117,6 +121,11 @@ export class Chase {
     this.fov = lerp(this.fov, 0.94 + fast * 0.1 + this.boost * 0.27 + (tall ? 0.28 : 0), near(seconds, 9))
     this.jolt = Math.max(0, this.jolt - seconds)
 
+    const short = Math.min(seconds, 0.05)
+    if (k.boosted && !this.lit && !calm) this.surging += 13
+    this.lit = k.boosted
+    this.surging += (-this.surge * 95 - this.surging * 13) * short
+    this.surge += this.surging * short
     if (this.flew && k.y < 0.05) this.dipping -= 2.6
     this.flew = k.y > 0.3
     this.dipping += (-this.dip * 120 - this.dipping * 13) * Math.min(seconds, 0.05)
@@ -127,7 +136,7 @@ export class Chase {
     const wobble = (n: number) => Math.sin(clock * (57 + n * 13)) * shaking * 0.42
     const way = turn === 0 ? this.f : add(scale(this.f, Math.cos(turn)), scale(right, Math.sin(turn)))
     const front = (1 - Math.cos(turn)) / 2
-    const far = this.far * (1 - front * 0.22)
+    const far = (this.far + this.surge) * (1 - front * 0.22)
     const eye = add(add(p, scale(way, -far)), add(scale(u, lerp(2.25 + lift, 1.25, front) + wobble(2) + this.dip), scale(right, wobble(0))))
     const at = add(add(p, scale(this.f, lerp(5.5, 0, front))), add(scale(u, lerp(0.85, 0.75, front)), scale(right, k.steer * 0.35 * (1 - front))))
     // The picture leans into the bend with you.
