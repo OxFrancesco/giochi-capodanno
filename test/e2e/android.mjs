@@ -107,6 +107,7 @@ if (browser === "brave") {
   tv.send(JSON.stringify({ t: "ping" }))
   await page.getByRole("button", { name: `${w.bots}: ${w.more}` }).click()
   await until(() => snap.players.length === 2)
+  await page.locator(".bots .tab", { hasText: w.botLevels[0] }).click()
   const choose = async (game) => {
     await page.locator(".game", { hasText: w.games[game] }).click()
     await page.getByRole("button", { name: w.start(2) }).click()
@@ -152,7 +153,16 @@ if (browser === "brave") {
   await choose("blades")
   await page.getByRole("button", { name: w.imReady }).click()
   await until(() => snap.game.phase === "fight")
-  await wait(1500)
+  // A cut: the fastest thing a hand does.
+  let swings = 0
+  tv.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.t === "event" && m.by === me && m.e[0] === "swing") swings++ })
+  await wait(Math.max(0, snap.game.duels[0].startsIn) + 600)
+  for (const to of [0, -100, 0, -100]) await turn(to, 150), await wait(900)
+  shoot("blades-cut")
+  console.log("after the cuts:", snap.game.phase, JSON.stringify(snap.game.duels[0].points))
+  await turn(0)
+  await wait(3000)
+  if (browser === "chrome") check(`quick turns are cuts, ${swings} of 4`, swings >= 2)
   await page.evaluate(() => addEventListener("deviceorientation", (e) => (window.last = [e.alpha, e.beta, e.gamma].map((v) => Math.round(v)))))
   const upright = [...live.get(me)]
   shoot("blades-upright")
@@ -164,13 +174,6 @@ if (browser === "brave") {
   console.log("the browser says", JSON.stringify(await page.evaluate(() => window.last)), "from", JSON.stringify(upright), "to", JSON.stringify(side))
   console.log("the blade turned by", Math.round(2 * Math.acos(Math.min(1, same)) / deg), "degrees")
   check("laying the phone on its side lays the blade down", same < 0.85)
-  // A cut: the fastest thing a hand does.
-  let swings = 0
-  tv.addEventListener("message", (e) => { const m = JSON.parse(e.data); if (m.t === "event" && m.by === me && m.e[0] === "swing") swings++ })
-  await until(() => snap.game.duels[0].startsIn < 100, 9000)
-  for (const to of [0, -100, 0, -100]) await turn(to, 150), await wait(900)
-  shoot("blades-cut")
-  if (browser === "chrome") check(`quick turns are cuts, ${swings} of 4`, swings >= 2)
 }
 sh("pkill -INT screenrecord || true")
 film.kill()
