@@ -812,7 +812,9 @@ export class BladesScene implements Scene {
       const push = f.pain > 0 ? Math.sin(f.pain / 0.7 * Math.PI) : 0
       const hop = party && f.id === g.winner ? Math.abs(Math.sin(this.won * 5.2)) * 0.6 : 0
       const s = party ? null : f.strike
-      const step = s ? lunge(s) : 0
+      // Winding up, my own piece stays in the picture.
+      const own = side === 0 && this.hero !== null
+      const step = s ? Math.max(lunge(s), own ? -0.14 : -1) : 0
       // On its toes while it waits.
       const toes = g.phase !== "over" && !s && f.pain <= 0 && f.fly === 0 ? Math.abs(Math.sin(this.clock * 5.2 + side * 1.3)) : 0
       const base: Vec3 = f.fly > 0
@@ -826,7 +828,7 @@ export class BladesScene implements Scene {
       const beat = f.squash + breath + (s ? tallness(s) - 1 : 0)
       const size: Vec3 = [2.5 * (1 - beat * 0.6), 2.5 * (1 + beat), 2.5 * (1 - beat * 0.6)]
       // Everyone leans towards the fight, and back when it hurts.
-      const forward = f.fly > 0 ? f.fly * 9 : push * (side === 0 && this.hero !== null ? 0.16 : 0.6) + f.back * 0.26 - (s ? 0.1 + step * 0.5 : f.brace > 0 ? 0.2 : f.fast ? 0.2 : 0.06)
+      const forward = f.fly > 0 ? f.fly * 9 : push * (side === 0 && this.hero !== null ? 0.16 : 0.6) + f.back * 0.26 - (s ? 0.1 + step * (step > 0 ? 0.5 : own ? 0.1 : 0.4) : f.brace > 0 ? 0.2 : f.fast ? 0.2 : 0.06)
       const pose = qmul(around, qmul(qmul(rotX(forward), rotY(s ? twist(s) : b[0] * -0.22)), [0, 0, Math.sin(-lean / 2), Math.cos(-lean / 2)]))
       f.piece.p = add(base, [0, 0.05, 0])
       f.piece.q = qmul(pose, rotY(faceYaw(f.kind)))
