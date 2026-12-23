@@ -45,7 +45,7 @@ export const play = (options: {
     /** The last drink already taken. Joining doesn't bring back the old ones. */
     let acked = -1
     let closed = false
-    /** Whoever forgot UNO, and since when: they get the same moment to say it as on a phone. */
+    /** Whoever forgot to call it, and since when: they get the same moment to say it as on a phone. */
     let forgot = { since: 0, at: 0 }
 
     const drink = () => seen && seen.you !== null ? seen.snap.alerts.find((a) => a.id > acked && a.to.includes(seen!.you!)) : undefined
@@ -140,7 +140,7 @@ export const play = (options: {
         } else {
           waiting = g.turn
           const { may, must } = drawing(g, you)
-          if (g.exposed === you) add("UNO!", { t: "uno" })
+          if (g.exposed === you) add(w.call, { t: "uno" })
           if (g.turn === you) {
             title = g.pending > 0 ? w.mustTake(g.pending) : g.drawn !== null ? w.playOrPass : must ? w.nothingFits : w.yourTurn
             for (const c of [...g.hand].sort((a, b) => a.c - b.c || a.v - b.v)) {

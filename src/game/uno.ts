@@ -12,7 +12,7 @@ export interface State {
   dir: 1 | -1
   turn: string
   drawn: number | null
-  /** Has one card and hasn't said UNO. Open until they say it, someone catches them, or they move again. */
+  /** Has one card and hasn't called it. Open until they say it, someone catches them, or they move again. */
   exposed: string | null
   since?: number
   /** With the stacking rule: cards and sips that wait for whoever can't answer. */
@@ -230,7 +230,7 @@ export const act = (room: Room, g: State, by: string, a: Action): void => {
         return log(room, said("wins", nameOf(room, by)))
       }
       if (rules.sevenZero && (card.v === 7 || card.v === 0)) {
-        // A hand that changed owner owes nobody an UNO.
+        // A hand that changed owner owes nobody a call.
         g.exposed = null
         if (card.v === 7) {
           ;[g.hands[by], g.hands[following]] = [g.hands[following], g.hands[by]]

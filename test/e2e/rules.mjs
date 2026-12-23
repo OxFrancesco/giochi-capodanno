@@ -98,13 +98,16 @@ await shot(marco, "board-edited")
 const again = async () => {
   await wait(700)
   const top = await marco.evaluate(() => document.querySelector(".dock").offsetTop)
-  for (let y = 130; y < top; y += 22) {
+  // From the middle outwards.
+  const rows = Array.from({ length: Math.ceil((top - 130) / 22) }, (_, i) => 130 + i * 22).sort((a, b) => Math.abs(a - top / 2) - Math.abs(b - top / 2))
+  for (const y of rows) {
     for (const x of [120, 150, 90]) {
       await tap(marco, x, y)
-      if (!await sees(marco.getByLabel(en.cellText), 150)) continue
+      if (!await sees(marco.getByLabel(en.cellText), 500)) continue
       if (await marco.locator(".heading h2").innerText() === which) return
       await button(marco, en.cancel).click()
-      await wait(250)
+      // The board glides back, and a tap meanwhile lands on another square.
+      await wait(900)
     }
   }
 }
@@ -129,7 +132,7 @@ await marco.getByRole("switch", { name: en.stack }).click()
 check("a switch turns on", await marco.getByRole("switch", { name: en.stack }).getAttribute("aria-checked") === "true")
 for (let i = 0; i < 2; i++) await marco.getByRole("button", { name: `${en.hand}: ${en.less}` }).click()
 await shot(marco, "uno-rules")
-await fits(marco, "the Uno rules")
+await fits(marco, "the Drunks rules")
 await button(marco, en.addCardRule).click()
 await marco.locator(".chip.mono", { hasText: "5" }).click()
 await marco.getByLabel(en.cardRuleText).fill("Everybody stands up")
@@ -152,6 +155,8 @@ await button(marco, en.start(2)).click()
 for (const page of [marco, giulia]) for (let i = 0; i < 3 && await sees(page.locator("dialog.drink[open]"), 1500); i++) await page.locator(".drink .btn").click()
 check("everyone starts with five cards", await marco.locator(".card").count() === 5 && await giulia.locator(".card").count() === 5, await marco.locator(".card").count())
 await shot(giulia, "uno-it-small")
+// The call to drink covers the whole screen until it's answered.
+while (await sees(button(marco, en.drunk), 1200)) await button(marco, en.drunk).click()
 await marco.getByRole("button", { name: en.players, exact: true }).click()
 await shot(marco, "people-en")
 await button(marco, en.changeGame).click()

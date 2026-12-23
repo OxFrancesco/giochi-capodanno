@@ -20,14 +20,14 @@ const someEn = (names: ReadonlyArray<string>) => some(names, "and", (n) => `and 
 const it = {
   // ---------- names ----------
   title: "Giochi di Capodanno",
-  games: { alcolizzato: "Gioco dell'Alcolizzato", viafine: "Via → Fine", uno: "Drunk Uno", battle: "Battle Shots" },
+  games: { alcolizzato: "Gioco dell'Alcolizzato", viafine: "Via → Fine", uno: "Drunks", battle: "Battle Shots" },
   about: {
     alcolizzato: "70 caselle, si vince diventando un drago",
     viafine: "Il tabellone disegnato a mano",
-    uno: "Uno con le regole per bere",
+    uno: "Colore o numero, chi finisce prima vince",
     battle: "Due squadre, 17 bicchieri a testa"
   },
-  colors: ["Rosso", "Giallo", "Verde", "Blu"],
+  colors: ["Rosa", "Arancione", "Turchese", "Viola"],
   faces: ["Blocco", "Cambio giro", "Prendi 2", "Cambio colore", "Prendi 4"],
   ships: ["Portaerei", "Corazzata", "Incrociatore", "Sottomarino", "Motovedetta"],
   levels: ["Poco", "Medio", "Tanto"],
@@ -93,8 +93,8 @@ const it = {
   sitsOut: (name: string) => `${name} salta il turno`,
   turnSkipped: (name: string) => `Turno di ${name} saltato`,
   goesTo6: (names: ReadonlyArray<string>) => `${list(names, "e")} al 6`,
-  picksColor: (name: string, c: number) => `${name} sceglie ${["rosso", "giallo", "verde", "blu"][c]}`,
-  saysUno: (name: string) => `${name}: UNO!`,
+  picksColor: (name: string, c: number) => `${name} sceglie ${it.colors[c].toLowerCase()}`,
+  saysUno: (name: string) => `${name}: ${it.call}`,
   water: (cell: string) => `${cell}: acqua`,
   startsWith: (name: string) => `Inizia la squadra di ${name}`,
   sunk: (ship: number) => `${it.ships[ship]} affondata`,
@@ -110,7 +110,7 @@ const it = {
   voted: "Lo ha deciso il voto",
   before: "Si beve prima di iniziare",
   wonPickedYou: (name: string) => `${name} vince e sceglie te`,
-  caught: (name: string) => `${name} ti ha beccato senza UNO`,
+  caught: (name: string) => `${name} ti ha beccato senza dire ULTIMA`,
   skipWhy: "Blocco: salti il giro",
   reverseWhy: "Cambio giro: toccava a te",
   drawWhy: (n: number) => `Prendi ${n}`,
@@ -213,7 +213,9 @@ const it = {
   changeGame: "Cambia gioco",
   hostDecides: (name: string) => `${name} decide se rigiocare.`,
 
-  // ---------- uno ----------
+  // ---------- drunks ----------
+  /** What you shout with one card left. */
+  call: "ULTIMA!",
   youWon: "Hai vinto",
   pickWhoDrinks: (sips: string) => `Scegli chi beve ${sips}.`,
   makeThemDrink: (sips: string) => `Fagli bere ${sips}`,
@@ -224,12 +226,12 @@ const it = {
   nothingFits: "Nessuna delle tue carte va bene.",
   mustTake: (n: number) => `Rispondi con un'altra carta "prendi", oppure ne peschi ${n}.`,
   playOrPass: "Gioca la carta pescata, oppure passa.",
-  onColor: (c: number) => `Si gioca sul ${["rosso", "giallo", "verde", "blu"][c]}.`,
+  onColor: (c: number) => `Si gioca ${c === 1 ? "sull'" : "sul "}${it.colors[c].toLowerCase()}.`,
   draw: "Pesca",
   passCard: "Passa",
   drawOne: "Pesca una carta",
   drawMany: (n: number) => `Pesca ${n} carte`,
-  didntSay: (name: string) => `${name} non ha detto UNO!`,
+  didntSay: (name: string) => `${name} non ha detto ULTIMA!`,
 
   // ---------- battle shots ----------
   teamWins: (names: ReadonlyArray<string>) => `Vince la squadra di ${someIt(names)}`,
@@ -316,7 +318,7 @@ const it = {
   untilFits: "Si pesca finché una carta va bene",
   sevenZero: "Il 7 scambia le carte col prossimo, lo 0 le fa girare",
   sipsFor: "Sorsi per",
-  sipRules: { start: "Prima di iniziare", draw2: "Prendi 2", draw4: "Prendi 4", skip: "Blocco", reverse: "Cambio giro", forgot: "UNO dimenticato", win: "Li assegna chi vince" },
+  sipRules: { start: "Prima di iniziare", draw2: "Prendi 2", draw4: "Prendi 4", skip: "Blocco", reverse: "Cambio giro", forgot: "ULTIMA dimenticata", win: "Li assegna chi vince" },
   cardRules: "Regole per una carta",
   addCardRule: "Aggiungi una regola",
   whenPlayed: (face: string) => `Quando esce ${face}`,
@@ -343,7 +345,7 @@ const it = {
   giochi rules               le tue regole: list, show, use, save, delete
   giochi login | logout      entra nel tuo account
 
-  Giochi: alcolizzato, viafine, uno, battle
+  Giochi: alcolizzato, viafine, drunks, battle
   Opzioni: --name NOME  --lang it|en  --bots N  --rules NOME|file.json  --speed N  --server URL`,
     what: "Cosa vuoi fare?",
     menu: ["Crea una stanza", "Entra in una stanza", "Gioca da solo contro il computer", "Rivedi una partita", "Esci"],
@@ -389,14 +391,14 @@ export type Words = typeof it
 
 const en: Words = {
   title: "New Year's Games",
-  games: { alcolizzato: "The Drunkard's Game", viafine: "Start → Finish", uno: "Drunk Uno", battle: "Battle Shots" },
+  games: { alcolizzato: "The Drunkard's Game", viafine: "Start → Finish", uno: "Drunks", battle: "Battle Shots" },
   about: {
     alcolizzato: "70 squares, you win by becoming a dragon",
     viafine: "The hand-drawn board",
-    uno: "Uno with drinking rules",
+    uno: "Match colour or number, empty your hand",
     battle: "Two teams, 17 cups each"
   },
-  colors: ["Red", "Yellow", "Green", "Blue"],
+  colors: ["Pink", "Orange", "Teal", "Purple"],
   faces: ["Skip", "Reverse", "Draw 2", "Wild", "Draw 4"],
   ships: ["Carrier", "Battleship", "Cruiser", "Submarine", "Patrol boat"],
   levels: ["A little", "Medium", "A lot"],
@@ -460,8 +462,8 @@ const en: Words = {
   sitsOut: (name) => `${name} misses a turn`,
   turnSkipped: (name) => `${name}'s turn was skipped`,
   goesTo6: (names) => `${list(names, "and")} to square 6`,
-  picksColor: (name, c) => `${name} picks ${["red", "yellow", "green", "blue"][c]}`,
-  saysUno: (name) => `${name}: UNO!`,
+  picksColor: (name, c) => `${name} picks ${en.colors[c].toLowerCase()}`,
+  saysUno: (name) => `${name}: ${en.call}`,
   water: (cell) => `${cell}: miss`,
   startsWith: (name) => `${name}'s team starts`,
   sunk: (ship) => `${en.ships[ship]} sunk`,
@@ -476,7 +478,7 @@ const en: Words = {
   voted: "The vote decided",
   before: "Everyone drinks before the start",
   wonPickedYou: (name) => `${name} wins and picks you`,
-  caught: (name) => `${name} caught you without UNO`,
+  caught: (name) => `${name} caught you without saying LAST CALL`,
   skipWhy: "Skip: you miss your turn",
   reverseWhy: "Reverse: it was your turn",
   drawWhy: (n) => `Draw ${n}`,
@@ -575,6 +577,7 @@ const en: Words = {
   changeGame: "Change game",
   hostDecides: (name) => `${name} decides whether to play again.`,
 
+  call: "LAST CALL!",
   youWon: "You won",
   pickWhoDrinks: (sips) => `Pick who drinks ${sips}.`,
   makeThemDrink: (sips) => `Make them drink ${sips}`,
@@ -585,12 +588,12 @@ const en: Words = {
   nothingFits: "None of your cards fit.",
   mustTake: (n) => `Answer with another draw card, or take ${n}.`,
   playOrPass: "Play the card you drew, or pass.",
-  onColor: (c) => `The colour is ${["red", "yellow", "green", "blue"][c]}.`,
+  onColor: (c) => `The colour is ${en.colors[c].toLowerCase()}.`,
   draw: "Draw",
   passCard: "Pass",
   drawOne: "Draw a card",
   drawMany: (n) => `Draw ${n} cards`,
-  didntSay: (name) => `${name} didn't say UNO!`,
+  didntSay: (name) => `${name} didn't say LAST CALL!`,
 
   teamWins: (names) => `The team of ${someEn(names)} wins`,
   weWon: "You won",
@@ -672,7 +675,7 @@ const en: Words = {
   untilFits: "You draw until a card fits",
   sevenZero: "A 7 swaps cards with the next player, a 0 passes them all on",
   sipsFor: "Sips for",
-  sipRules: { start: "Before the start", draw2: "Draw 2", draw4: "Draw 4", skip: "Skip", reverse: "Reverse", forgot: "Forgetting UNO", win: "Given by the winner" },
+  sipRules: { start: "Before the start", draw2: "Draw 2", draw4: "Draw 4", skip: "Skip", reverse: "Reverse", forgot: "Forgetting LAST CALL", win: "Given by the winner" },
   cardRules: "Rules for a card",
   addCardRule: "Add a rule",
   whenPlayed: (face) => `When someone plays ${face}`,
@@ -698,7 +701,7 @@ const en: Words = {
   giochi rules               your rules: list, show, use, save, delete
   giochi login | logout      use your account
 
-  Games: alcolizzato, viafine, uno, battle
+  Games: alcolizzato, viafine, drunks, battle
   Options: --name NAME  --lang it|en  --bots N  --rules NAME|file.json  --speed N  --server URL`,
     what: "What do you want to do?",
     menu: ["Create a room", "Join a room", "Play alone against the computer", "Watch a game again", "Quit"],

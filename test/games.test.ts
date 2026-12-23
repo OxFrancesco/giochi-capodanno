@@ -136,7 +136,7 @@ describe("whole games, played at random", () => {
   }
 })
 
-describe("uno drinking rules from the poster", () => {
+describe("drunks drinking rules from the poster", () => {
   const table = (v: number, c = 0) => {
     const room = setup(3, "uno")
     room.level = 2
@@ -161,7 +161,7 @@ describe("uno drinking rules from the poster", () => {
     expect(table(11).drinks).toEqual([0, 2, 0])
     expect(table(11).g.turn).toBe("p2")
   })
-  test("forgetting UNO is 3, the winner gives 3", () => {
+  test("forgetting the call is 3, the winner gives 3", () => {
     const room = setup(3, "uno")
     const g = room.game as Uno.State
     for (const p of room.players) p.drinks = 0
@@ -201,7 +201,7 @@ test("battle shots hides the enemy fleet", () => {
   expect(tv?.kind === "battle" && tv.fleet).toEqual([])
 })
 
-test("saying UNO with one card closes the window, and the next player's move doesn't", () => {
+test("calling it with one card closes the window, and the next player's move doesn't", () => {
   const room = setup(3, "uno")
   const g = room.game as Uno.State
   g.discard = [{ id: 900, c: 0, v: 5 }]
@@ -215,7 +215,7 @@ test("saying UNO with one card closes the window, and the next player's move doe
   expect(g.exposed).toBeNull()
 })
 
-test("a +2 on someone who owes an UNO cancels it", () => {
+test("a +2 on someone who owes a call cancels it", () => {
   const room = setup(3, "uno")
   const g = room.game as Uno.State
   g.discard = [{ id: 900, c: 0, v: 5 }]

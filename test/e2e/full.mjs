@@ -160,7 +160,7 @@ const act = async (phone) => {
     s = await see(page)
   }
   const has = (name) => s.buttons.find((b) => b === name || b.startsWith(name))
-  const say = has("UNO!") ?? s.buttons.find((b) => b.endsWith(w.didntSay("")))
+  const say = has(w.call) ?? s.buttons.find((b) => b.endsWith(w.didntSay("")))
   if (say) return press(page, say)
   if (s.swatches > 0) return page.locator(".swatch").nth(moves % 4).click()
   if (s.cards > 0) return page.locator(".card.can").first().click({ position: { x: 10, y: 50 } })

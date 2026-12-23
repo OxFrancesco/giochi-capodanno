@@ -128,7 +128,7 @@ export const UnoView = Schema.Struct({
   turn: S,
   deck: N,
   drawn: Schema.NullOr(N), // the card you just drew and may still play
-  exposed: Schema.NullOr(S), // has one card and hasn't said UNO yet
+  exposed: Schema.NullOr(S), // has one card and hasn't called it yet
   since: N, // when that began, so each time is told apart
   pending: N, // cards waiting for whoever can't answer with another draw card
   last: Schema.NullOr(Schema.Struct({ n: N, by: S, type: Schema.Literals(["play", "draw"]), count: N })),
@@ -191,7 +191,7 @@ export const BIG_TABLE = 8
 export const LEVEL_COUNT = 3
 /** The sips a rule is worth at each level. Only the last one takes the numbers as they are written. */
 export const sips = (level: number, n: number) => (level === 0 ? Math.min(2, Math.ceil(n / 2)) : level === 1 ? Math.min(3, n) : n)
-/** Someone may only claim "you forgot UNO" after this long. */
+/** Someone may only claim "you forgot to call it" after this long. */
 export const UNO_GRACE = 3000
 
 export const COLORS = [

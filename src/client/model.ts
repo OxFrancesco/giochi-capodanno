@@ -64,7 +64,7 @@ export const Model = Schema.Struct({
   ship: Schema.NullOr(Schema.Number),
   target: Schema.NullOr(Schema.Number),
   slow: Schema.String, // the turn that has been waiting for too long
-  late: Schema.Number, // whoever hasn't said UNO since then can be caught now
+  late: Schema.Number, // whoever hasn't called it since then can be caught now
   // Open while choosing a style. It shows each choice before the server confirms it.
   styling: Schema.NullOr(Schema.Struct({ tab: StyleTab, look: Look }))
 })

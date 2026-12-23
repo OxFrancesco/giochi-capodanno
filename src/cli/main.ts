@@ -56,8 +56,12 @@ const myName = async () => {
   if (name !== config.name) save({ name })
   return name
 }
-const gameFrom = (raw: string | undefined): GameId | null =>
-  raw === undefined ? null : (GameId.literals as ReadonlyArray<string>).includes(raw) ? raw as GameId : stop(w.cli.unknown(raw))
+/** Drunks kept its first id, "uno", in rooms, saved rules and replays. Typing that still works. */
+const gameFrom = (raw: string | undefined): GameId | null => {
+  if (raw === undefined) return null
+  const id = raw.toLowerCase() === "drunks" ? "uno" : raw.toLowerCase()
+  return (GameId.literals as ReadonlyArray<string>).includes(id) ? id as GameId : stop(w.cli.unknown(raw))
+}
 const askGame = async () => {
   const i = await choose(w.cli.which, GameId.literals.map((id) => `${w.games[id]}  ${dim(w.about[id])}`))
   return i === null ? null : GameId.literals[i]

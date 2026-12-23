@@ -1,4 +1,4 @@
-import { cardName, faceOf, UNO_COLORS } from "../client/ui/cards.ts"
+import { CARD_COLORS, cardName, faceOf } from "../client/ui/cards.ts"
 import { BOARDS, cellWords } from "../shared/boards.ts"
 import { type Lang, words } from "../shared/i18n.ts"
 import type { Mods } from "../shared/mods.ts"
@@ -25,7 +25,7 @@ export const named = (s: Snapshot, id: string | null) => {
   const p = s.players.find((x) => x.id === id)
   return p ? ink(COLORS[p.color % COLORS.length], p.name) : "?"
 }
-export const card = (lang: Lang, c: Card) => `${block(UNO_COLORS[c.c], ` ${faceOf(c.v)} `)} ${cardName(lang, c.c, c.v)}`
+export const card = (lang: Lang, c: Card) => `${block(CARD_COLORS[c.c], ` ${faceOf(c.v)} `)} ${cardName(lang, c.c, c.v)}`
 
 const board = ({ lang, mods, snap }: Seen, g: BoardView): Array<string> => {
   const w = words(lang)
@@ -80,12 +80,12 @@ const uno = ({ hands, lang, snap, you }: Seen, g: UnoView): Array<string> => {
     ...order.map((id) =>
       ` ${id === g.turn && g.phase === "play" ? coral("❯") : " "} ${pad(named(snap, id), 15)} ${dim(w.cli.cards(g.counts[id]))}${
         g.exposed === id ? coral("  !") : ""
-      }${hands?.[id] ? `  ${[...hands[id]].sort((a, b) => a.c - b.c || a.v - b.v).map((c) => block(UNO_COLORS[c.c], faceOf(c.v))).join(" ")}` : ""}`
+      }${hands?.[id] ? `  ${[...hands[id]].sort((a, b) => a.c - b.c || a.v - b.v).map((c) => block(CARD_COLORS[c.c], faceOf(c.v))).join(" ")}` : ""}`
     ),
     "",
-    ` ${w.cli.onTable}: ${card(lang, g.top)}${g.top.c === 4 ? `  ${ink(UNO_COLORS[g.color], w.colors[g.color])}` : ""}${g.pending > 0 ? coral(`  +${g.pending}`) : ""}`,
+    ` ${w.cli.onTable}: ${card(lang, g.top)}${g.top.c === 4 ? `  ${ink(CARD_COLORS[g.color], w.colors[g.color])}` : ""}${g.pending > 0 ? coral(`  +${g.pending}`) : ""}`,
     ...(you !== null && g.hand.length > 0 && g.phase === "play"
-      ? ["", ` ${w.cli.yourHand}: ${[...g.hand].sort((a, b) => a.c - b.c || a.v - b.v).map((c) => block(UNO_COLORS[c.c], ` ${faceOf(c.v)} `)).join(" ")}`]
+      ? ["", ` ${w.cli.yourHand}: ${[...g.hand].sort((a, b) => a.c - b.c || a.v - b.v).map((c) => block(CARD_COLORS[c.c], ` ${faceOf(c.v)} `)).join(" ")}`]
       : [])
   ]
 }

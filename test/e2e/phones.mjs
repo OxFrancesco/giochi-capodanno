@@ -4,6 +4,7 @@
 // Each part has its own room, so the parts can run side by side.
 import { mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
+import { words } from "../../src/shared/i18n.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 
 const [, , base = "http://localhost:3000", out = "shots", part = "join", gpu = "webgpu"] = process.argv
@@ -149,7 +150,7 @@ for (const [game, key] of part === "alcolizzato" ? [["Alcolizzato", "a"]] : part
 }
 
 if (part === "uno") {
-await start("Drunk Uno")
+await start(words("it").games.uno)
 await drink()
 await wait(1500)
 await shot(host, "2-uno-start")
@@ -158,7 +159,7 @@ for (let i = 0; i < 22 && busy(); i++) {
   let moved = false
   for (const p of pages) {
     if (moved) break
-    await tap(p, "UNO!")
+    await tap(p, words("it").call)
     const card = p.locator(".card.can")
     if (await card.count() > 0) {
       await card.first().click({ position: { x: 12, y: 40 } })

@@ -3,59 +3,27 @@ import { SANS } from "../gpu/atlas.ts"
 import { item, type Item, type Rect } from "../gpu/frame.ts"
 import { ease, mix, qmul, rgb, rotX, rotY, type Vec3 } from "../gpu/math.ts"
 import { MAX_PLAYERS } from "../../shared/protocol.ts"
-import { faceOf, UNO_COLORS } from "../ui/cards.ts"
-import { drawBack, hexOf } from "./props.ts"
+import { CARD_COLORS, CARD_H, CARD_W, cardArt, FACE_Y, faceOf, PAPER } from "../ui/cards.ts"
+import { drawBack, glassBack, hexOf, paint } from "./props.ts"
 import { meet, playerOf, type Ray, type Scene, type Shot, type Stage, type StageArgs } from "./stage.ts"
 
-const W = 144
-const H = 212
 const THICK = 0.016
 const DECK = -0.72
 const PILE = 0.72
 
-/** The face of a card, or its back when there is none. */
+/** The front of a card, or the back of the deck when there is none. */
 const drawCard = (card: { c: number; v: number } | null) => (ctx: CanvasRenderingContext2D) => {
-  const wild = card?.c === 4
-  ctx.fillStyle = "#ffffff"
-  ctx.fillRect(0, 0, W, H)
-  ctx.fillStyle = card ? UNO_COLORS[card.c] : "#1d1c1a"
-  ctx.beginPath()
-  ctx.roundRect(8, 8, W - 16, H - 16, 10)
-  ctx.fill()
-  ctx.save()
-  ctx.translate(W / 2, H / 2)
-  ctx.beginPath()
-  ctx.ellipse(0, 0, 50, 88, 0.45, 0, 7)
-  ctx.fillStyle = card ? "#ffffff" : "#e5322d"
-  if (wild) {
-    ctx.clip()
-    for (let q = 0; q < 4; q++) {
-      ctx.fillStyle = UNO_COLORS[q]
-      ctx.fillRect(q % 2 ? 0 : -90, q < 2 ? -90 : 0, 90, 90)
-    }
-  } else ctx.fill()
-  ctx.restore()
-  const text = card ? faceOf(card.v) : "UNO"
-  ctx.fillStyle = card ? (wild ? "#ffffff" : UNO_COLORS[card.c]) : "#f4b400"
-  ctx.font = `800 ${card ? (text.length > 1 ? 62 : 84) : 46}px ${SANS}`
-  ctx.save()
-  ctx.translate(W / 2, H / 2 + 4)
-  if (!card) ctx.rotate(-0.3)
-  if (wild) {
-    ctx.strokeStyle = "#1d1c1a"
-    ctx.lineWidth = 10
-    ctx.lineJoin = "round"
-    ctx.strokeText(text, 0, 0)
-  }
-  ctx.fillText(text, 0, 0)
-  ctx.restore()
-  if (!card) return
-  ctx.fillStyle = "#ffffff"
-  ctx.font = `800 26px ${SANS}`
-  ctx.fillText(text, 30, 32)
-  ctx.translate(W - 30, H - 32)
-  ctx.rotate(Math.PI)
-  ctx.fillText(text, 0, 0)
+  ctx.fillStyle = card ? PAPER : "#17181c"
+  ctx.fillRect(0, 0, CARD_W, CARD_H)
+  if (!card) return glassBack(ctx, "#e8654f")
+  paint(ctx, cardArt(card.c))
+  const text = faceOf(card.v)
+  ctx.fillStyle = PAPER
+  ctx.font = `800 ${text.length > 1 ? 48 : 88}px ${SANS}`
+  ctx.fillText(text, CARD_W / 2, FACE_Y + 3)
+  ctx.fillStyle = CARD_COLORS[card.c]
+  ctx.font = `800 34px ${SANS}`
+  ctx.fillText(text, text.length > 1 ? 32 : 25, 30)
 }
 
 export class UnoScene implements Scene {
@@ -64,7 +32,7 @@ export class UnoScene implements Scene {
   private readonly back: Rect
   /** One spot in the texture for each colour, painted when its player changes pattern. */
   private readonly backs: Array<{ rect: Rect; kind: number }> = []
-  private readonly pool = item("disc", { s: [5.4, 0.02, 3.7], q: rotY(0.32), shine: 0.2, shadow: false })
+  private readonly pool = item("disc", { s: [5.4, 0.02, 3.7], shine: 0.2, shadow: false })
   private readonly arrows: Array<Item>
   private deck: Array<Item> = []
   /** Light around the deck when taking a card is the only move left. */
@@ -80,12 +48,12 @@ export class UnoScene implements Scene {
 
   constructor(private readonly stage: Stage) {
     const { atlas } = stage
-    this.back = atlas.add(W, H, drawCard(null))
+    this.back = atlas.add(CARD_W, CARD_H, drawCard(null))
     for (let c = 0; c < 4; c++) {
-      for (let v = 0; v <= 12; v++) this.faces.set(c * 16 + v, atlas.add(W, H, drawCard({ c, v })))
+      for (let v = 0; v <= 12; v++) this.faces.set(c * 16 + v, atlas.add(CARD_W, CARD_H, drawCard({ c, v })))
     }
-    for (const v of [13, 14]) this.faces.set(64 + v, atlas.add(W, H, drawCard({ c: 4, v })))
-    for (let i = 0; i < MAX_PLAYERS; i++) this.backs.push({ rect: atlas.add(W, H, () => {}), kind: -1 })
+    for (const v of [13, 14]) this.faces.set(64 + v, atlas.add(CARD_W, CARD_H, drawCard({ c: 4, v })))
+    for (let i = 0; i < MAX_PLAYERS; i++) this.backs.push({ rect: atlas.add(CARD_W, CARD_H, () => {}), kind: -1 })
     const arrow = atlas.add(96, 96, (ctx) => {
       ctx.strokeStyle = "#ffffff"
       ctx.lineWidth = 14
@@ -185,18 +153,16 @@ export class UnoScene implements Scene {
     if (g.color !== this.color) {
       this.color = g.color
       const from = this.pool.c.slice(0, 3) as Vec3
-      const to = rgb(UNO_COLORS[g.color])
-      const paint = (k: number) => (this.pool.c = [...mix(from, to, k), 1])
-      if (first) paint(1)
-      else this.stage.move(260, 200, paint)
+      const to = rgb(CARD_COLORS[g.color])
+      const tint = (k: number) => (this.pool.c = [...mix(from, to, k), 1])
+      if (first) tint(1)
+      else this.stage.move(260, 200, tint)
     }
     this.arrows.forEach((a, i) => {
-      // Around the inside of the tilted ellipse, pointing the way the turns go.
+      // Around the inside of the table, pointing the way the turns go.
       const t = i / 6 * Math.PI * 2 + 0.52
-      const [x, z] = [Math.cos(t) * 2.2, Math.sin(t) * 1.42]
-      const [c, s] = [Math.cos(0.32), Math.sin(0.32)]
-      a.p = [x * c + z * s, 0.03, z * c - x * s]
-      a.q = rotY(0.32 - Math.atan2(Math.cos(t) * 1.42, -Math.sin(t) * 2.2) - (g.dir === 1 ? 0 : Math.PI))
+      a.p = [Math.cos(t) * 2.2, 0.03, Math.sin(t) * 1.42]
+      a.q = rotY(-Math.atan2(Math.cos(t) * 1.42, -Math.sin(t) * 2.2) - (g.dir === 1 ? 0 : Math.PI))
     })
 
     this.seats = []

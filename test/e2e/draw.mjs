@@ -1,10 +1,12 @@
-// Drunk Uno when nothing in your hand can be played: is it clear that you must draw, and do both ways of drawing work?
+// Drunks when nothing in your hand can be played: is it clear that you must draw, and do both ways of drawing work?
 //   DISPLAY=:77 node draw.mjs http://localhost:3000 out
 import { mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
+import { words } from "../../src/shared/i18n.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 const [, , base, out] = process.argv
 mkdirSync(out, { recursive: true })
+const w = words("it")
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 let failed = 0
 const check = (what, ok) => {
@@ -39,11 +41,11 @@ ws.onmessage = (e) => {
   const card = g.hand.find((c) => (g.drawn === null || g.drawn === c.id) && (c.c === 4 || c.c === g.color || c.v === g.top.v))
   setTimeout(() => send(card ? { t: "play", card: card.id, color: card.c === 4 ? 1 : null } : { t: g.drawn === null ? "draw" : "pass" }), 60)
 }
-await page.locator(".game", { hasText: "Drunk Uno" }).click()
+await page.locator(".game", { hasText: w.games.uno }).click()
 await page.getByRole("button", { name: "Inizia in 2" }).click()
 
 const big = page.getByRole("button", { name: "Pesca una carta" })
-const uno = page.getByRole("button", { name: "UNO!", exact: true })
+const uno = page.getByRole("button", { name: w.call, exact: true })
 const seen = { must: false, button: false, deck: false, free: false, uno: false }
 const until = Date.now() + 42_000
 while (Date.now() < until && !(seen.button && seen.deck && seen.free && seen.uno)) {
@@ -62,7 +64,7 @@ while (Date.now() < until && !(seen.button && seen.deck && seen.free && seen.uno
   }
   if (await uno.isVisible()) {
     if (!seen.uno) {
-      check("UNO! shows only with one card left", await page.locator(".card").count() === 1)
+      check("the call shows only with one card left", await page.locator(".card").count() === 1)
       await wait(500)
       await page.screenshot({ path: `${out}/uno.png` })
     }

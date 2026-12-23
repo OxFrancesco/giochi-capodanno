@@ -3,19 +3,21 @@
 Four drinking games for a New Year's Eve party, in 3D, one phone each, in Italian and English. Nothing to install: one
 person opens a room and the others scan a code. Drinks are sips, water counts, and whoever just drank gets a rest.
 
-![Four phone screens: the hand-drawn board, a square being rewritten, a rule for one Uno card, and a game of Uno in Italian](docs/screens.webp)
+![Four phone screens: the hand-drawn board, a square being rewritten, a rule for one card, and a game of Drunks in Italian](docs/screens.webp)
 
 Live at https://play.oddofrancesco.com, as the Cloudflare Worker `giochi-capodanno`.
 
 - `src/shared` the two boards, the messages between phone and server, and what people can change
   - `i18n.ts` every word, in both languages. The server says what happened, and each screen puts it in its own language
-  - `mods.ts` house rules: custom squares, Uno and Battle Shots settings. `style.ts` pieces, cards and drinks
+  - `mods.ts` house rules: custom squares, Drunks and Battle Shots settings. `style.ts` pieces, cards and drinks
 - `src/game` the rules, with no I/O. `bot.ts` plays for the computer, `replay.ts` plays a finished game again
 - `src/server/worker.ts` one Durable Object per room, asleep between moves, and one per signed-in person
 - `src/server/auth.ts` signing in with WorkOS, for browsers and for the terminal
 - `src/client/App.ts` the interface, in Effect UI. `ui/rules.ts` is the panel for house rules
 - `src/client/gpu` the renderer: WebGPU, and WebGL2 for phones without it
 - `src/client/scenes` the four tables, the lobby and the turntable for choosing a style
+- `src/client/ui/cards.ts` the cards of Drunks, drawn once for the hand and the 3D table. In the code, in rooms and in saved
+  rules the game keeps its first id, `uno`
 - `src/cli` the terminal version
 - `cloudflare.config.ts` the Worker, its domain, its settings and its Durable Objects
 
@@ -36,7 +38,7 @@ custom squares let them through, so every board can be finished.
 curl -fsSL https://play.oddofrancesco.com/cli | sh   # needs Node 22
 giochi                      # a menu
 giochi new                  # a room, with a link for the phones
-giochi solo uno --bots 3    # alone, without a network
+giochi solo drunks --bots 3 # alone, without a network
 giochi replay BKQT          # any finished game of a room, move by move
 giochi rules show > mine.json && giochi rules save mine.json "Mine" && giochi rules use Mine
 ```
@@ -82,5 +84,5 @@ WorkOS. The checks in `test/e2e`: `full.mjs` (a whole game, start to finish, in 
 The code is [MIT](LICENSE). The fonts in `src/client/fonts` are Inter, IBM Plex Mono and Patrick Hand, cut down to the
 letters used here, each under the SIL Open Font License (the texts are next to them).
 
-The squares of the two boards come from paper drinking games that go around at parties. UNO is a trademark of Mattel, and
-this project has nothing to do with Mattel or with the makers of any other game named here.
+The squares of the two boards come from paper drinking games that go around at parties. The cards of Drunks are drawn for
+this project, and it has nothing to do with the makers of any other card or board game.

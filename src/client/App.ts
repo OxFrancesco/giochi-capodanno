@@ -27,7 +27,7 @@ import { keep, loadMe, signIn, signOut } from "./keep.ts"
 import { drinkFor, type Editing, Lang as LangSchema, lookOf, Message, Model, myTurn, nameIn, Props, rollOf, settledYet, StyleTab, turnKey } from "./model.ts"
 import { memory, Net, type NetEvent, stayAwake } from "./net.ts"
 import type { Stage, StageArgs, StageEvent } from "./scenes/stage.ts"
-import { cardName, faceOf, UNO_COLORS } from "./ui/cards.ts"
+import { CARD_COLORS, cardName, cardPicture, faceOf } from "./ui/cards.ts"
 import { Button, Icon, Input, PlainButton, Qr } from "./ui/kit.ts"
 import { boardOf, rulesDock } from "./ui/rules.ts"
 
@@ -499,7 +499,7 @@ const unoDock = (h: H, model: Model, snap: Snapshot, g: UnoView) => {
     return h.section.class("dock").children(
       Heading(h, w.pickColor),
       h.div.class("swatches").children(
-        UNO_COLORS.slice(0, 4).map((hex, c) =>
+        CARD_COLORS.slice(0, 4).map((hex, c) =>
           PlainButton(h, { onPress: act({ t: "play", card: model.wild!, color: c }) }).key(String(c))
             .class("swatch").style({ background: hex }).attr("aria-label", w.colors[c])
         )
@@ -534,7 +534,7 @@ const unoDock = (h: H, model: Model, snap: Snapshot, g: UnoView) => {
     ),
     skipButton(h, model, snap, g.turn),
     // The only move left gets the main button.
-    canSay && Button(h, { onPress: act({ t: "uno" }) }).class("full").children("UNO!"),
+    canSay && Button(h, { onPress: act({ t: "uno" }) }).class("full").children(w.call),
     must && Button(h, { onPress: act({ t: "draw" }), variant: canSay ? "secondary" : "default" }).class("full")
       .children(pending ? w.drawMany(g.pending) : w.drawOne),
     canCatch && Button(h, { onPress: act({ t: "catch" }), variant: must ? "secondary" : "default" }).class("full")
@@ -543,8 +543,8 @@ const unoDock = (h: H, model: Model, snap: Snapshot, g: UnoView) => {
       hand.map((card) => {
         const can = mine && (g.drawn === null || g.drawn === card.id) && playable(card, g.top, g.color, g.pending)
         return PlainButton(h, { onPress: Message.PressedCard({ id: card.id, wild: card.c === 4 }), disabled: !can }).key(String(card.id))
-          .class("card", card.c === 4 && "wild", can && "can", g.drawn === card.id && "drawn")
-          .style({ "--ink": UNO_COLORS[card.c] }).attr("aria-label", cardName(lang, card.c, card.v))
+          .class("card", faceOf(card.v).length > 1 && "wide", can && "can", g.drawn === card.id && "drawn")
+          .style({ "--ink": CARD_COLORS[card.c], "--art": cardPicture(card.c) }).attr("aria-label", cardName(lang, card.c, card.v))
           .children(h.span.class("card-corner").children(faceOf(card.v)), h.span.class("card-face").children(faceOf(card.v)))
       })
     )
@@ -1061,7 +1061,7 @@ const AppNoDeps = AppDef.make({
     model.snap !== null && model.snap.host === model.you && model.snap.game !== null && model.snap.game.phase !== "over" &&
     Subscription.make("slow", turnKey(model.snap), (turn) =>
       Stream.fromEffect(Effect.as(Effect.sleep("40 seconds"), Message.WaitedLong({ turn })))),
-    // Everyone waits the same moment before they may say that someone forgot UNO.
+    // Everyone waits the same moment before they may say that someone forgot to call it.
     model.snap?.game?.kind === "uno" && model.snap.game.exposed !== null && Subscription.make("grace", model.snap.game.since, (since) =>
       Stream.fromEffect(Effect.as(Effect.sleep(UNO_GRACE), Message.RanOutOfTime({ since })))),
     // If the 3D can't tell when the dice stopped, such as in a hidden tab, go on without it.

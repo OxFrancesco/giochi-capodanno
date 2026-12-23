@@ -1,4 +1,5 @@
 import { COLORS } from "../../shared/protocol.ts"
+import { backArt, CARD_H, CARD_W, PAPER, type Stroke } from "../ui/cards.ts"
 import { DRINKS, PIECES, type Style } from "../../shared/style.ts"
 import { item, type Item, type Rect } from "../gpu/frame.ts"
 import { add, mix, qmul, type Quat, rgb, rotX, scale, type Vec3 } from "../gpu/math.ts"
@@ -118,14 +119,45 @@ export const makeCup = (at: Vec3, color: string, drink: number, drunk = false, g
   ]
 }
 
+/** A drawing from ui/cards.ts, on a texture. */
+export const paint = (ctx: CanvasRenderingContext2D, art: ReadonlyArray<Stroke>) => {
+  ctx.lineCap = ctx.lineJoin = "round"
+  for (const s of art) {
+    const path = new Path2D(s.d)
+    if (s.fill) {
+      ctx.fillStyle = s.fill
+      ctx.fill(path)
+    }
+    if (s.line) {
+      ctx.strokeStyle = s.line
+      ctx.lineWidth = s.width ?? 1
+      ctx.stroke(path)
+    }
+  }
+}
+/** A glass under a firework, in a thin frame. The deck has it in the colour of the app. */
+export const glassBack = (ctx: CanvasRenderingContext2D, color: string) => {
+  ctx.strokeStyle = color
+  ctx.lineWidth = 4
+  ctx.beginPath()
+  ctx.roundRect(11, 11, CARD_W - 22, CARD_H - 22, 10)
+  ctx.stroke()
+  ctx.save()
+  ctx.translate(CARD_W * 0.17, CARD_H * 0.16)
+  ctx.scale(0.66, 0.66)
+  paint(ctx, backArt(color))
+  ctx.restore()
+}
+
 /** The back of a player's cards: their colour, their pattern. */
 export const drawBack = (kind: number, color: string) => (ctx: CanvasRenderingContext2D, w: number, h: number) => {
-  ctx.fillStyle = "#ffffff"
+  ctx.fillStyle = kind === 0 ? "#17181c" : PAPER
   ctx.fillRect(0, 0, w, h)
+  if (kind === 0) return glassBack(ctx, color)
   ctx.beginPath()
   ctx.roundRect(8, 8, w - 16, h - 16, 10)
   ctx.clip()
-  ctx.fillStyle = kind === 0 ? "#1d1c1a" : color
+  ctx.fillStyle = color
   ctx.fillRect(0, 0, w, h)
   const light = "rgb(255 255 255 / 0.85)"
   const dark = "rgb(0 0 0 / 0.42)"
@@ -133,12 +165,6 @@ export const drawBack = (kind: number, color: string) => (ctx: CanvasRenderingCo
   ctx.strokeStyle = light
   ctx.translate(w / 2, h / 2)
   switch (kind) {
-    case 0:
-      ctx.fillStyle = color
-      ctx.beginPath()
-      ctx.ellipse(0, 0, 50, 88, 0.45, 0, 7)
-      ctx.fill()
-      break
     case 1:
       ctx.rotate(-0.7)
       for (let x = -200; x < 200; x += 36) ctx.fillRect(x, -200, 18, 400)
