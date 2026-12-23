@@ -6,7 +6,8 @@ import { player, type Room } from "./room.ts"
 /** A legal move for whoever has to make one, or null when the game is over. Used by the computer players and the tests. */
 export const botMove = (room: Room, int: (n: number) => number): [by: string, action: Action] | null => {
   const g = room.game
-  if (!g || g.phase === "over") return null
+  // The race and the duel need hands, so nobody plays them for you.
+  if (!g || g.phase === "over" || g.kind === "kart" || g.kind === "blades") return null
   const some = (ids: ReadonlyArray<string>, n: number) => {
     const left = [...ids]
     return Array.from({ length: Math.min(n, left.length) }, () => left.splice(int(left.length), 1)[0])

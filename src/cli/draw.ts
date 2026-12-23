@@ -140,6 +140,10 @@ export const draw = (seen: Seen): Array<string> => {
     ? board(seen, g)
     : g.kind === "uno"
     ? uno(seen, g)
+    : g.kind === "kart"
+    ? g.order.map((id, i) => `   ${pad(String(i + 1), 3)}${pad(named(snap, id), 15)} ${dim(id in g.times ? `${(g.times[id] / 1000).toFixed(1)} s` : "")}`)
+    : g.kind === "blades"
+    ? g.duels.map((d) => `   ${pad(named(snap, d.a), 15)} ${d.points[0]} : ${d.points[1]}   ${named(snap, d.b)}`)
     : battle(seen, g)
   return [
     ` ${bold(title(seen))}  ${dim(snap.code)}`,
@@ -156,6 +160,9 @@ export const result = ({ lang, snap }: Seen): string | null => {
   const g = snap.game
   if (g === null || g.phase !== "over") return null
   if (g.kind === "battle") return g.me === -1 ? w.teamWins(g.teams[g.winner ?? 0].map((id) => nameOf(snap, id))) : g.winner === g.me ? w.weWon : w.weLost
+  if (g.winner === null) return w.ended
   const winner = nameOf(snap, g.winner)
+  if (g.kind === "kart") return w.raceWins(winner)
+  if (g.kind === "blades") return w.duelWins(winner)
   return g.kind === "uno" ? w.won(winner) : g.board === "alcolizzato" ? w.dragon(winner) : w.finishes_(winner)
 }

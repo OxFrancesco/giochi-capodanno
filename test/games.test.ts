@@ -65,6 +65,7 @@ const move = (room: Rooms.Room): [string, Action] | null => {
     if (card) return [g.turn, { t: "play", card: card.id, color: card.c === 4 ? Rooms.int(4) : null }]
     return [g.turn, g.drawn === null ? { t: "draw" } : { t: "pass" }]
   }
+  if (g.kind !== "battle") return null
   if (g.phase === "place") return [g.teams[g.ready[0] ? 1 : 0][0], { t: "ready" }]
   const tried = new Set(g.shots[g.team].map((s) => s.cell))
   const free = Array.from({ length: GRID * GRID }, (_, i) => i).filter((i) => !tried.has(i))

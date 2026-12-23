@@ -1,0 +1,679 @@
+import { words } from "../../shared/i18n.ts"
+import type { BladesView, DuelView, LiveMessage } from "../../shared/protocol.ts"
+import { item, type Item, type Rect } from "../gpu/frame.ts"
+import { add, clamp, cross, fromAxes, lerp, mix, normalize, qmul, type Quat, rgb, rotX, rotY, scale, turnTo, type Vec3 } from "../gpu/math.ts"
+import { live } from "../motion/live.ts"
+import { bladeOf, facing, heading, sensors, turned } from "../motion/sensors.ts"
+import { Music } from "../motion/music.ts"
+import { Hum, play, shake, tunes } from "../motion/sound.ts"
+import { freeTurning } from "../motion/start.ts"
+import { clouds, facingEye, planetItems, Sparks, stars, starsShape } from "../motion/space.ts"
+import { stops, type Swing, Swings } from "../motion/swing.ts"
+import { Crowd, Eyes, faceYaw } from "./faces.ts"
+import { dressPiece, hexOf } from "./props.ts"
+import { type Film, type Hud, NO_HUD, playerOf, type Scene, type Shot, type Stage, type StageArgs } from "./stage.ts"
+
+/** Someone in the arena. The near one looks away from the camera, the far one looks at it. */
+interface Fighter {
+  id: string
+  color: string
+  readonly piece: Item
+  readonly foot: Item
+  readonly cork: Item
+  readonly core: Item
+  readonly glow: Item
+  /** An olive on the end: it is a cocktail stick, after all. */
+  readonly olive: Item
+  readonly heart: Item
+  readonly ghosts: ReadonlyArray<Item>
+  readonly tag: Item
+  /** How the blade is held, as the person holds it, facing ahead. */
+  q: Quat
+  goal: Quat
+  trail: Array<{ readonly q: Quat; readonly at: number }>
+  readonly eyes: Eyes
+  kind: number
+  /** Where it stands along the arena, following where it should. */
+  z: number
+  squash: number
+  squashing: number
+  /** Seconds since the last hit threw it off, or 0. */
+  fly: number
+  /** How much its own finish glows. */
+  shine: number
+  /** Seconds left of being pushed back. */
+  pain: number
+  fast: boolean
+}
+
+/** Messages a second about how I hold the blade. */
+const TALK = 20
+/** A swing lands this long after it starts: time to bring your blade across. */
+const LANDS = 260
+/** Someone whose swing was stopped can't attack for a moment. */
+const STUNNED = 850
+/** Two swings this close stop each other. */
+const TOGETHER = 320
+const APART = 2.15
+const LONG = 2.15
+const UPRIGHT: Quat = [0, 0, 0, 1]
+/** How far the arena shifts when someone has taken every hit but the last. */
+const RETREAT = 2.3
+/** The end of a duel stays on the screen this long. */
+const HOLD = 2900
+const STEP = 1 / 40
+
+export class BladesScene implements Scene {
+  readonly key = "blades"
+  private args: StageArgs | null = null
+  private game: BladesView | null = null
+  private readonly fixed: Array<Item>
+  private readonly slice: Rect
+  private readonly near = this.fighter()
+  private readonly far = this.fighter()
+  private readonly sparks = new Sparks()
+  private readonly unlisten: () => void
+  private readonly unwatch: () => void
+  private hum: Hum | null = null
+  private readonly swings = new Swings()
+  /** Which way I faced when it began. It follows slowly, because gyroscopes drift. */
+  private ahead: number | null = null
+  private read = 0
+  private hand: Quat = qmul(rotX(-0.35), UPRIGHT)
+  private talked = 0
+  private clock = 0
+  private duel: DuelView | null = null
+  private startAt = Infinity
+  private endAt = Infinity
+  private counted = 9
+  private score = 0
+  private stunned = 0
+  private swung = 0
+  private coming: { readonly swing: number; readonly at: number; readonly score: number } | null = null
+  private struck = -1
+  private told = 0
+  private hud: Hud = NO_HUD
+  private readonly crowd: Crowd
+  private music: Music | null = null
+  private eye: Vec3 = [0, 3, 8]
+  /** Until then the screen stays with the duel that just ended. What came meanwhile waits here. */
+  private until = 0
+  private later: { readonly args: StageArgs; readonly heard: number } | null = null
+  /** Seconds left of standing still at a hit, and of slow motion at the last one. */
+  private freeze = 0
+  private slow = 0
+  private partyAt = 0
+  private center = 0
+  private said = { text: "", until: 0 }
+  private jolt = 0
+
+  constructor(private readonly stage: Stage) {
+    stage.shapes([starsShape(500, 300)])
+    this.slice = stage.atlas.add(512, 512, paintSlice)
+    this.fixed = [
+      stars("own0"),
+      item("disc", { p: [0, -0.5, 0], s: [9.4, 0.44, 9.4], c: [...rgb("#2f6b2a"), 1], shine: 0.5 }),
+      item("disc", { p: [0, -0.06, 0], s: [9.4, 0.05, 9.4], c: [...rgb("#c9d79a"), 1], shine: 0.2 }),
+      item("quad", { p: [0, 0.01, 0], s: [9, 1, 9], c: [0, 0, 0, 0], uv: this.slice, shine: 0.2, shadow: false }),
+      ...clouds(stage.atlas),
+      ...planetItems([
+        { kind: "orange", p: [-60, 6, -120], r: 34 },
+        { kind: "cherry", p: [52, 34, -110], r: 13 },
+        { kind: "olive", p: [90, -30, 40], r: 20 },
+        { kind: "ice", p: [-80, -20, 60], r: 14 }
+      ])
+    ]
+    // On the far side only, where neither camera has them in the way.
+    this.crowd = new Crowd(Array.from({ length: 11 }, (_, i) => {
+      const a = (142 + i * 18.2) / 180 * Math.PI, far = 6.7 + (i % 2) * 1.1
+      const at: Vec3 = [Math.cos(a) * far, -1.1 + (i % 2) * 0.9, Math.sin(a) * far]
+      const inward = normalize([-at[0], 0, -at[2]])
+      return { at, q: fromAxes(cross(inward, [0, 1, 0]), [0, 1, 0], scale(inward, -1)) }
+    }), 1.7)
+    this.unlisten = live.listen((m) => this.hear(m))
+    this.unwatch = sensors.watch(() => this.feel())
+  }
+
+  close() {
+    this.unlisten()
+    this.unwatch()
+    freeTurning()
+    this.hum?.stop()
+    this.music?.stop()
+    this.stage.emit({ t: "hud", hud: NO_HUD })
+  }
+
+  private fighter(): Fighter {
+    const beam = (part: Partial<Item>) => item("rod", { shadow: false, shine: 0, ...part })
+    return {
+      id: "",
+      color: "#ffffff",
+      piece: item("piece0", { s: [2.5, 2.5, 2.5] }),
+      foot: item("disc", { s: [1.7, 0.09, 1.7], shine: 0.4 }),
+      cork: item("disc", { c: [...rgb("#c99a63"), 1], shine: 0.08 }),
+      core: beam({ c: [1, 1, 1, 1], glow: 2 }),
+      glow: beam({ glow: 1.3 }),
+      olive: item("ball", { glow: 1, shine: 0.8, shadow: false }),
+      heart: item("ball", { c: [...rgb("#ff5a4a"), 1], glow: 1.2, shadow: false }),
+      ghosts: [0, 1, 2, 3, 4, 5, 6].map(() => beam({ glow: 0.9, hidden: true })),
+      tag: item("quad", { s: [2, 1, 0.39], c: [0, 0, 0, 0], glow: 0.5, shine: 0, shadow: false }),
+      q: rotX(-0.35),
+      goal: rotX(-0.35),
+      trail: [],
+      eyes: new Eyes(Math.random() * 9),
+      kind: 0,
+      z: 0,
+      squash: 0,
+      squashing: 0,
+      fly: 0,
+      shine: 0,
+      pain: 0,
+      fast: false
+    }
+  }
+
+  private mine(g: BladesView, you: string | null) {
+    return g.duels.find((d) => d.winner === null && (d.a === you || d.b === you)) ?? null
+  }
+
+  update(args: StageArgs, _first = false, heard = performance.now()) {
+    const g = args.snap?.game
+    if (g?.kind !== "blades") return
+    const before = this.game, was = this.duel
+    this.args = args
+    this.game = g
+    const { you } = args
+    const now = performance.now()
+    if (g.phase === "over" && before?.phase === "fight") freeTurning()
+    if (g.phase === "ready") {
+      this.until = 0
+      this.later = null
+      this.duel = null
+      this.near.fly = this.far.fly = 0
+      this.dress(this.near, args, you !== null && g.order.includes(you) ? you : g.order[0])
+      this.dress(this.far, args, g.order.find((id) => id !== this.near.id))
+      this.startAt = this.endAt = Infinity
+      this.ahead = null
+      return
+    }
+    if (now < this.until) {
+      this.later = { args, heard }
+      return
+    }
+    const ended = was && was.winner === null ? this.endOf(was, g) : null
+    if (ended) {
+      this.duel = ended
+      this.finish(ended, args, now)
+      this.later = { args, heard }
+      return
+    }
+
+    const mine = this.mine(g, you)
+    // My own duel, or the first one still on, or whoever just won.
+    const same = was && g.duels.find((d) => d.a === was.a && d.b === was.b)
+    const open = g.duels.find((d) => d.winner === null)
+    const d = this.duel = mine ?? (same && same.winner === null ? same : open ?? same ?? g.duels[g.duels.length - 1] ?? null)
+    if (!d) return
+    const fresh = was === null || was.a !== d.a || was.b !== d.b || before?.round !== g.round
+    if (fresh || this.near.id === "") {
+      this.near.fly = this.far.fly = 0
+      this.near.pain = this.far.pain = 0
+      this.dress(this.near, args, d.b === you ? d.b : d.a)
+      this.dress(this.far, args, d.b === you ? d.a : d.b)
+      this.score = d.winner === null ? 0 : d.points[0] + d.points[1]
+      this.struck = -1
+      this.stunned = 0
+      this.coming = null
+      this.startAt = Infinity
+      if (mine) {
+        this.ahead = null
+        this.hum ??= new Hum(92, "sawtooth", 0.05)
+      }
+    } else {
+      this.dress(this.near, args, this.near.id)
+      this.dress(this.far, args, this.far.id)
+    }
+    if (!mine) {
+      this.hum?.stop()
+      this.hum = null
+    }
+    const startAt = heard + d.startsIn
+    // Small differences between messages are only the network.
+    if (Math.abs(startAt - this.startAt) > 400) {
+      this.startAt = startAt
+      this.counted = 9
+    }
+    this.endAt = heard + d.endsIn
+    const score = d.points[0] + d.points[1]
+    if (score > this.score && was && !fresh) {
+      const loser = d.points[0] > was.points[0] ? d.b : d.a
+      this.hit(loser)
+      this.freeze = 0.09
+      if (mine && loser !== you) this.say(words(args.lang).duel.hit)
+    }
+    this.score = score
+  }
+
+  /** The duel on the screen, with its winner, if it just ended. The next round may have wiped it already. */
+  private endOf(was: DuelView, g: BladesView): DuelView | null {
+    const now = g.duels.find((d) => d.a === was.a && d.b === was.b)
+    if (now) return now.winner === null ? null : now
+    const goesOn = (id: string) => g.bye === id || g.duels.some((d) => d.a === id || d.b === id)
+    const winner = goesOn(was.a) ? was.a : goesOn(was.b) ? was.b : null
+    if (winner === null) return null
+    return { ...was, winner, points: winner === was.a ? [g.hits, was.points[1]] : [was.points[0], g.hits] }
+  }
+
+  private finish(d: DuelView, args: StageArgs, now: number) {
+    const loser = d.winner === d.a ? d.b : d.a
+    this.score = d.points[0] + d.points[1]
+    this.until = now + HOLD
+    this.hit(loser)
+    const f = loser === this.near.id ? this.near : this.far
+    f.fly = 0.001
+    this.freeze = 0.16
+    this.slow = 0.7
+    this.jolt = 0.6
+    this.say(words(args.lang).duel.thrownOut, 1900)
+    play.fall()
+    play.cheer()
+    this.crowd.cheer(1.5)
+    this.hum?.stop()
+    this.hum = null
+    if (d.winner === args.you) {
+      play.win()
+      shake(80, 50, 80, 50, 200)
+    }
+  }
+
+  private hit(loser: string) {
+    const hurt = loser === this.near.id ? this.near : this.far
+    this.coming = null
+    hurt.pain = 0.7
+    hurt.squashing -= 4
+    this.jolt = 0.4
+    this.crowd.cheer(0.7)
+    const at: Vec3 = [0, 1.6, hurt.z + (hurt === this.near ? -0.6 : 0.6)]
+    this.sparks.burst(at, hurt.color, 26, 8, 0.2, 0.6, [0, -9, 0])
+    this.sparks.burst(at, "#fff3c4", 12, 12, 0.13, 0.35)
+    if (loser !== this.args?.you) {
+      play.point()
+      shake(60, 40, 60)
+    } else if (this.near.id !== this.args?.you) play.hit()
+  }
+
+  private dress(f: Fighter, args: StageArgs, id: string | undefined) {
+    const p = id === undefined ? undefined : playerOf(args, id)
+    if (!p) {
+      f.id = ""
+      return
+    }
+    if (f.id !== p.id) {
+      f.id = p.id
+      f.q = f.goal = rotX(-0.35)
+      f.trail = []
+      f.pain = f.fly = f.squash = f.squashing = 0
+    }
+    dressPiece(f.piece, p.color, p.style)
+    f.shine = f.piece.glow
+    f.kind = p.style.piece
+    f.color = hexOf(p.color)
+    const c = rgb(f.color)
+    // Dark colours still have to shine.
+    const bright = Math.max(...c)
+    const lit = bright < 0.45 ? mix(scale(c, 0.45 / Math.max(0.02, bright)), [0.5, 0.5, 0.5], 0.15) : c
+    f.foot.c = [...mix(c, [0.02, 0.02, 0.02], 0.55), 1]
+    f.glow.c = [...lit, 0.42]
+    f.core.c = [...mix(lit, [1, 1, 1], 0.72), 1]
+    f.olive.c = [...mix(lit, [1, 1, 1], 0.12), 1]
+    f.ghosts.forEach((it, i) => (it.c = [...lit, 0.26 * (1 - i / 7)]))
+    f.tag.uv = this.stage.tag(p)
+  }
+
+  // ---------- my hand ----------
+
+  /** Every reading of the gyroscope. */
+  private feel() {
+    const now = performance.now()
+    const { q } = sensors.held
+    const at = heading(q)
+    if (this.ahead === null) this.ahead = at
+    // It follows only a calm hand, or a wide swing would turn the whole arena.
+    else if (this.swings.speed < 2) {
+      const off = Math.atan2(Math.sin(at - this.ahead), Math.cos(at - this.ahead))
+      this.ahead += off * clamp((now - this.read) / 6000, 0, 0.05)
+    }
+    this.read = now
+    this.grip(facing(q, this.ahead), now)
+  }
+
+  /** Without a gyroscope the finger is the tip of the blade. */
+  touch(_: "down" | "move" | "up", _id: number, x: number, y: number) {
+    if (sensors.state === "on") return
+    const b = normalize([(x - 0.5) * 2.6, (0.5 - y) * 2.6, -0.75])
+    const side = normalize(cross(b, [0, 0, 1]))
+    this.grip(fromAxes(side, b, cross(side, b)), performance.now())
+  }
+
+  private grip(q: Quat, now: number) {
+    this.hand = q
+    const swing = this.swings.read(bladeOf(q), now)
+    if (swing) this.attack(swing, now)
+  }
+
+  private attack({ angle, power }: Swing, now: number) {
+    play.swing(power)
+    const g = this.game, you = this.args?.you ?? null
+    const d = g && this.mine(g, you)
+    if (!d || now < this.startAt || now < this.stunned || now < this.until) return
+    this.near.squashing += 2.4
+    this.swung = now
+    live.tell("swing", Math.round(angle * 100) / 100, Math.round(power * 100) / 100, this.score)
+  }
+
+  private hear(message: LiveMessage) {
+    const { near, far } = this
+    const you = this.args?.you ?? null
+    if (message.t === "live") {
+      for (const f of [near, far]) {
+        const m = message.m[f.id]
+        if (f.id === "" || f.id === you || !m || m.length < 5 || !m.every((v) => typeof v === "number")) continue
+        const [x, y, z, w, fast] = m as ReadonlyArray<number>
+        f.goal = [x, y, z, w]
+        f.fast = fast === 1
+      }
+      return
+    }
+    const [what, angle, , score] = message.e
+    const from = message.by === near.id ? near : message.by === far.id ? far : null
+    if (!from) return
+    const watching = near.id !== you
+    if (what === "swing") {
+      if (watching) play.swing(0.5)
+      else if (from === far && typeof angle === "number" && score === this.score && !this.coming) {
+        this.coming = { swing: angle, at: performance.now() + LANDS, score: this.score }
+      }
+    } else if (what === "block") {
+      this.clash()
+      if (from === far && !watching) {
+        this.stunned = performance.now() + STUNNED
+        this.say(words(this.args!.lang).duel.wasBlocked)
+      }
+    }
+  }
+
+  private clash() {
+    play.clash()
+    shake(40, 30, 40)
+    this.jolt = 0.2
+    this.freeze = 0.06
+    this.sparks.burst([0, 2, this.center], "#ffe9a8", 30, 11, 0.13, 0.4, [0, -12, 0])
+  }
+
+  /** The other person's swing gets here: was my blade in the way? */
+  private land(swing: number, now: number) {
+    const together = Math.abs(now - LANDS - this.swung) < TOGETHER
+    if (together || (this.swings.speed < 6 && stops(bladeOf(this.hand), swing))) {
+      live.tell("block", 1)
+      this.clash()
+      if (!together) this.say(words(this.args!.lang).duel.blocked)
+      return
+    }
+    if (this.struck === this.score) return
+    this.struck = this.score
+    play.hit()
+    shake(260)
+    this.say(words(this.args!.lang).duel.gotHit)
+    live.act({ t: "hit", n: this.score })
+  }
+
+  private say(text: string, ms = 1000) {
+    this.said = { text, until: performance.now() + ms }
+  }
+
+  // ---------- before every picture ----------
+
+  /** The music belongs to the TV and the host's phone, unless someone wants it on theirs. */
+  private tune(args: StageArgs, g: BladesView, now: number) {
+    const wanted = tunes.on ?? (args.tv || args.snap?.host === args.you)
+    if (wanted && !this.music) this.music = new Music("duel")
+    else if (!wanted && this.music) {
+      this.music.stop()
+      this.music = null
+    }
+    if (!this.music) return
+    const layer = g.phase !== "fight" ? 1 : now < this.startAt && this.score === 0 ? 0 : 2
+    if (layer === 2 && this.music.layer !== 2) this.music.restart(2)
+    this.music.layer = layer
+    // The last point of the final.
+    this.music.rush = g.phase === "fight" && g.duels.length === 1 && g.bye === null && (this.duel?.points ?? []).some((p) => p === g.hits - 1)
+  }
+
+  private step(real: number) {
+    const now = performance.now()
+    if (this.later && now >= this.until) {
+      const { args, heard } = this.later
+      this.later = null
+      this.update(args, false, heard)
+    }
+    const g = this.game!, args = this.args!
+    this.tune(args, g, now)
+    // A hit stops everything for an instant, and the last one goes by slowly.
+    let dt = real
+    if (this.freeze > 0) {
+      this.freeze -= real
+      dt = real * 0.04
+    } else if (this.slow > 0) {
+      this.slow -= real
+      dt = real * 0.4
+    }
+    if (this.stage.calm) dt = real
+    const w = words(args.lang).duel
+    const { you } = args
+    const mine = this.mine(g, you)
+    const { near } = this
+    if (near.id === you && you !== null) {
+      near.goal = this.hand
+      near.fast = this.swings.speed > 7
+      // My own blade must not lag behind my hand.
+      near.q = turnTo(near.q, near.goal, 1 - Math.exp(-real * 40))
+      if (now - this.talked > 1000 / TALK) {
+        this.talked = now
+        live.move(...this.hand.map((v) => Math.round(v * 1000) / 1000), near.fast ? 1 : 0)
+      }
+    }
+    this.hum?.set(clamp(this.swings.speed / 14, 0, 1))
+    // A blade held still sends no readings, and then it isn't moving.
+    if (now - this.read > 150 && sensors.state === "on") this.swings.speed = 0
+    for (const f of [this.near, this.far]) {
+      if (f.id === "") continue
+      if (f !== near || f.id !== you) f.q = turnTo(f.q, f.goal, 1 - Math.exp(-dt * 18))
+      f.trail.unshift({ q: f.q, at: now })
+      while (f.trail.length > 2 && f.trail[f.trail.length - 1].at < now - 140) f.trail.pop()
+      f.pain = Math.max(0, f.pain - dt)
+      if (f.fly > 0) f.fly += dt
+      f.squashing += (-f.squash * 150 - f.squashing * 11) * dt
+      f.squash = clamp(f.squash + f.squashing * dt, -0.3, 0.3)
+    }
+    // Every hit drives its victim, and the whole fight, towards the edge.
+    const d = this.duel
+    const taken = (id: string) => (d === null ? 0 : (id === d.a ? d.points[1] : d.points[0]) / Math.max(1, g.hits))
+    const shift = d === null ? 0 : (taken(near.id) - taken(this.far.id)) * RETREAT
+    this.center = lerp(this.center, shift, 1 - Math.exp(-dt * 5))
+    near.z = APART + this.center
+    this.far.z = -APART + this.center
+    if (g.phase === "fight" && this.duel?.winner === null && now < this.startAt + 300) {
+      const left = Math.ceil((this.startAt - now) / 1000)
+      const first = this.score === 0
+      if (left !== this.counted && left <= (first ? 3 : 0)) {
+        this.counted = left
+        if (left > 0) {
+          play.count()
+          this.say(String(left), 900)
+        } else {
+          play.go()
+          shake(100)
+          this.say(w.start, 700)
+        }
+      }
+    }
+    if (this.coming && now >= this.coming.at) {
+      const { score, swing } = this.coming
+      this.coming = null
+      if (mine && score === this.score && now >= this.startAt) this.land(swing, now)
+    }
+    // Any phone may notice that the time is over, or that someone is gone. The room decides.
+    if (g.phase === "fight" && now - this.told > 2500) {
+      this.told = now + Math.random() * 800
+      const away = g.duels.some((d) => d.winner === null && [d.a, d.b].some((id) => !playerOf(args, id)?.online))
+      if (away || now >= this.endAt) live.act({ t: "timeup" })
+    }
+    if (g.phase === "over" && now > this.until && now > this.partyAt) {
+      this.partyAt = now + 850
+      for (const x of [-2.6, 2.6]) this.sparks.confetti([x, 0.3, 0], [0, 1, 0], 24, 9)
+      this.crowd.cheer(0.9)
+    }
+    this.jolt = Math.max(0, this.jolt - real)
+    this.crowd.step(dt, this.clock)
+    this.sparks.step(dt)
+    const hud: Hud = { ...NO_HUD, big: now < this.said.until ? this.said.text : "" }
+    if (hud.big !== this.hud.big) {
+      this.hud = hud
+      this.stage.emit({ t: "hud", hud })
+    }
+  }
+
+  film(args: StageArgs, seconds: number, aspect: number): Film {
+    this.clock += seconds
+    // In small steps, or a slow phone would make the springs jump.
+    for (let left = this.game ? seconds : 0; left > 0; left -= STEP) this.step(Math.min(left, STEP))
+    const t = this.stage.calm ? 0 : this.clock
+    const shake = this.jolt > 0 && !this.stage.calm ? Math.sin(this.clock * 70) * this.jolt * 0.35 : 0
+    const g = this.game
+    const up: Vec3 = [0, 1, 0]
+    const tall = aspect < 1
+    const held = performance.now() < this.until
+    const c = this.center
+    const film = (eye: Vec3, at: Vec3, fov: number): Film => {
+      this.eye = eye
+      return { eye, at, up, fov, reach: 10, clear: true }
+    }
+    if (g?.phase === "over" && !held) {
+      const a = t * 0.4
+      return film([Math.sin(a) * 7.4, 2.8, Math.cos(a) * 7.4], [0, 1.95, 0], tall ? 1 : 0.8)
+    }
+    if (this.near.id === args.you && args.you !== null) {
+      // Over my shoulder, high enough to see the other blade over my own piece.
+      const ready = g?.phase === "ready"
+      const thrown = Math.min(1, this.far.fly * 1.4)
+      return film([-1.7 + shake, 3.7 - thrown, 7.8 + c * 0.75], [0.15, 1.85 - thrown * 0.6, (ready ? 0 : -0.4) + c * 0.7 - thrown * 2.5], tall ? 1.02 : 0.82)
+    }
+    const a = Math.sin(t * 0.22) * 0.5
+    const far = (tall ? 11.5 : 8.4) + Math.abs(c) * 0.4
+    return film([Math.cos(a) * far, 2.9 + shake, Math.sin(a) * far + c * 0.6], [0, 1.6, c * 0.6], 0.8)
+  }
+
+  items() {
+    const g = this.game
+    if (!g || !this.args) return []
+    const out = [...this.fixed, ...this.crowd.items]
+    const party = g.phase === "over" && performance.now() >= this.until
+    const fly = [this.near, this.far] as const
+    fly.forEach((f, side) => {
+      if (f.id === "") return
+      if (party && f.id !== g.winner) return
+      if (f.fly > 2.4) return
+      // The far one is turned around, blade and all. The winner turns to the camera.
+      const around = party ? rotY(this.clock * 0.4 + Math.PI) : side === 0 ? UPRIGHT : rotY(Math.PI)
+      const out_ = side === 0 ? 1 : -1
+      const z = party ? 0 : f.z
+      const push = f.pain > 0 ? Math.sin(f.pain / 0.7 * Math.PI) : 0
+      const hop = party ? Math.abs(Math.sin(this.clock * 5)) * 0.5 : 0
+      const base: Vec3 = f.fly > 0
+        ? [Math.sin(f.fly * 2) * 0.4, 0.04 + 7.5 * f.fly - 8.5 * f.fly * f.fly, z + out_ * f.fly * 7]
+        : [0, 0.04 + hop, z + out_ * push * 0.5]
+      const b = bladeOf(f.q)
+      const lean = clamp(b[0], -1, 1) * 0.12
+      const breath = Math.sin(this.clock * 2.6 + side * 2) * 0.018
+      const beat = f.squash + breath
+      const size: Vec3 = [2.5 * (1 - beat * 0.6), 2.5 * (1 + beat), 2.5 * (1 - beat * 0.6)]
+      // Everyone leans towards the fight, and back when it hurts.
+      const forward = f.fly > 0 ? f.fly * 9 : push * 0.55 - (f.fast ? 0.2 : 0.05)
+      const pose = qmul(around, qmul(rotX(forward), [0, 0, Math.sin(-lean / 2), Math.cos(-lean / 2)]))
+      f.piece.p = add(base, [0, 0.05, 0])
+      f.piece.q = qmul(pose, rotY(faceYaw(f.kind)))
+      f.piece.s = size
+      f.eyes.put(f.kind, f.piece.p, pose, size, this.clock, { x: b[0] * 0.7, y: b[1] * 0.3 - 0.1, wide: f.pain > 0 || f.fly > 0 ? 1 : 0, narrow: f.fast ? 1 : g.phase === "fight" ? 0.35 : 0 })
+      f.piece.glow = f.shine + push * 1.4
+      f.foot.p = base
+      // The hand goes a little where the blade goes.
+      const place = (q: Quat) => {
+        const tip = bladeOf(q)
+        const hand: Vec3 = [0.62 + tip[0] * 0.45, 1.05 + tip[1] * 0.4, -0.75 + tip[2] * 0.3]
+        const hold = f.fly > 0 ? pose : around
+        return { at: add(base, turned(hold, hand)), q: qmul(hold, q) }
+      }
+      const { at, q } = place(f.q)
+      const along = turned(q, [0, 1, 0])
+      f.cork.p = add(at, scale(along, -0.36))
+      f.cork.q = q
+      f.cork.s = [0.24, 0.6, 0.24]
+      f.core.p = f.glow.p = add(at, scale(along, 0.22))
+      f.core.q = f.glow.q = q
+      const wave = 1 + Math.sin(this.clock * 31 + side) * 0.04
+      f.core.s = [0.065, LONG, 0.065]
+      f.glow.s = [0.2 * wave, LONG, 0.2 * wave]
+      f.olive.p = add(at, scale(along, 0.22 + LONG))
+      f.heart.p = add(at, scale(along, 0.22 + LONG + 0.2))
+      f.olive.q = f.heart.q = q
+      f.olive.s = [0.32, 0.42, 0.32]
+      f.heart.s = [0.14, 0.1, 0.14]
+      f.ghosts.forEach((it, i) => {
+        // Where the blade was a moment ago, evenly in time whatever the phone's speed.
+        const when = performance.now() - (i + 1) * 15
+        const k = f.trail.findIndex((x) => x.at <= when)
+        it.hidden = !f.fast || k < 1 || f.fly > 0
+        if (it.hidden) return
+        const a = f.trail[k - 1], z = f.trail[k]
+        const old = place(turnTo(z.q, a.q, (when - z.at) / Math.max(1, a.at - z.at)))
+        it.q = old.q
+        it.p = add(old.at, scale(turned(old.q, [0, 1, 0]), 0.22))
+        it.s = [0.22 - i * 0.015, LONG, 0.22 - i * 0.015]
+      })
+      f.tag.p = add(base, [0, party ? 2.9 : 3.15, 0])
+      f.tag.q = facingEye(f.tag.p, this.eye, [0, 1, 0])
+      f.tag.hidden = (f.id === this.args!.you && !party) || f.fly > 0
+      f.foot.hidden = f.fly > 0 || party
+      out.push(f.piece, ...f.eyes.items, f.foot, f.cork, f.core, f.glow, f.olive, f.heart, ...f.ghosts, f.tag)
+    })
+    out.push(...this.sparks.items)
+    return out
+  }
+
+  focus() {
+    return "blades"
+  }
+  shot(): Shot {
+    return { at: [0, 0, 0], fit: [4, 4], pitch: 0.5 }
+  }
+}
+
+/** The arena is a slice of lime. */
+const paintSlice = (ctx: CanvasRenderingContext2D, w: number) => {
+  const c = w / 2
+  ctx.translate(c, c)
+  for (let i = 0; i < 9; i++) {
+    const from = i / 9 * Math.PI * 2 + 0.045, to = (i + 1) / 9 * Math.PI * 2 - 0.045
+    const shade = ctx.createRadialGradient(0, 0, 10, 0, 0, c * 0.95)
+    shade.addColorStop(0, "#a9c957")
+    shade.addColorStop(1, "#5f9a2b")
+    ctx.fillStyle = shade
+    ctx.beginPath()
+    const mid = (from + to) / 2
+    ctx.moveTo(Math.cos(mid) * c * 0.08, Math.sin(mid) * c * 0.08)
+    ctx.lineTo(Math.cos(from) * c * 0.84, Math.sin(from) * c * 0.84)
+    ctx.quadraticCurveTo(Math.cos(mid) * c * 1.02, Math.sin(mid) * c * 1.02, Math.cos(to) * c * 0.84, Math.sin(to) * c * 0.84)
+    ctx.closePath()
+    ctx.fill()
+  }
+}

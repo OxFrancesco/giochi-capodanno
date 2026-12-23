@@ -4,7 +4,7 @@ import { type Entry, RECORD_VERSION, type Recording } from "../game/replay.ts"
 import { cleanName } from "../game/room.ts"
 import { type Lang, pickLang, words } from "../shared/i18n.ts"
 import { cleanMods, MAX_VARIANTS, type Mods, ORIGINAL, type Variant } from "../shared/mods.ts"
-import { GameId, MAX_PLAYERS } from "../shared/protocol.ts"
+import { GameId, MAX_PLAYERS, MOVING } from "../shared/protocol.ts"
 import { play } from "./play.ts"
 import { replay } from "./replay.ts"
 import { api, config, joinAccount, keepReplay, loadRules, readReplay, readRules, save, savedReplays, saveRules } from "./store.ts"
@@ -60,11 +60,13 @@ const myName = async () => {
 const gameFrom = (raw: string | undefined): GameId | null => {
   if (raw === undefined) return null
   const id = raw.toLowerCase() === "drunks" ? "uno" : raw.toLowerCase()
+  if ((MOVING as ReadonlyArray<string>).includes(id)) return stop(w.cli.onlyPhones)
   return (GameId.literals as ReadonlyArray<string>).includes(id) ? id as GameId : stop(w.cli.unknown(raw))
 }
 const askGame = async () => {
-  const i = await choose(w.cli.which, GameId.literals.map((id) => `${w.games[id]}  ${dim(w.about[id])}`))
-  return i === null ? null : GameId.literals[i]
+  const games = GameId.literals.filter((id) => !MOVING.includes(id))
+  const i = await choose(w.cli.which, games.map((id) => `${w.games[id]}  ${dim(w.about[id])}`))
+  return i === null ? null : games[i]
 }
 const codeFrom = async (raw: string | undefined) => {
   const code = (raw ?? await ask(w.roomCode)).replace(/^.*\//, "").toUpperCase()

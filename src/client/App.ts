@@ -7,12 +7,14 @@ import { type CustomCell, isOriginal, MAX_VARIANTS, Mods, ORIGINAL, sameMods, Va
 import {
   Action,
   type BattleView,
+  type BladesView,
   type BoardView,
   cellName,
   COLORS,
   drawing,
   GameId,
   GRID,
+  type KartView,
   playable,
   shipCells,
   SHIPS,
@@ -24,11 +26,14 @@ import {
 import { say, sayAll } from "../shared/say.ts"
 import { DRINKS, Look, type Style } from "../shared/style.ts"
 import { keep, loadMe, signIn, signOut } from "./keep.ts"
-import { drinkFor, type Editing, Lang as LangSchema, lookOf, Message, Model, myTurn, nameIn, Props, rollOf, settledYet, StyleTab, turnKey } from "./model.ts"
+import { drinkFor, type Editing, Lang as LangSchema, lookOf, Message, Model, myTurn, nameIn, NO_HUD, Props, rollOf, settledYet, StyleTab, turnKey } from "./model.ts"
+import { isBrave } from "./motion/sensors.ts"
+import { tunes } from "./motion/sound.ts"
+import { motionAnswer } from "./motion/start.ts"
 import { memory, Net, type NetEvent, stayAwake } from "./net.ts"
 import type { Stage, StageArgs, StageEvent } from "./scenes/stage.ts"
 import { CARD_COLORS, cardName, cardPicture, faceOf } from "./ui/cards.ts"
-import { Button, Icon, Input, PlainButton, Qr } from "./ui/kit.ts"
+import { Button, Icon, Input, PlainButton, Qr, Toggle } from "./ui/kit.ts"
 import { boardOf, rulesDock } from "./ui/rules.ts"
 
 const GAMES = GameId.literals
@@ -88,6 +93,17 @@ const UseLang = Command.make("UseLang", { args: { lang: LangSchema, save: Schema
 
 const SignIn = Command.make("SignIn", {}, () => Effect.sync(() => (signIn(), Component.noop)))
 const SignOut = Command.make("SignOut", {}, () => Effect.promise(() => signOut().then(() => Component.noop, () => Message.FailedSignOut())))
+
+/** The question itself was already asked inside the tap (see motion/start.ts). */
+const AwaitMotion = Command.make("AwaitMotion", {}, () =>
+  Effect.promise(() => motionAnswer().then((motion) => Message.GotMotion({ motion }))))
+
+const PlayMusic = Command.make("PlayMusic", { args: { on: Schema.Boolean } }, ({ on }) =>
+  Effect.sync(() => {
+    tunes.on = on
+    memory.set("music", on ? "1" : "0")
+    return Component.noop
+  }))
 
 /** Typing a name is many changes. The room and the account get the last one. */
 const WaitForPause = Command.make("WaitForPause", { args: { n: Schema.Number } }, ({ n }) =>
@@ -369,6 +385,16 @@ const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
     )
   )
 })
+
+const again = (h: H, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  return snap.host === model.you
+    ? h.div.class("row", "foot").children(
+      Button(h, { onPress: act({ t: "start", game: gameOf(snap)! }) }).class("grow").children(w.rematch),
+      Button(h, { onPress: act({ t: "lobby" }), variant: "secondary" }).class("grow").children(w.changeGame)
+    )
+    : model.you !== null && h.p.class("muted").children(w.hostDecides(nameIn(snap, snap.host)))
+}
 
 const over = (h: H, model: Model, snap: Snapshot, title: string, line: string) => {
   const w = words(model.lang)
@@ -665,6 +691,8 @@ const people = AppDef.fragment((h, model: Model, snap: Snapshot) => {
       )
     ),
     host && snap.game !== null && levels(h, model, snap),
+    (snap.game?.kind === "kart" || snap.game?.kind === "blades") &&
+      Toggle(h, w.music, model.music ?? host, (on) => Message.ToggledMusic({ on })),
     h.div.class("row").children(
       model.you !== null && Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class("grow").children(w.yourStyle),
       Button(h, { onPress: Message.SwitchedLang(), variant: "secondary" }).class("grow").attr("aria-label", `${w.language}: ${w.other}`).children(w.other)
@@ -713,6 +741,123 @@ const drinkDialog = AppDef.fragment((h, model: Model) => {
     )
 })
 
+// ---------- the race and the duel ----------
+
+/** Before it starts: how to hold the phone, and a button that also asks for the gyroscope. */
+const readyDock = (h: H, model: Model, snap: Snapshot, g: KartView | BladesView) => {
+  const w = words(model.lang)
+  const { you } = model
+  const race = g.kind === "kart"
+  const part = race ? w.race : w.duel
+  const waiting = g.order.filter((id) => !g.ready.includes(id) && snap.players.find((p) => p.id === id)?.online)
+  const inIt = you !== null && g.order.includes(you)
+  const ready = inIt && g.ready.includes(you)
+  const deaf = model.motion === "none"
+  return h.section.class("dock").children(
+    Heading(h, race ? w.race.tracks[g.track] : w.games.blades, deaf ? part.howTouch : part.hold, !deaf && part.how, race ? (deaf ? w.race.tipsTouch : w.race.tips[g.track % 2]) : w.duel.edge, !race && !deaf && w.duel.care),
+    deaf && inIt && h.div.class("row").children(
+      h.p.class("muted", "grow").children(isBrave() ? w.braveMotion : w.noMotion),
+      Button(h, { onPress: Message.TriedMotion(), variant: "secondary", size: "sm" }).attr("data-motion", "try").children(w.tryMotion)
+    ),
+    ready || !inIt
+      ? waiting.length > 0 && h.p.class("muted").children(w.waitingFor(waiting.map((id) => nameIn(snap, id))))
+      : Button(h, { onPress: Message.PressedReady(), disabled: model.motion === "asking" }).class("full").attr("data-motion", race ? "wheel" : "blade")
+        .children(w.imReady),
+    snap.host === you && (ready || !inIt) && waiting.length > 0 &&
+      Button(h, { onPress: act({ t: "go" }), variant: "secondary" }).class("full").children(w.startAnyway)
+  )
+}
+
+const clock = (ms: number) => `${Math.floor(ms / 60_000)}:${(ms % 60_000 / 1000).toFixed(1).padStart(4, "0")}`
+
+const kartDock = (h: H, model: Model, snap: Snapshot, g: KartView, tv: boolean) => {
+  const w = words(model.lang)
+  const { you } = model
+  if (g.phase === "ready") return readyDock(h, model, snap, g)
+  if (g.phase === "race") {
+    if (tv) return null
+    if (you === null || !g.order.includes(you)) return h.section.class("dock").children(h.p.class("lead").children(w.watching))
+    return you in g.times ? h.section.class("dock").children(Heading(h, w.race.place(g.order.indexOf(you) + 1), clock(g.times[you]), w.race.wait)) : null
+  }
+  return h.section.class("dock").children(
+    Heading(h, g.winner === null ? w.ended : w.raceWins(nameIn(snap, g.winner)), w.race.tracks[g.track]),
+    h.ol.class("people", "places").children(
+      g.order.map((id, i) =>
+        h.li.key(id).children(
+          h.span.class("mono").children(String(i + 1)),
+          dot(h, snap.players.find((p) => p.id === id)?.color ?? 0),
+          h.span.class("grow").children(nameIn(snap, id), id === you && ` ${w.you}`),
+          h.span.class("muted").children(id in g.times ? clock(g.times[id]) : w.race.notFinished)
+        ))
+    ),
+    again(h, model, snap)
+  )
+}
+
+const bladesDock = (h: H, model: Model, snap: Snapshot, g: BladesView) => {
+  const w = words(model.lang)
+  const { you } = model
+  if (g.phase === "ready") return readyDock(h, model, snap, g)
+  if (g.phase === "over") {
+    return h.section.class("dock").children(Heading(h, g.winner === null ? w.ended : w.duelWins(nameIn(snap, g.winner)), w.ended), again(h, model, snap))
+  }
+  const mine = g.duels.find((d) => d.a === you || d.b === you)
+  const d = mine?.winner === null ? mine : g.duels.find((x) => x.winner === null) ?? g.duels[g.duels.length - 1]
+  const round = g.duels.length === 1 && g.bye === null ? w.duel.final : w.duel.round(g.round)
+  if (!d) return h.section.class("dock").children(Heading(h, round))
+  const fighting = d === mine && d.winner === null
+  const [near, far] = d.b === you ? [1, 0] : [0, 1]
+  const side = (i: number) => {
+    const id = i === 0 ? d.a : d.b
+    return h.div.class("side").children(
+      h.span.class("name").children(dot(h, snap.players.find((p) => p.id === id)?.color ?? 0), nameIn(snap, id)),
+      h.span.class("hits").attr("aria-label", String(d.points[i])).children(
+        Array.from({ length: g.hits }, (_, k) => h.span.key(String(k)).class("pip", k < d.points[i] && "on"))
+      )
+    )
+  }
+  return h.section.class("dock").children(
+    Heading(
+      h,
+      fighting ? w.duel.against(nameIn(snap, d.a === you ? d.b : d.a)) : w.duel.versus(nameIn(snap, d.a), nameIn(snap, d.b)),
+      round,
+      !fighting && you !== null && g.order.includes(you) && (mine
+        ? mine.winner === you ? w.duel.wonDuel : w.duel.lostDuel
+        : g.bye === you ? w.duel.bye : w.duel.lostDuel)
+    ),
+    h.div.class("score").children(side(near), side(far))
+  )
+}
+
+const ITEM_ICONS = ["fizz", "cork", "spill", "bubble"] as const
+
+/** Written over the picture while it moves. */
+const hud = (h: H, model: Model, snap: Snapshot, tv: boolean) => {
+  const g = snap.game
+  if (g?.kind !== "kart" && g?.kind !== "blades") return null
+  const w = words(model.lang)
+  const { big, item, lap, order, place, rolling, warn } = model.hud
+  const racing = g.kind === "kart" && g.phase === "race"
+  const driving = racing && place > 0 && model.you !== null && !(model.you in g.times)
+  return h.div.class("hud").children(
+    big !== "" && h.p.key(big).class("big", big.length > 4 && "long").attr("role", "status").children(big),
+    driving && h.div.key("place").class("place").children(
+      // A new place is a new element, so it pops.
+      h.strong.key(String(place)).children(w.race.place(place)),
+      h.span.key("lap").children(w.race.lap(lap, g.laps))
+    ),
+    racing && h.canvas.key("map").class("map").attrs({ width: "200", height: "200", "aria-hidden": "true" }),
+    driving && warn && h.div.key("warn").class("warn").children(Icon(h, "cork")),
+    driving && g.items && h.div.key("item").class("slot", item !== null && "full", rolling && "rolling").children(
+      item !== null && [Icon(h, ITEM_ICONS[item] ?? "fizz"), !rolling && h.span.key("name").children(w.race.items[item])]
+    ),
+    racing && order.length > 0 && h.ol.key("order").class("order").children(
+      order.slice(0, tv ? 10 : 5).map((id, i) =>
+        h.li.key(id).children(h.span.class("mono").children(String(i + 1)), dot(h, snap.players.find((p) => p.id === id)?.color ?? 0), nameIn(snap, id)))
+    )
+  )
+}
+
 const view = AppDef.view((h, model) => {
   const { editing, lang, snap } = model
   const w = words(lang)
@@ -721,7 +866,9 @@ const view = AppDef.view((h, model) => {
   const tv = h.props.tv
   const log = snap?.log.filter((l) => l.roll <= model.settled).at(-1)
   const board = boardOf(model.game)
-  return h.main.class("app", tv && "tv", snap !== null && model.sending && "sending").children(
+  const moving = g?.kind === "kart" || g?.kind === "blades"
+  const racing = g?.kind === "kart" && g.phase === "race" && !tv
+  return h.main.class("app", tv && "tv", racing && "racing", snap !== null && model.sending && "sending").children(
     h.canvas.class("stage").attr("aria-label", w.table).onMount(
       AttachStage({
         snap,
@@ -740,6 +887,8 @@ const view = AppDef.view((h, model) => {
             ? Message.Settled({ n: event.n })
             : event.t === "cell"
             ? Message.TappedCell({ cell: event.cell })
+            : event.t === "hud"
+            ? Message.ChangedHud({ hud: event.hud })
             : event.t === "deck"
             ? Message.TappedDeck()
             : Message.StartedStage({ kind: event.kind })
@@ -758,7 +907,7 @@ const view = AppDef.view((h, model) => {
           ? w.room
           : w.games[game]
       ),
-      snap !== null && g !== null && !tv && !model.styling &&
+      snap !== null && g !== null && !tv && !model.styling && !moving &&
         Button(h, { onPress: Message.ToggledWide(), variant: "secondary", size: "icon" })
           .attr("aria-label", model.wide ? w.followTurn : w.showTable)
           .children(Icon(h, model.wide ? "minimize" : "maximize")),
@@ -777,7 +926,8 @@ const view = AppDef.view((h, model) => {
       Qr(h, link(h.props.origin, snap), w.qr),
       h.p.class("mono").children(snap.code)
     ),
-    g !== null && log && h.p.class("log").children(sayAll(lang, log.text)),
+    model.styling === null && snap !== null && hud(h, model, snap, tv),
+    g !== null && !(moving && g.phase !== "over") && log && h.p.class("log").children(sayAll(lang, log.text)),
     snap === null
       ? (tv || model.session !== null
         ? h.section.class("dock").children(h.p.class("lead").children(model.session === null ? w.roomMissing : w.entering))
@@ -792,6 +942,10 @@ const view = AppDef.view((h, model) => {
       ? boardDock(h, model, snap, g)
       : g.kind === "uno"
       ? unoDock(h, model, snap, g)
+      : g.kind === "kart"
+      ? kartDock(h, model, snap, g, tv)
+      : g.kind === "blades"
+      ? bladesDock(h, model, snap, g)
       : battleDock(h, model, snap, g),
     sheet(h, model),
     drinkDialog(h, model)
@@ -828,6 +982,9 @@ const AppNoDeps = AppDef.make({
     wild: null,
     ship: null,
     target: null,
+    motion: "off" as const,
+    music: tunes.on,
+    hud: NO_HUD,
     late: 0,
     slow: "",
     styling: null
@@ -990,6 +1147,11 @@ const AppNoDeps = AppDef.make({
     Acted: ($, { action }) =>
       $.model.sending ? $.model : $.evolve({ sending: true, wild: null, sheet: action.t === "lobby" || action.t === "leave" ? null : $.model.sheet })
         .run(SendAction.make({ action })),
+    PressedReady: ($) => $.evolve({ motion: () => "asking" as const }).run(AwaitMotion.make({})).run(SendAction.make({ action: { t: "ready" } })),
+    ToggledMusic: ($, { on }) => $.evolve({ music: () => on }).run(PlayMusic.make({ on })),
+    TriedMotion: ($) => $.evolve({ motion: () => "asking" as const }).run(AwaitMotion.make({})),
+    GotMotion: ($, { motion }) => $.evolve({ motion: () => motion }),
+    ChangedHud: ($, { hud }) => $.evolve({ hud: () => hud }),
     ChoseGame: ($, { game }) => $.evolve({ game }),
     OpenedSheet: ($, { sheet }) => $.evolve({ sheet }),
     ClosedSheet: ($) => $.evolve({ sheet: null }),
@@ -1059,7 +1221,7 @@ const AppNoDeps = AppDef.make({
         }))
     ),
     model.snap !== null && model.snap.host === model.you && model.snap.game !== null && model.snap.game.phase !== "over" &&
-    Subscription.make("slow", turnKey(model.snap), (turn) =>
+    model.snap.game.kind !== "kart" && model.snap.game.kind !== "blades" && Subscription.make("slow", turnKey(model.snap), (turn) =>
       Stream.fromEffect(Effect.as(Effect.sleep("40 seconds"), Message.WaitedLong({ turn })))),
     // Everyone waits the same moment before they may say that someone forgot to call it.
     model.snap?.game?.kind === "uno" && model.snap.game.exposed !== null && Subscription.make("grace", model.snap.game.since, (since) =>

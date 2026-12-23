@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import type { BoardId } from "../../shared/boards.ts"
 import { type Words, words } from "../../shared/i18n.ts"
-import { AFTER, BATTLE_SIPS, type CardRule, isOriginal, MAX_CARD_RULES, MAX_SIPS, type Mods, TEXT_LENGTH, UNO_SIPS, UNO_WHO, WHO } from "../../shared/mods.ts"
+import { AFTER, BATTLE_SIPS, BLADE_RULES, type CardRule, isOriginal, KART_RULES, MAX_CARD_RULES, MAX_SIPS, type Mods, TEXT_LENGTH, UNO_SIPS, UNO_WHO, WHO } from "../../shared/mods.ts"
 import type { GameId } from "../../shared/protocol.ts"
 import { type Editing, Message, type Model } from "../model.ts"
 import { faceName, faceOf } from "./cards.ts"
@@ -122,6 +122,34 @@ const battleRules = (h: H, model: Model, { mods }: Editing) => {
   ]
 }
 
+const kartRules = (h: H, model: Model, { mods }: Editing) => {
+  const w = words(model.lang)
+  const { rules, ...race } = w.race
+  const kart = mods.kart ?? KART_RULES
+  const put = (part: Partial<typeof kart>) => edited({ ...mods, kart: { ...kart, ...part } })
+  return [
+    h.div.key("track").children(
+      Chips(h, { label: rules.track, of: [race.anyTrack, ...race.tracks].map((name, i) => ({ id: i - 1, name })), on: kart.track, onPick: (track) => put({ track }) })
+    ),
+    h.div.key("how").class("settings").children(
+      Stepper(h, { label: rules.laps, value: kart.laps, low: 1, high: 5, less: w.less, more: w.more, onChange: (laps) => put({ laps }) }),
+      Toggle(h, rules.items, kart.items, (items) => put({ items })),
+      sips(h, w, rules.sips, kart.sips, (sips) => put({ sips }))
+    )
+  ]
+}
+
+const bladeRules = (h: H, model: Model, { mods }: Editing) => {
+  const w = words(model.lang)
+  const { rules } = w.duel
+  const blades = mods.blades ?? BLADE_RULES
+  const put = (part: Partial<typeof blades>) => edited({ ...mods, blades: { ...blades, ...part } })
+  return h.div.key("how").class("settings").children(
+    Stepper(h, { label: rules.hits, value: blades.hits, low: 1, high: 7, less: w.less, more: w.more, onChange: (hits) => put({ hits }) }),
+    sips(h, w, rules.sips, blades.sips, (sips) => put({ sips }))
+  )
+}
+
 export const rulesDock = (h: H, model: Model, editing: Editing) => {
   const w = words(model.lang)
   const board = boardOf(model.game)
@@ -139,6 +167,10 @@ export const rulesDock = (h: H, model: Model, editing: Editing) => {
       ? h.p.class("muted").children(`${w.tapCell} ${w.changedCells(Object.keys(editing.mods[board]).length)}`)
       : model.game === "uno"
       ? unoRules(h, model, editing)
+      : model.game === "kart"
+      ? kartRules(h, model, editing)
+      : model.game === "blades"
+      ? bladeRules(h, model, editing)
       : battleRules(h, model, editing),
     mine && h.div.key("name").class("options").children(
       h.label.class("field").children(

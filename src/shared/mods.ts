@@ -1,5 +1,8 @@
 import { Schema } from "effect"
 
+/** How many tracks the race has. */
+export const TRACKS = 3
+
 /** House rules. A table plays with one set, and people save as many as they like. */
 
 export const WHO = ["none", "me", "all", "others", "left", "right", "pick", "self"] as const
@@ -50,13 +53,25 @@ export const BattleRules = Schema.Struct({
 })
 export type BattleRules = typeof BattleRules.Type
 
+export const KartRules = Schema.Struct({ track: Schema.Number, laps: Schema.Number, items: Schema.Boolean, sips: Schema.Number })
+export type KartRules = typeof KartRules.Type
+/** `track` -1 is a different one each time. */
+export const KART_RULES: KartRules = { track: -1, laps: 3, items: true, sips: 2 }
+
+export const BladeRules = Schema.Struct({ hits: Schema.Number, sips: Schema.Number })
+export type BladeRules = typeof BladeRules.Type
+export const BLADE_RULES: BladeRules = { hits: 3, sips: 2 }
+
 const Cells = Schema.Record(Schema.String, CustomCell)
 export const Mods = Schema.Struct({
   name: Schema.String,
   alcolizzato: Cells,
   viafine: Cells,
   uno: UnoRules,
-  battle: BattleRules
+  battle: BattleRules,
+  // Missing in rules saved before these two games.
+  kart: Schema.optional(KartRules),
+  blades: Schema.optional(BladeRules)
 })
 export type Mods = typeof Mods.Type
 
@@ -77,7 +92,9 @@ export const ORIGINAL: Mods = {
     sevenZero: false,
     cards: []
   },
-  battle: { sips: { hit: 1, miss: 0, sunk: 0 }, again: false, names: ["", "", "", "", ""] }
+  battle: { sips: { hit: 1, miss: 0, sunk: 0 }, again: false, names: ["", "", "", "", ""] },
+  kart: KART_RULES,
+  blades: BLADE_RULES
 }
 
 const CELLS = { alcolizzato: 72, viafine: 60 }
@@ -101,7 +118,7 @@ export const cleanMods = (m: Mods): Mods => {
     }
     return out
   }
-  const { uno, battle } = m
+  const { uno, battle, kart = KART_RULES, blades = BLADE_RULES } = m
   return {
     name: text(m.name, 24),
     alcolizzato: cells("alcolizzato"),
@@ -127,7 +144,9 @@ export const cleanMods = (m: Mods): Mods => {
       sips: { hit: sips(battle.sips.hit), miss: sips(battle.sips.miss), sunk: sips(battle.sips.sunk) },
       again: battle.again,
       names: [0, 1, 2, 3, 4].map((i) => text(battle.names[i] ?? "", 20))
-    }
+    },
+    kart: { track: within(kart.track, -1, TRACKS - 1), laps: within(kart.laps, 1, 5), items: kart.items, sips: sips(kart.sips) },
+    blades: { hits: within(blades.hits, 1, 7), sips: sips(blades.sips) }
   }
 }
 

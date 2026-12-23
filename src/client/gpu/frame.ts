@@ -56,12 +56,17 @@ export interface Frame {
   camera: Mat4
   light: Mat4
   eye: Vec3
+  sun: Vec3
+  /** What is behind everything, in linear light. */
+  sky: Vec3
 }
 
 export interface Renderer {
   readonly kind: "webgpu" | "webgl2"
   resize(width: number, height: number): void
   atlas(source: HTMLCanvasElement): void
+  /** The shapes changed (see `ownMeshes`): load them again. */
+  meshes(): void
   draw(frame: Frame): void
   destroy(): void
 }
@@ -73,15 +78,24 @@ export const frame: Frame = {
   glass: [],
   camera: new Float32Array(16),
   light: new Float32Array(16),
-  eye: [0, 0, 0]
+  eye: [0, 0, 0],
+  sun: [0, 1, 0],
+  sky: [0, 0, 0]
 }
+
+const ranks = new Map<MeshId, number>()
 
 /** Sorts the items into as few draw calls as it can and writes them into one buffer. */
 export const pack = (items: ReadonlyArray<Item>, eye: Vec3) => {
   const solid: Array<Item> = [], glass: Array<Item> = []
   for (const it of items) if (!it.hidden) (it.c[3] < 1 ? glass : solid).push(it)
-  const rank = (it: Item) => `${it.mesh}${it.shadow ? 1 : 0}`
-  solid.sort((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0))
+  // A number for each shape: a race sorts hundreds of things for every picture.
+  const rank = (it: Item) => {
+    let n = ranks.get(it.mesh)
+    if (n === undefined) ranks.set(it.mesh, n = ranks.size)
+    return n * 2 + (it.shadow ? 1 : 0)
+  }
+  solid.sort((a, b) => rank(a) - rank(b))
   const far = (it: Item) => (it.p[0] - eye[0]) ** 2 + (it.p[1] - eye[1]) ** 2 + (it.p[2] - eye[2]) ** 2
   glass.sort((a, b) => far(b) - far(a))
   const n = solid.length + glass.length

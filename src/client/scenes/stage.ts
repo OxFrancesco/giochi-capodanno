@@ -13,6 +13,7 @@ import {
   ease,
   invert,
   lookAt,
+  type Mat4,
   mix,
   mul,
   normalize,
@@ -28,8 +29,12 @@ import {
   sub,
   type Vec3
 } from "../gpu/math.ts"
+import { ownMeshes } from "../gpu/mesh.ts"
+import type { Shape } from "../gpu/pieces.ts"
 import { BattleScene } from "./battle.ts"
+import { BladesScene } from "./blades.ts"
 import { BoardScene } from "./board.ts"
+import { KartScene } from "./kart.ts"
 import { LobbyScene } from "./lobby.ts"
 import { StyleScene } from "./style.ts"
 import { UnoScene } from "./uno.ts"
@@ -55,6 +60,37 @@ export type StageEvent =
   | { readonly t: "cell"; readonly cell: number }
   | { readonly t: "deck" }
   | { readonly t: "ready"; readonly kind: string }
+  /** What the race or the duel wants written over the picture. */
+  | { readonly t: "hud"; readonly hud: Hud }
+
+/** Changes a few times a second at most. What changes with every picture stays in the 3D. */
+export interface Hud {
+  /** The big word in the middle: a countdown, or what just happened. */
+  readonly big: string
+  readonly place: number
+  readonly lap: number
+  readonly item: number | null
+  /** The thing picked up is still being drawn. */
+  readonly rolling: boolean
+  /** Something is coming at you. */
+  readonly warn: boolean
+  /** Everyone's order right now, for a TV. */
+  readonly order: ReadonlyArray<string>
+}
+
+export const NO_HUD: Hud = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [] }
+
+/** A scene that films itself, for everything that isn't a table. */
+export interface Film {
+  readonly eye: Vec3
+  readonly at: Vec3
+  readonly up: Vec3
+  readonly fov: number
+  /** What the shadows cover, around `at`. */
+  readonly reach: number
+  /** Leaves the bottom panel out of the picture's middle. */
+  readonly clear?: boolean
+}
 
 export interface Shot {
   readonly at: Vec3
@@ -78,16 +114,23 @@ export interface Scene {
   /** When this changes, the camera drops where the player dragged it. */
   focus(args: StageArgs): string
   tap?(ray: Ray): void
+  /** Called before every picture, and there is always another one. The table goes away. `seconds` is real time, up to 0.4. */
+  film?(args: StageArgs, seconds: number, aspect: number): Film
+  /** Fingers, when they do more than tap. Positions go from 0 to 1. */
+  touch?(kind: "down" | "move" | "up", id: number, x: number, y: number): void
+  close?(): void
 }
 
 const SUN = normalize([-0.45, 1, 0.5])
 const BACKGROUND = "#111214"
+const SPACE = "#120f26"
 const TABLE_RADIUS = 26
 const FOV = 0.62
 const TOP_BAR = 56
 const DESKTOP = 900
 const TV_CODE = 184
 const PLAIN = "giochi:webgl2"
+const SHARP = [2, 1.5, 1.15, 0.85]
 
 interface Tween {
   readonly start: number
@@ -124,6 +167,10 @@ export class Stage {
   private focus = ""
   private jump = true
   private view = new Float32Array(16)
+  private own = false
+  /** Picture sizes to try, from sharp to fast, and how long the last pictures took. */
+  private sharp = 0
+  private slow = { since: 0, count: 0 }
   readonly calm = matchMedia("(prefers-reduced-motion: reduce)").matches
 
   constructor(readonly canvas: HTMLCanvasElement, args: StageArgs, readonly emit: (event: StageEvent) => void) {
@@ -169,12 +216,12 @@ export class Stage {
       plain ||= sessionStorage.getItem(PLAIN) === "1"
     } catch { /* no storage */ }
     if (navigator.gpu && !plain) {
-      renderer = await (await import("../gpu/webgpu.ts")).create(this.canvas, SUN, ground, again).catch((error) => {
+      renderer = await (await import("../gpu/webgpu.ts")).create(this.canvas, ground, again).catch((error) => {
         console.warn("WebGPU didn't start, using WebGL2", error)
         return null
       })
     }
-    renderer ??= (await import("../gpu/webgl2.ts")).create(this.canvas, SUN, ground, again)
+    renderer ??= (await import("../gpu/webgl2.ts")).create(this.canvas, ground, again)
     if (this.closed) return renderer?.destroy()
     this.renderer = renderer
     this.canvas.dataset.gpu = renderer?.kind ?? "none"
@@ -195,7 +242,9 @@ export class Stage {
       this.atlas.clear()
       this.names.clear()
       this.dice = null
-      this.jump = this.scene === null
+      this.jump = this.scene === null || this.scene.film !== undefined
+      this.scene?.close?.()
+      if (this.own) this.shapes([])
       this.scene = args.styling
         ? new StyleScene(this)
         : editing
@@ -206,8 +255,13 @@ export class Stage {
         ? new BoardScene(this, game.board, key)
         : game.kind === "uno"
         ? new UnoScene(this)
+        : game.kind === "kart"
+        ? new KartScene(this)
+        : game.kind === "blades"
+        ? new BladesScene(this)
         : new BattleScene(this)
     }
+    if (first) this.resize()
     this.scene!.update(args, first)
     const focus = this.scene!.focus(args)
     if (focus !== this.focus) {
@@ -219,6 +273,7 @@ export class Stage {
 
   close() {
     this.closed = true
+    this.scene?.close?.()
     this.stopMoving()
     cancelAnimationFrame(this.raf)
     this.observer.disconnect()
@@ -234,6 +289,13 @@ export class Stage {
     const rect = nameTag(this.atlas, p.name, COLORS[p.color % COLORS.length], known?.rect)
     this.names.set(p.color, { text: p.name, rect })
     return rect
+  }
+
+  /** Gives the scene shapes of its own, as `own0`, `own1` and `own2`. They go away with it. */
+  shapes(own: ReadonlyArray<Shape>) {
+    this.own = own.length > 0
+    ownMeshes(own)
+    this.renderer?.meshes()
   }
 
   /** The turn that makes a flat sign face the camera. */
@@ -270,7 +332,8 @@ export class Stage {
 
   private readonly tick = (now: number) => {
     this.raf = 0
-    const delta = Math.min(50, now - this.last)
+    const passed = now - this.last
+    const delta = Math.min(50, passed)
     this.last = now
     // A step may add tweens, so take the list first.
     const running = this.tweens
@@ -282,6 +345,11 @@ export class Stage {
       return k < 1
     })
     this.tweens = [...left, ...this.tweens]
+    if (this.scene?.film) {
+      this.pace(now)
+      this.film(this.scene.film(this.args, Math.min(0.4, passed / 1000), this.canvas.width / Math.max(1, this.canvas.height)))
+      return this.wake()
+    }
     const still = this.aim(delta)
     if (this.scene?.looking !== undefined) this.canvas.dataset.looking = String(this.scene.looking)
     this.render()
@@ -331,6 +399,45 @@ export class Stage {
     return false
   }
 
+  /** A race has to be smooth before it is sharp: when half a second of pictures comes too slowly, draw them smaller. */
+  private pace(now: number) {
+    const { slow } = this
+    if (slow.count === 0) slow.since = now
+    if (++slow.count < 45) return
+    const each = (now - slow.since) / (slow.count - 1)
+    slow.count = 0
+    // A page that was hidden for a while isn't a slow phone.
+    if (each < 23 || each > 400 || this.sharp >= SHARP.length - 1) return
+    this.sharp++
+    this.resize()
+  }
+
+  private film({ at, clear, eye, fov, reach, up }: Film) {
+    if (!this.scene || this.canvas.width === 0) return
+    const dock = clear && innerWidth <= DESKTOP ? document.querySelector<HTMLElement>(".dock")?.offsetHeight ?? 0 : 0
+    const lift = dock / Math.max(1, this.canvas.clientHeight)
+    this.view = mul(perspective(fov, this.canvas.width / this.canvas.height, 0.3, 700, 0, lift), lookAt(eye, at, up))
+    pack(this.scene.items(), eye)
+    // The sun shines from above whatever is up here, also under a planet.
+    const sun = normalize(add(scale(up, 1), scale(SUN, 0.35)))
+    const flat = Math.abs(dot(sun, [0, 0, -1])) > 0.9 ? [1, 0, 0] as Vec3 : [0, 0, -1] as Vec3
+    this.draw(eye, mul(ortho(reach, 1, 90), lookAt(add(at, scale(sun, 40)), at, flat)), sun)
+  }
+
+  private draw(eye: Vec3, light: Mat4, sun: Vec3) {
+    if (!this.renderer) return
+    frame.camera = this.view
+    frame.light = light
+    frame.sun = sun
+    frame.sky = rgb(this.scene?.film ? SPACE : BACKGROUND)
+    frame.eye = eye
+    if (this.atlas.dirty) {
+      this.renderer.atlas(this.atlas.canvas)
+      this.atlas.dirty = false
+    }
+    this.renderer.draw(frame)
+  }
+
   private render() {
     if (!this.scene || this.canvas.width === 0) return
     const { at, distance, pitch, lift, side } = this.cam
@@ -339,18 +446,12 @@ export class Stage {
     this.view = mul(perspective(FOV, aspect, 0.5, 120, side, lift), lookAt(eye, at, [0, 1, 0]))
     if (!this.renderer) return
     pack([this.table, ...this.scene.items()], eye)
-    frame.camera = this.view
     const reach = clamp(distance * 0.75, 7, 16)
-    frame.light = mul(ortho(reach, 1, 60), lookAt(add(at, scale(SUN, 30)), at, [0, 0, -1]))
-    if (this.atlas.dirty) {
-      this.renderer.atlas(this.atlas.canvas)
-      this.atlas.dirty = false
-    }
-    this.renderer.draw(frame)
+    this.draw(eye, mul(ortho(reach, 1, 60), lookAt(add(at, scale(SUN, 30)), at, [0, 0, -1])), SUN)
   }
 
   private resize() {
-    const ratio = Math.min(devicePixelRatio, 2)
+    const ratio = Math.min(devicePixelRatio, this.scene?.film ? SHARP[this.sharp] : 2)
     const width = Math.round(this.canvas.clientWidth * ratio)
     const height = Math.round(this.canvas.clientHeight * ratio)
     if (width === 0 || height === 0) return
@@ -376,8 +477,14 @@ export class Stage {
     let moved = 0
     let began = 0
     let spread = 0
+    const touch = (kind: "down" | "move" | "up", e: PointerEvent) => {
+      if (!this.scene?.touch) return false
+      this.scene.touch(kind, e.pointerId, e.offsetX / canvas.clientWidth, e.offsetY / canvas.clientHeight)
+      return true
+    }
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId)
+      if (touch("down", e)) return
       fingers.set(e.pointerId, { x: e.offsetX, y: e.offsetY })
       if (fingers.size === 1) {
         moved = 0
@@ -386,6 +493,7 @@ export class Stage {
       spread = 0
     })
     canvas.addEventListener("pointermove", (e) => {
+      if (touch("move", e)) return
       const f = fingers.get(e.pointerId)
       if (!f) return
       const dx = e.offsetX - f.x
@@ -406,6 +514,7 @@ export class Stage {
       this.wake()
     })
     const up = (e: PointerEvent) => {
+      if (touch("up", e)) return
       if (!fingers.delete(e.pointerId)) return
       if (e.type === "pointerup" && moved < 8 && e.timeStamp - began < 500) {
         this.scene?.tap?.(this.ray(e.offsetX, e.offsetY))

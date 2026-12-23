@@ -7,7 +7,7 @@ const players = []
 let code = null
 const connect = (p) =>
   new Promise((done, fail) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=2`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=3`)
     p.ws = ws
     ws.onopen = () => ws.send(JSON.stringify({ t: "join", code, name: p.name, token: p.token, tv: false }))
     ws.onerror = () => fail(new Error("socket error"))

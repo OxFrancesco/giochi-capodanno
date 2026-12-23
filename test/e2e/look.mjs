@@ -14,7 +14,7 @@ const look = (i) => ({ color: i + 1, style: { piece: (i + 9) % 11, finish: i % 4
 let code = null
 const bot = (who) =>
   new Promise((done) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=2`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=3`)
     const b = { ws, id: null, snap: null, send: (m) => ws.send(JSON.stringify(m)) }
     ws.onopen = () => b.send({ t: "join", code, name: who, token: null, tv: false, look: look(bots.length) })
     ws.onmessage = (e) => {

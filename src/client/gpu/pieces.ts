@@ -106,6 +106,65 @@ const tube = (points: ReadonlyArray<readonly [number, number, number]>, around: 
   return s
 }
 
+/** A kart of our own: a champagne cork on its side, cut open for the driver, on four wheels. It drives towards -z. */
+export const kartParts = (lathe: Lathe, soft: Shape, ball: Shape) => {
+  // Lathes stand up, so this one is laid down along the way it drives.
+  const lay = (s: Shape): Shape => {
+    const v = [...s.v]
+    for (let k = 0; k < v.length; k += 9) {
+      ;[v[k + 1], v[k + 2]] = [v[k + 2], -v[k + 1]]
+      ;[v[k + 4], v[k + 5]] = [v[k + 5], -v[k + 4]]
+    }
+    return { v, i: s.i }
+  }
+  const side = (s: Shape): Shape => {
+    const v = [...s.v]
+    for (let k = 0; k < v.length; k += 9) {
+      ;[v[k], v[k + 1]] = [v[k + 1], -v[k]]
+      ;[v[k + 3], v[k + 4]] = [v[k + 4], -v[k + 3]]
+    }
+    return { v, i: s.i }
+  }
+  const tyre = side(lathe([[0.22, -0.46], [0.42, -0.5], [0.5, -0.36], [0.5, 0.36], [0.42, 0.5], [0.22, 0.46]], 22))
+  const rim = join(
+    { shape: side(lathe([[0, -0.44], [0.3, -0.44], [0.3, 0.44], [0, 0.44]], 16)) },
+    { shape: side(lathe([[0, -0.52], [0.1, -0.5], [0.1, 0.5], [0, 0.52]], 10)) },
+    { shape: soft, size: [0.98, 0.56, 0.1] },
+    { shape: soft, size: [0.98, 0.1, 0.56] }
+  )
+  const pipe = lay(lathe([[0.1, -0.2], [0.15, -0.2], [0.15, 0.2], [0.1, 0.2]], 14))
+  return {
+    kart: join(
+      { shape: soft, at: [0, 0.34, 0.08], size: [0.92, 0.3, 1.7] },
+      { shape: lay(lathe([[0, -0.4], [0.3, -0.4], [0.4, -0.2], [0.42, 0.1], [0.3, 0.42], [0.12, 0.55], [0, 0.57]], 20)), at: [0, 0.4, -0.62], size: [1, 0.62, 1] },
+      { shape: soft, at: [-0.5, 0.38, 0.1], size: [0.24, 0.26, 0.9] },
+      { shape: soft, at: [0.5, 0.38, 0.1], size: [0.24, 0.26, 0.9] },
+      { shape: soft, at: [0, 0.66, 0.78], size: [0.76, 0.5, 0.2] },
+      { shape: soft, at: [0, 0.98, 0.94], size: [1.35, 0.09, 0.34] },
+      { shape: soft, at: [-0.4, 0.8, 0.92], size: [0.08, 0.34, 0.2] },
+      { shape: soft, at: [0.4, 0.8, 0.92], size: [0.08, 0.34, 0.2] }
+    ),
+    // One wheel, a unit across, rolling around x.
+    tyre,
+    rim,
+    chrome: join(
+      { shape: pipe, at: [-0.24, 0.42, 1.02], size: [1, 1, 1] },
+      { shape: pipe, at: [0.24, 0.42, 1.02], size: [1, 1, 1] },
+      { shape: ball, at: [-0.26, 0.5, -1.02], size: [0.16, 0.12, 0.1] },
+      { shape: ball, at: [0.26, 0.5, -1.02], size: [0.16, 0.12, 0.1] },
+      { shape: soft, at: [0, 0.3, -1.12], size: [0.9, 0.09, 0.14] }
+    ),
+    // A paper umbrella from a drink, a unit wide.
+    umbrella: join(
+      { shape: lathe([[1, 0], [0.5, 0.24], [0, 0.42]], 10) },
+      { shape: lathe([[0, 0.38], [0.5, 0.2], [0.98, -0.03]].reverse() as Array<[number, number]>, 10) },
+      { shape: lathe([[0, -1.3], [0.03, -1.3], [0.03, 0.5], [0, 0.5]], 8) }
+    ),
+    // What comes out of the back, pointing towards +z.
+    flame: lay(lathe([[0, 0.12], [0.5, 0], [0.36, -0.35], [0.14, -0.8], [0, -1]], 14))
+  }
+}
+
 /** The foot every chess piece shares. */
 const FOOT = [[0, 0], [0.24, 0], [0.24, 0], [0.24, 0.05], [0.2, 0.1]] as const
 const ring = (n: number, r: number, y: number, part: Shape, size: Vec3): Array<Part> =>

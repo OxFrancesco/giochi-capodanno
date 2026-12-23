@@ -1,10 +1,11 @@
 import { add, clamp, cross, dot, normalize, sub, type Vec3 } from "./math.ts"
-import { pieces, type Shape } from "./pieces.ts"
+import { kartParts, pieces, type Shape } from "./pieces.ts"
 
 /** position 3, normal 3, uv 2, textured 1 */
 export const VERTEX_FLOATS = 9
 
-export type MeshId = keyof typeof SHAPES
+/** The shapes every phone has, and the few a scene builds for itself, such as a road. */
+export type MeshId = keyof typeof SHAPES | "own0" | "own1" | "own2"
 
 const push = (s: Shape, p: Vec3, n: Vec3, u: number, v: number, tex: number) => {
   s.v.push(...p, ...n, u, v, tex)
@@ -150,14 +151,30 @@ const SHAPES = {
   ball: sphere,
   // What fills a cup, a little inside its walls.
   drink: lathe([[0, 0.06], [0.226, 0.06], [0.226, 0.06], [0.28, 0.45], [0.28, 0.45], [0, 0.45]], 24),
+  // Planets, seen from close by.
+  globe: lathe(
+    Array.from({ length: 29 }, (_, i) => {
+      const t = -Math.PI / 2 + i / 28 * Math.PI
+      return [Math.max(0, Math.cos(t)), Math.sin(t)] as const
+    }),
+    56
+  ),
+  // A blade or a beam, standing on its end.
+  rod: lathe([[0, 0], [0.42, 0.01], [0.5, 0.04], [0.5, 0.95], [0.4, 0.985], [0, 1]], 14),
+  ...kartParts(lathe, box(1, 1, 1, 0.18, 3, "none"), sphere),
   ...pieces(lathe, box(1, 1, 1, 0, 1, "none"), sphere)
 } satisfies Record<string, Shape>
 
-export const MESHES = (() => {
+type Meshes = {
+  readonly vertices: Float32Array<ArrayBuffer>
+  readonly indices: Uint32Array<ArrayBuffer>
+  readonly at: Record<MeshId, { first: number; count: number }>
+}
+const gather = (shapes: Readonly<Record<string, Shape>>): Meshes => {
   const vertices: Array<number> = []
   const indices: Array<number> = []
   const at = {} as Record<MeshId, { first: number; count: number }>
-  for (const [id, s] of Object.entries(SHAPES) as Array<[MeshId, Shape]>) {
+  for (const [id, s] of Object.entries(shapes) as Array<[MeshId, Shape]>) {
     const base = vertices.length / VERTEX_FLOATS
     at[id] = { first: indices.length, count: s.i.length }
     for (const x of s.v) vertices.push(x)
@@ -170,5 +187,11 @@ export const MESHES = (() => {
       indices.push(a + base, (out ? b : c) + base, (out ? c : b) + base)
     }
   }
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), at }
-})()
+  return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices), at }
+}
+export let MESHES = gather(SHAPES)
+
+/** Adds what a scene built for itself, or takes it away again. The renderer has to load the shapes again after this. */
+export const ownMeshes = (own: ReadonlyArray<Shape>) => {
+  MESHES = gather({ ...SHAPES, ...Object.fromEntries(own.map((shape, i) => [`own${i}`, shape])) })
+}

@@ -75,7 +75,7 @@ check("a made-up code gets nothing", (await get("/auth/device/token", { method: 
 
 // ---------- a room ----------
 const sockets = []
-const enter = (code, name, { tv = false, v = "?v=2" } = {}) =>
+const enter = (code, name, { tv = false, v = "?v=3" } = {}) =>
   new Promise((done) => {
     const p = { said: [], snap: null, mods: null, code: null, you: null }
     const ws = p.ws = new WebSocket(`${base.replace("http", "ws")}/ws${code ? `/${code}` : ""}${v}`)

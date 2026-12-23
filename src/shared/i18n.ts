@@ -20,12 +20,14 @@ const someEn = (names: ReadonlyArray<string>) => some(names, "and", (n) => `and 
 const it = {
   // ---------- names ----------
   title: "Giochi di Capodanno",
-  games: { alcolizzato: "Gioco dell'Alcolizzato", viafine: "Via → Fine", uno: "Drunks", battle: "Battle Shots" },
+  games: { alcolizzato: "Gioco dell'Alcolizzato", viafine: "Via → Fine", uno: "Drunks", battle: "Battle Shots", kart: "Turbo Spritz", blades: "Touché" },
   about: {
     alcolizzato: "70 caselle, si vince diventando un drago",
     viafine: "Il tabellone disegnato a mano",
     uno: "Colore o numero, chi finisce prima vince",
-    battle: "Due squadre, 17 bicchieri a testa"
+    battle: "Due squadre, 17 bicchieri a testa",
+    kart: "Kart nello spazio, gli ultimi bevono",
+    blades: "Duello col telefono, chi perde beve"
   },
   colors: ["Rosa", "Arancione", "Turchese", "Viola"],
   faces: ["Blocco", "Cambio giro", "Prendi 2", "Cambio colore", "Prendi 4"],
@@ -136,7 +138,7 @@ const it = {
 
   // ---------- coming in ----------
   waitingInRoom: (code: string) => `Ti aspettano nella stanza ${code}.`,
-  lead: "Quattro giochi per bere, un telefono a testa, stesso tavolo.",
+  lead: "Sei giochi per bere, un telefono a testa, stesso tavolo.",
   yourName: "Il tuo nome",
   enter: "Entra",
   create: "Crea una stanza",
@@ -259,6 +261,63 @@ const it = {
   fire: "Tira",
   fireAt: (cell: string) => `Tira in ${cell}`,
 
+  // ---------- the race and the duel ----------
+  imReady: "Ci sono",
+  waitingFor: (names: ReadonlyArray<string>) => `Aspettiamo ${someIt(names)}.`,
+  startAnyway: "Inizia lo stesso",
+  noMotion: "Questo browser non legge il movimento. Giochi con il dito.",
+  braveMotion: "Brave blocca i sensori: Impostazioni, Impostazioni sito, Sensori di movimento. Ricarica.",
+  tryMotion: "Riprova i sensori",
+  music: "Musica",
+  watching: "Questa la guardi.",
+  raceWins: (name: string) => `${name} vince la gara`,
+  raceWhy: "Hai chiuso tra gli ultimi",
+  duelWins: (name: string) => `${name} vince il torneo`,
+  duelBeats: (a: string, b: string) => `${a} batte ${b}`,
+  duelWhy: (name: string) => `Hai perso contro ${name}`,
+  race: {
+    tracks: ["Anello sottosopra", "Giro dell'arancia", "Nodo di strade"],
+    anyTrack: "Cambia ogni volta",
+    items: ["Turbo champagne", "Tappo inseguitore", "Pozza di drink", "Bolla scudo"],
+    hold: "Gira il telefono di lato e sterza come un volante.",
+    how: "Accelera da solo. Tieni premuto a sinistra per derapare, tocca a destra per l'oggetto.",
+    howTouch: "Senza sensori: scorri col pollice a sinistra per sterzare, tocca a destra per l'oggetto.",
+    tips: ["Tieni premuto a sinistra quando appare l'1 per partire con il turbo.", "Tocca lo schermo in aria dopo una rampa per atterrare con il turbo."],
+    tipsTouch: "Tieni il pollice fermo a sinistra quando appare l'1 per partire con il turbo.",
+    goodStart: "Partenza turbo!",
+    lastLap: "Ultimo giro!",
+    trick: "Acrobazia!",
+    go: "VIA!",
+    lap: (n: number, of: number) => `Giro ${n} di ${of}`,
+    place: (n: number) => `${n}º posto`,
+    done: (n: number) => `Hai tagliato il traguardo, ${it.race.place(n)}.`,
+    wait: "Gli altri stanno ancora correndo.",
+    closing: (n: number) => `La gara finisce tra ${n} secondi.`,
+    notFinished: "Non ha finito",
+    rules: { track: "Pista", laps: "Giri", items: "Oggetti in pista", sips: "Sorsi per gli ultimi" }
+  },
+  duel: {
+    hold: "Mettiti davanti all'altra persona e tieni il telefono dritto, come un manico.",
+    edge: "Ogni colpo ti spinge verso il bordo. L'ultimo ti butta giù.",
+    thrownOut: "Fuori dal lime!",
+    care: "Tienilo stretto e lascia un po' di spazio attorno a te.",
+    how: "Dai un colpo veloce per attaccare. Tieni la lama di traverso al suo colpo per parare.",
+    howTouch: "Senza sensori: il dito muove la lama, striscia veloce per attaccare.",
+    start: "VIA!",
+    hit: "Hai colpito",
+    gotHit: "Hai preso un colpo",
+    blocked: "Hai parato",
+    wasBlocked: "Te l'ha parato",
+    wonDuel: "Hai vinto questa, aspetta la prossima.",
+    lostDuel: "Sei fuori, guarda gli altri.",
+    bye: "Nessuna sfida questo turno, passi al prossimo.",
+    final: "La finale",
+    against: (name: string) => `Sei contro ${name}`,
+    round: (n: number) => `Turno ${n}`,
+    versus: (a: string, b: string) => `${a} contro ${b}`,
+    rules: { hits: "Colpi per vincere", sips: "Sorsi per chi perde" }
+  },
+
   // ---------- drinking ----------
   drink: "Bevi",
   waterToo: "Vale anche l'acqua.",
@@ -334,6 +393,7 @@ const it = {
 
   // ---------- terminal ----------
   cli: {
+    onlyPhones: "Questo si gioca solo dal telefono.",
     help: `Giochi di Capodanno, dal terminale.
 
   giochi                     cosa vuoi fare?
@@ -391,12 +451,14 @@ export type Words = typeof it
 
 const en: Words = {
   title: "New Year's Games",
-  games: { alcolizzato: "The Drunkard's Game", viafine: "Start → Finish", uno: "Drunks", battle: "Battle Shots" },
+  games: { alcolizzato: "The Drunkard's Game", viafine: "Start → Finish", uno: "Drunks", battle: "Battle Shots", kart: "Turbo Spritz", blades: "Touché" },
   about: {
     alcolizzato: "70 squares, you win by becoming a dragon",
     viafine: "The hand-drawn board",
     uno: "Match colour or number, empty your hand",
-    battle: "Two teams, 17 cups each"
+    battle: "Two teams, 17 cups each",
+    kart: "Tilt to steer in space, last ones drink",
+    blades: "Swing your phone, first to 3 hits wins"
   },
   colors: ["Pink", "Orange", "Teal", "Purple"],
   faces: ["Skip", "Reverse", "Draw 2", "Wild", "Draw 4"],
@@ -502,7 +564,7 @@ const en: Words = {
   declines: "Refuses and drinks",
 
   waitingInRoom: (code) => `They're waiting for you in room ${code}.`,
-  lead: "Four drinking games, a phone each, one table.",
+  lead: "Six drinking games, a phone each, one table.",
   yourName: "Your name",
   enter: "Join",
   create: "Create a room",
@@ -620,6 +682,63 @@ const en: Words = {
   fire: "Throw",
   fireAt: (cell) => `Throw at ${cell}`,
 
+  // ---------- the race and the duel ----------
+  imReady: "I'm ready",
+  waitingFor: (names: ReadonlyArray<string>) => `Waiting for ${someEn(names)}.`,
+  startAnyway: "Start anyway",
+  noMotion: "This browser gives no motion data. You play with your finger.",
+  braveMotion: "Brave blocks motion sensors. Open Settings, Site settings, Motion sensors, then reload.",
+  tryMotion: "Try sensors again",
+  music: "Music",
+  watching: "You're watching this one.",
+  raceWins: (name: string) => `${name} wins the race`,
+  raceWhy: "You finished among the last",
+  duelWins: (name: string) => `${name} wins the tournament`,
+  duelBeats: (a: string, b: string) => `${a} beats ${b}`,
+  duelWhy: (name: string) => `${name} beat you`,
+  race: {
+    tracks: ["Barrel roll ring", "Orange orbit", "Tangled roads"],
+    anyTrack: "Different each time",
+    items: ["Champagne boost", "Chasing cork", "Spilled drink", "Bubble shield"],
+    hold: "Turn your phone sideways and steer it like a wheel.",
+    how: "It drives itself. Hold left to drift, tap right to use what you pick up.",
+    howTouch: "No motion: slide a thumb on the left to steer, tap right to use what you pick up.",
+    tips: ["Hold the left side when the 1 appears to start with a boost.", "Tap the screen in the air after a ramp to land with a boost."],
+    tipsTouch: "Hold your thumb still on the left when the 1 appears to start with a boost.",
+    goodStart: "Turbo start!",
+    lastLap: "Last lap!",
+    trick: "Nice trick!",
+    go: "GO!",
+    lap: (n: number, of: number) => `Lap ${n} of ${of}`,
+    place: (n: number) => `${n}${n % 100 > 10 && n % 100 < 14 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`,
+    done: (n: number) => `You crossed the line ${en.race.place(n)}.`,
+    wait: "The others are still racing.",
+    closing: (n: number) => `The race ends in ${n} seconds.`,
+    notFinished: "Didn't finish",
+    rules: { track: "Track", laps: "Laps", items: "Things to pick up", sips: "Sips for the last ones" }
+  },
+  duel: {
+    hold: "Stand facing the other person and hold your phone upright, like a handle.",
+    edge: "Every hit pushes you toward the edge. The last one knocks you off.",
+    thrownOut: "Off the lime!",
+    care: "Hold on tight and leave some room around you.",
+    how: "Swing to attack. Hold the blade across their swing to stop it.",
+    howTouch: "No motion: your finger moves the blade, a fast swipe attacks.",
+    start: "FIGHT!",
+    hit: "You hit them",
+    gotHit: "You were hit",
+    blocked: "You blocked it",
+    wasBlocked: "They blocked it",
+    wonDuel: "You won this one, wait for the next.",
+    lostDuel: "You're out, watch the others.",
+    bye: "No match this round, you go straight through.",
+    final: "The final",
+    against: (name: string) => `You're against ${name}`,
+    round: (n: number) => `Round ${n}`,
+    versus: (a: string, b: string) => `${a} against ${b}`,
+    rules: { hits: "Hits to win", sips: "Sips for whoever loses" }
+  },
+
   drink: "Drink",
   waterToo: "Water counts too.",
   drunk: "Done",
@@ -690,6 +809,7 @@ const en: Words = {
   more: "More",
 
   cli: {
+    onlyPhones: "This one is only for phones.",
     help: `New Year's Games, from the terminal.
 
   giochi                     what do you want to do?

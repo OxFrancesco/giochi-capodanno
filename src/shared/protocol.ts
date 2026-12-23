@@ -11,10 +11,12 @@ const B = Schema.Boolean
 export const SaidSchema = Schema.Union([S, Schema.Struct({ k: S, a: Schema.Array(Schema.Union([S, N, Schema.Array(S)])) })])
 
 /** Goes up when an open page can no longer understand the server. */
-export const PROTOCOL = 2
+export const PROTOCOL = 3
 
-export const GameId = Schema.Literals(["alcolizzato", "viafine", "uno", "battle"])
+export const GameId = Schema.Literals(["alcolizzato", "viafine", "uno", "battle", "kart", "blades"])
 export type GameId = typeof GameId.Type
+/** Played by moving the phone, so not from a terminal. */
+export const MOVING: ReadonlyArray<GameId> = ["kart", "blades"]
 
 // ---------- from the phone to the server ----------
 
@@ -48,7 +50,12 @@ export const Action = Schema.Union([
   Schema.Struct({ t: Schema.Literal("shuffle") }),
   Schema.Struct({ t: Schema.Literal("ready") }),
   Schema.Struct({ t: Schema.Literal("swap") }),
-  Schema.Struct({ t: Schema.Literal("fire"), cell: N })
+  Schema.Struct({ t: Schema.Literal("fire"), cell: N }),
+  // the race and the duel, which also use "ready"
+  Schema.Struct({ t: Schema.Literal("go") }), // the host stops waiting for the others
+  Schema.Struct({ t: Schema.Literal("finish"), ms: N }),
+  Schema.Struct({ t: Schema.Literal("hit"), n: N }), // someone hit me, at this score
+  Schema.Struct({ t: Schema.Literal("timeup") })
 ])
 export type Action = typeof Action.Type
 
@@ -162,6 +169,45 @@ export const BattleView = Schema.Struct({
 })
 export type BattleView = typeof BattleView.Type
 
+/** Times are how long from now, because every phone's clock is a little different. */
+export const KartView = Schema.Struct({
+  kind: Schema.Literal("kart"),
+  track: N,
+  laps: N,
+  items: B,
+  order: Schema.Array(S), // by place, once someone finished
+  ready: Schema.Array(S),
+  phase: Schema.Literals(["ready", "race", "over"]),
+  startsIn: N,
+  times: Schema.Record(S, N),
+  closesIn: Schema.NullOr(N),
+  winner: Schema.NullOr(S)
+})
+export type KartView = typeof KartView.Type
+
+export const DuelView = Schema.Struct({
+  a: S,
+  b: S,
+  points: Schema.Array(N),
+  startsIn: N,
+  endsIn: N,
+  winner: Schema.NullOr(S)
+})
+export type DuelView = typeof DuelView.Type
+
+export const BladesView = Schema.Struct({
+  kind: Schema.Literal("blades"),
+  hits: N,
+  order: Schema.Array(S),
+  ready: Schema.Array(S),
+  phase: Schema.Literals(["ready", "fight", "over"]),
+  round: N,
+  duels: Schema.Array(DuelView),
+  bye: Schema.NullOr(S),
+  winner: Schema.NullOr(S)
+})
+export type BladesView = typeof BladesView.Type
+
 export const Snapshot = Schema.Struct({
   code: S,
   seq: N,
@@ -171,7 +217,7 @@ export const Snapshot = Schema.Struct({
   rules: N, // which house rules: they travel apart, because they are long and rarely change
   notice: Schema.NullOr(Schema.Struct({ id: N, text: SaidSchema })), // a house rule for everyone to hear
   players: Schema.Array(PlayerView),
-  game: Schema.NullOr(Schema.Union([BoardView, UnoView, BattleView])),
+  game: Schema.NullOr(Schema.Union([BoardView, UnoView, BattleView, KartView, BladesView])),
   alerts: Schema.Array(Alert),
   log: Schema.Array(Schema.Struct({ id: N, text: Schema.Union([SaidSchema, Schema.Array(SaidSchema)]), roll: N }))
 })
@@ -183,6 +229,28 @@ export type ServerMessage =
   | { readonly t: "mods"; readonly mods: Mods }
   | { readonly t: "error"; readonly message: Said; readonly fatal: boolean }
   | { readonly t: "pong" }
+  | LiveMessage
+
+/**
+ * What moves many times a second goes around the room without being kept: where each kart is, how each blade is held, and
+ * things that happen between two phones, such as a swing. Numbers and short words only.
+ */
+export type Live = ReadonlyArray<number | string>
+export type LiveMessage =
+  | { readonly t: "live"; readonly m: Readonly<Record<string, Live>> }
+  | { readonly t: "event"; readonly by: string; readonly e: Live }
+/** A phone sends `["m", ...]` for where it is now, and `["e", ...]` for something everyone must hear once. */
+export const cleanLive = (x: unknown): Live | null =>
+  Array.isArray(x) && x.length > 1 && x.length <= 14 && (x[0] === "m" || x[0] === "e") &&
+    x.every((v) => (typeof v === "number" ? Number.isFinite(v) : typeof v === "string" && v.length <= 12))
+    ? x
+    : null
+
+/** How long the others have after the first one crosses the line. */
+export const RACE_CLOSES = 30_000
+export const DUEL_LASTS = 75_000
+/** Someone who has been away this long loses their duel. */
+export const GONE_AFTER = 8000
 
 /** Above this many players the boards use two dice, unless the host says otherwise. */
 export const BIG_TABLE = 8

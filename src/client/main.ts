@@ -3,6 +3,7 @@ import { BrowserHost } from "effect/ui/html"
 import { pickLang, words } from "../shared/i18n.ts"
 import { App } from "./App.ts"
 import { kept } from "./keep.ts"
+import { tunes } from "./motion/sound.ts"
 import { memory } from "./net.ts"
 import "./style.css"
 
@@ -18,6 +19,9 @@ if (signin !== null) {
   search.delete("signin")
   history.replaceState(null, "", `${location.pathname}${search.size > 0 ? `?${search}` : ""}`)
 }
+
+const music = memory.get("music")
+if (music !== null) tunes.on = music === "1"
 
 const Main = Layer.suspend(() =>
   BrowserHost.mount(App, {

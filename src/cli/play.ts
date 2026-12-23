@@ -155,6 +155,8 @@ export const play = (options: {
           // Last, so it never moves the cards under someone's finger.
           if (g.exposed !== null && g.exposed !== you && Date.now() - forgot.at >= UNO_GRACE) add(w.didntSay(name(g.exposed)), { t: "catch" })
         }
+      } else if (g.kind === "kart" || g.kind === "blades") {
+        title = w.cli.onlyPhones
       } else if (g.phase === "place") {
         title = g.me !== -1 && g.ready[g.me] ? w.teamsArrange : w.arrange
         if (g.me !== -1) {
@@ -277,7 +279,7 @@ export const play = (options: {
           forgot = { since: g.since, at: Date.now() }
           setTimeout(show, UNO_GRACE + 50)
         }
-        const now = g === null ? "lobby" : g.kind === "board" ? `${g.turn}${g.cell?.seq}${g.cell?.mode}` : g.kind === "uno" ? `${g.turn}${g.phase}${g.last?.n}` : `${g.phase}${g.shooter}`
+        const now = g === null ? "lobby" : g.kind === "board" ? `${g.turn}${g.cell?.seq}${g.cell?.mode}` : g.kind === "uno" ? `${g.turn}${g.phase}${g.last?.n}` : g.kind === "battle" ? `${g.phase}${g.shooter}` : g.phase
         if (now !== turn) {
           turn = now
           at = 0

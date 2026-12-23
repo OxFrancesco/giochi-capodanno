@@ -4,7 +4,9 @@ import { cleanMods, type Mods, ORIGINAL } from "../shared/mods.ts"
 import { BIG_TABLE, COLORS, LEVEL_COUNT, MAX_PLAYERS, sips } from "../shared/protocol.ts"
 import { cleanStyle, defaultStyle, type Look, type Style } from "../shared/style.ts"
 import * as Battle from "./battle.ts"
+import * as Blades from "./blades.ts"
 import * as Board from "./board.ts"
+import * as Kart from "./kart.ts"
 import * as Uno from "./uno.ts"
 
 export interface Player {
@@ -20,7 +22,7 @@ export interface Player {
   pace?: { left: number; at: number }
 }
 
-export type Game = Board.State | Uno.State | Battle.State
+export type Game = Board.State | Uno.State | Battle.State | Kart.State | Blades.State
 
 export interface Room {
   code: string
@@ -178,6 +180,8 @@ export const addPlayer = (room: Room, name: string, id: string, token: string, n
   if (room.game?.kind === "board") Board.join(room, room.game, id)
   else if (room.game?.kind === "uno") Uno.join(room, room.game, id)
   else if (room.game?.kind === "battle") Battle.join(room, room.game, id)
+  else if (room.game?.kind === "kart") Kart.join(room.game, id)
+  else if (room.game?.kind === "blades") Blades.join(room.game, id)
   return p
 }
 
@@ -186,8 +190,11 @@ export const removePlayer = (room: Room, id: string) => {
   if (room.game?.kind === "board") Board.leave(room, room.game, id)
   else if (room.game?.kind === "uno") Uno.leave(room, room.game, id)
   else if (room.game?.kind === "battle") Battle.leave(room, room.game, id)
+  const { game } = room
   room.players = room.players.filter((p) => p.id !== id)
   log(room, said("leaves", name))
+  if (game?.kind === "kart") Kart.leave(room, game, id)
+  else if (game?.kind === "blades") Blades.leave(room, game, id)
   if (room.players.length < 2) room.game = null
   if (room.host === id) passHost(room)
 }
@@ -200,9 +207,16 @@ export const passHost = (room: Room) => {
   } else if (!player(room, room.host)) room.host = ""
 }
 
+/** Someone went away or came back. Only the race and the duel care: they go on without waiting for a turn. */
+export const settle = (room: Room) => {
+  const g = room.game
+  if (g?.kind === "kart") Kart.settle(room, g)
+  else if (g?.kind === "blades") Blades.settle(room, g)
+}
+
 export const currentTurn = (room: Room): string | null => {
   const g = room.game
-  if (!g || g.phase === "over") return null
+  if (!g || g.phase === "over" || g.kind === "kart" || g.kind === "blades") return null
   if (g.kind === "battle") return g.phase === "play" ? Battle.shooter(g) : null
   if (g.kind === "uno" && g.phase === "shots") return g.winner
   if (g.kind === "board" && g.cell && g.phase === "cell") return g.cell.chooser
@@ -220,6 +234,8 @@ const start = (room: Room, game: GameId) => {
   const ids = room.players.map((p) => p.id)
   if (game === "uno") room.game = Uno.start(room, ids)
   else if (game === "battle") room.game = Battle.start(ids)
+  else if (game === "kart") room.game = Kart.start(room, ids)
+  else if (game === "blades") room.game = Blades.start(room, ids)
   else room.game = Board.start(room, game, ids)
 }
 
@@ -269,17 +285,21 @@ export const act = (room: Room, by: string, a: Action): void => {
       if (!host && player(room, turn)?.online) refuse("waitTurn")
       if (g.kind === "board") return Board.skipTurn(room, g)
       if (g.kind === "uno") return Uno.skipTurn(room, g)
-      return Battle.skipTurn(g)
+      if (g.kind === "battle") return Battle.skipTurn(g)
+      return
     }
     default:
       if (!g) return refuse("noGame")
       if (g.kind === "board") return Board.act(room, g, by, a)
       if (g.kind === "uno") return Uno.act(room, g, by, a)
+      if (g.kind === "kart") return Kart.act(room, g, by, a)
+      if (g.kind === "blades") return Blades.act(room, g, by, a)
       return Battle.act(room, g, by, a)
   }
 }
 
-export const view = (room: Room, you: string | null): Snapshot => ({
+/** What one phone may see. `now` is only for the clocks of the race and the duel. */
+export const view = (room: Room, you: string | null, now = Date.now()): Snapshot => ({
   code: room.code,
   seq: room.seq,
   host: room.host,
@@ -301,6 +321,10 @@ export const view = (room: Room, you: string | null): Snapshot => ({
     ? Board.view(room.game)
     : room.game.kind === "uno"
     ? Uno.view(room.game, you)
+    : room.game.kind === "kart"
+    ? Kart.view(room.game, now)
+    : room.game.kind === "blades"
+    ? Blades.view(room.game, now)
     : Battle.view(room.game, you),
   alerts: room.alerts,
   log: room.log

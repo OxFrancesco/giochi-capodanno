@@ -4,7 +4,7 @@ import { begin, type Entry, RECORD_VERSION, type Recording, type Step, take, win
 import * as Rooms from "../game/room.ts"
 import { cleanKept, Kept, NOTHING } from "../shared/account.ts"
 import { said } from "../shared/i18n.ts"
-import { type Action, ClientMessage, type Join, PROTOCOL, type ServerMessage } from "../shared/protocol.ts"
+import { type Action, cleanLive, ClientMessage, type Join, type Live, PROTOCOL, type ServerMessage } from "../shared/protocol.ts"
 import { type AuthEnv, handleAuth, json, sessionOf } from "./auth.ts"
 
 // One Durable Object per room. It sleeps while nobody taps, with every phone still connected.
@@ -15,6 +15,8 @@ const KEEP = 30 * 86_400_000
 /** Finished games a room remembers. */
 const REPLAYS = 50
 const HOST_GRACE = 30_000
+/** Positions wait this long for each other, so 30 phones make one message instead of 30. */
+const FLUSH = 50
 const decode = Schema.decodeUnknownSync(ClientMessage)
 const decodeKept = Schema.decodeUnknownSync(Kept)
 
@@ -34,6 +36,10 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
   private written: number | null = null
   private alarmAt: number | null = null
   private readonly pace = new WeakMap<WebSocket, { left: number; at: number }>()
+  private readonly livePace = new WeakMap<WebSocket, { left: number; at: number }>()
+  /** Where everyone is in a race or a duel, waiting to go out together. */
+  private live = new Map<string, Live>()
+  private flushing = false
 
   constructor(ctx: DurableObjectState, env: Cloudflare.Env) {
     super(ctx, env)
@@ -84,9 +90,10 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
 
   override webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer) {
     const seat = seatOf(ws)
+    if (typeof raw === "string" && raw.startsWith("[")) return this.relay(ws, seat, raw)
     try {
       // Always answer: the phone locks its controls until it hears back.
-      if (!this.allowed(ws)) return send(ws, { t: "error", message: said("slower"), fatal: false })
+      if (!allowed(this.pace, ws, 20, 10)) return send(ws, { t: "error", message: said("slower"), fatal: false })
       if (seat.old) {
         return send(ws, { t: "error", message: "C'è una versione nuova, ricarica la pagina. New version, reload the page.", fatal: true })
       }
@@ -100,6 +107,38 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
       if (error instanceof Rooms.Refused) return send(ws, { t: "error", message: error.said, fatal: !seat.joined })
       console.error("bad message", String(error).slice(0, 300))
       send(ws, { t: "error", message: said("wentWrong"), fatal: false })
+    }
+  }
+
+  /** Many times a second, so it is never kept and never answered. What comes too fast is dropped. */
+  private relay(ws: WebSocket, seat: Seat, raw: string) {
+    const g = this.room?.game
+    if (seat.you === null || raw.length > 200 || (g?.kind !== "kart" && g?.kind !== "blades") || g.phase === "over") return
+    if (!allowed(this.livePace, ws, 60, 45)) return
+    let live: Live | null = null
+    try {
+      live = cleanLive(JSON.parse(raw))
+    } catch { /* not a message */ }
+    if (live === null) return
+    if (live[0] === "e") return this.tell({ t: "event", by: seat.you, e: live.slice(1) })
+    this.live.set(seat.you, live.slice(1))
+    if (this.flushing) return
+    this.flushing = true
+    setTimeout(() => {
+      this.flushing = false
+      const m = Object.fromEntries(this.live)
+      this.live = new Map()
+      this.tell({ t: "live", m })
+    }, FLUSH)
+  }
+
+  private tell(message: ServerMessage) {
+    const text = JSON.stringify(message)
+    for (const ws of this.ctx.getWebSockets()) {
+      if (!seatOf(ws).joined) continue
+      try {
+        ws.send(text)
+      } catch { /* it closed in the meantime */ }
     }
   }
 
@@ -272,18 +311,18 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
   }
+}
 
-  /** 20 messages in a burst, then 10 a second. */
-  private allowed(ws: WebSocket) {
-    const now = Date.now()
-    const pace = this.pace.get(ws) ?? { left: 20, at: now }
-    pace.left = Math.min(20, pace.left + (now - pace.at) / 100)
-    pace.at = now
-    this.pace.set(ws, pace)
-    if (pace.left < 1) return false
-    pace.left--
-    return true
-  }
+/** So many messages in a burst, then so many a second. */
+const allowed = (paces: WeakMap<WebSocket, { left: number; at: number }>, ws: WebSocket, burst: number, second: number) => {
+  const now = Date.now()
+  const pace = paces.get(ws) ?? { left: burst, at: now }
+  pace.left = Math.min(burst, pace.left + (now - pace.at) * second / 1000)
+  pace.at = now
+  paces.set(ws, pace)
+  if (pace.left < 1) return false
+  pace.left--
+  return true
 }
 
 /** One for each person who signed in, named by their WorkOS user id. */

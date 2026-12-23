@@ -30,6 +30,17 @@ export const Editing = Schema.Struct({
 })
 export type Editing = typeof Editing.Type
 
+export const Hud = Schema.Struct({
+  big: Schema.String,
+  place: Schema.Number,
+  lap: Schema.Number,
+  item: Schema.NullOr(Schema.Number),
+  rolling: Schema.Boolean,
+  warn: Schema.Boolean,
+  order: Schema.Array(Schema.String)
+})
+export const NO_HUD: typeof Hud.Type = { big: "", place: 0, lap: 0, item: null, rolling: false, warn: false, order: [] }
+
 export const Model = Schema.Struct({
   lang: Lang,
   can: Schema.Boolean, // whether signing in exists here
@@ -64,6 +75,9 @@ export const Model = Schema.Struct({
   ship: Schema.NullOr(Schema.Number),
   target: Schema.NullOr(Schema.Number),
   slow: Schema.String, // the turn that has been waiting for too long
+  motion: Schema.Literals(["off", "asking", "on", "none"]), // whether tilting this phone moves the game
+  music: Schema.NullOr(Schema.Boolean), // on or off by choice, or null for whoever usually plays it
+  hud: Hud, // what the race or the duel writes over the picture
   late: Schema.Number, // whoever hasn't called it since then can be caught now
   // Open while choosing a style. It shows each choice before the server confirms it.
   styling: Schema.NullOr(Schema.Struct({ tab: StyleTab, look: Look }))
@@ -105,6 +119,11 @@ export const Message = UiSchema.TaggedEnum({
   RanOutOfTime: { since: Schema.Number },
   StartedStage: { kind: Schema.String },
   Acted: { action: Action },
+  PressedReady: {},
+  TriedMotion: {},
+  ToggledMusic: { on: Schema.Boolean },
+  GotMotion: { motion: Schema.Literals(["on", "none"]) },
+  ChangedHud: { hud: Hud },
   ChoseGame: { game: GameId },
   OpenedSheet: { sheet: Schema.Literals(["invite", "people"]) },
   ClosedSheet: {},
@@ -140,6 +159,7 @@ export const turnKey = (snap: Snapshot | null) => {
   if (!g) return "lobby"
   if (g.kind === "board") return `${g.board}${g.turn}${g.phase}${g.cell?.seq}${g.cell?.mode}`
   if (g.kind === "uno") return `uno${g.turn}${g.phase}${g.last?.n}`
+  if (g.kind === "kart" || g.kind === "blades") return `${g.kind}${g.phase}`
   return `battle${g.phase}${g.shooter}${g.last?.n}`
 }
 
@@ -154,7 +174,7 @@ export const myTurn = (m: Model) => {
   if (!g || m.you === null || g.phase === "over") return false
   if (g.kind === "board") return (g.cell?.chooser ?? g.turn) === m.you
   if (g.kind === "uno") return g.turn === m.you
-  return g.phase === "play" && g.shooter === m.you
+  return g.kind === "battle" && g.phase === "play" && g.shooter === m.you
 }
 
 export const nameIn = (snap: Snapshot | null, id: string | null) => snap?.players.find((p) => p.id === id)?.name ?? "?"

@@ -55,6 +55,7 @@ export const take = (room: Rooms.Room, step: Step) => {
   else {
     const p = Rooms.player(room, step.here)
     if (p) p.online = step.on
+    Rooms.settle(room)
   }
 }
 

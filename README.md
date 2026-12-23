@@ -1,6 +1,6 @@
 # Giochi di Capodanno
 
-Four drinking games for a New Year's Eve party, in 3D, one phone each, in Italian and English. Nothing to install: one
+Six drinking games for a New Year's Eve party, in 3D, one phone each, in Italian and English. Nothing to install: one
 person opens a room and the others scan a code. Drinks are sips, water counts, and whoever just drank gets a rest.
 
 ![Four phone screens: the hand-drawn board, a square being rewritten, a rule for one card, and a game of Drunks in Italian](docs/screens.webp)
@@ -15,7 +15,10 @@ Live at https://play.oddofrancesco.com, as the Cloudflare Worker `giochi-capodan
 - `src/server/auth.ts` signing in with WorkOS, for browsers and for the terminal
 - `src/client/App.ts` the interface, in Effect UI. `ui/rules.ts` is the panel for house rules
 - `src/client/gpu` the renderer: WebGPU, and WebGL2 for phones without it
-- `src/client/scenes` the four tables, the lobby and the turntable for choosing a style
+- `src/client/scenes` the tables, the race, the duel, the lobby and the turntable for choosing a style. `faces.ts` gives
+  everyone eyes
+- `src/client/motion` what the race and the duel are made of: the gyroscope, the roads, how a kart drives, how a swing is
+  found, sounds and music. Nothing is downloaded: every sound is made on the phone
 - `src/client/ui/cards.ts` the cards of Drunks, drawn once for the hand and the 3D table. In the code, in rooms and in saved
   rules the game keeps its first id, `uno`
 - `src/cli` the terminal version
@@ -25,6 +28,20 @@ Up to 30 players a room. The boards use two dice above 8 players, or whatever th
 games stay for 30 days after the last move.
 
 A room link is the code: `/BKQT` to play, `/BKQT/tv` for a TV, `/BKQT/tv?lang=en` for a TV in English.
+
+## Moving the phone
+
+![The drivers at the start of a race, a kart behind another one, a duel on a slice of lime, and the winner under confetti](docs/motion.webp)
+
+**Turbo Spritz** is a kart race in space. The phone is the steering wheel, and everyone races on their own screen. **Touché**
+is a duel: two people face each other, each phone is a glowing cocktail stick, and a hit pushes the other one towards the
+edge of a slice of lime.
+
+- iPhones ask before giving the gyroscope to a page. Brave blocks it: Settings, Site settings, Motion sensors. A phone
+  without it steers and swings with a finger, and a computer with the arrow keys, Shift and the space bar
+- Each phone moves its own kart and its own blade, and tells the others about 15 times a second. The room passes that on
+  without keeping it. It only keeps who started, who crossed the line and who was hit, so replays show the results
+- Music plays on the TV and on the host's phone. Anyone can switch it on or off in the list of players
 
 ## House rules
 
@@ -77,7 +94,8 @@ script keeps the page working meanwhile. It needs `.cloudflare/live`, a copy of 
 `cf build --mode test` and `npx vite preview --mode test` run it on a machine, with `test/e2e/workos.mjs` standing in for
 WorkOS. The checks in `test/e2e`: `full.mjs` (a whole game, start to finish, in either language, with any number of phones),
 `rules.mjs` (house rules, languages, accounts), `server.mjs`, `cli.mjs`, `room.mjs`, `skip.mjs`, `draw.mjs`, `follow.mjs`,
-`styles.mjs`, `party.mjs`, `phones.mjs` and `look.mjs`.
+`styles.mjs`, `party.mjs`, `phones.mjs` and `look.mjs`. For the race and the duel, `motion.mjs` tilts and swings real pages,
+and `crowd.mjs` fills a room with 30.
 
 ## License
 

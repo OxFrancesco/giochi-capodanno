@@ -11,7 +11,7 @@ const check = (what, ok) => {
 /** Joins and waits for the first state or a refusal. */
 const join = (code, name, token = null, tv = false) =>
   new Promise((done) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=2`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=3`)
     const p = { ws, name, errors: [], code, token, pongs: 0, send: (m) => ws.send(JSON.stringify(m)) }
     ws.onopen = () => p.send({ t: "join", code, name, token, tv })
     ws.onerror = () => done(p)

@@ -76,7 +76,6 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz
 
 export const create = async (
   canvas: HTMLCanvasElement,
-  sun: readonly number[],
   ground: readonly number[],
   lost: () => void
 ): Promise<Renderer | null> => {
@@ -93,14 +92,14 @@ export const create = async (
   context.configure({ device, format, alphaMode: "opaque" })
 
   const module = device.createShaderModule({ code: WGSL })
-  const buffer = (data: Float32Array | Uint16Array, usage: number) => {
+  const buffer = (data: Float32Array | Uint32Array, usage: number) => {
     const b = device.createBuffer({ size: Math.ceil(data.byteLength / 4) * 4, usage, mappedAtCreation: true })
     new Uint8Array(b.getMappedRange()).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
     b.unmap()
     return b
   }
-  const vertices = buffer(MESHES.vertices, GPUBufferUsage.VERTEX)
-  const indices = buffer(MESHES.indices, GPUBufferUsage.INDEX)
+  let vertices = buffer(MESHES.vertices, GPUBufferUsage.VERTEX)
+  let indices = buffer(MESHES.indices, GPUBufferUsage.INDEX)
   const uniform = device.createBuffer({ size: 176, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
   let instances = device.createBuffer({ size: 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST })
 
@@ -185,11 +184,16 @@ export const create = async (
   let color: GPUTexture | null = null
   let depth: GPUTexture | null = null
   const uniforms = new Float32Array(44)
-  uniforms.set([...sun, 0], 36)
   uniforms.set(ground, 40)
 
   return {
     kind: "webgpu",
+    meshes() {
+      vertices.destroy()
+      indices.destroy()
+      vertices = buffer(MESHES.vertices, GPUBufferUsage.VERTEX)
+      indices = buffer(MESHES.indices, GPUBufferUsage.INDEX)
+    },
     resize(width, height) {
       color?.destroy()
       depth?.destroy()
@@ -247,6 +251,7 @@ export const create = async (
       uniforms.set(f.camera, 0)
       uniforms.set(f.light, 16)
       uniforms.set(f.eye, 32)
+      uniforms.set(f.sun, 36)
       device.queue.writeBuffer(uniform, 0, uniforms)
       const encoder = device.createCommandEncoder()
       const run = (pass: GPURenderPassEncoder, batches: Frame["solid"], shadows: boolean) => {
@@ -259,7 +264,7 @@ export const create = async (
       const bind = (pass: GPURenderPassEncoder) => {
         pass.setVertexBuffer(0, vertices)
         pass.setVertexBuffer(1, instances)
-        pass.setIndexBuffer(indices, "uint16")
+        pass.setIndexBuffer(indices, "uint32")
         pass.setBindGroup(0, sceneGroup)
       }
       const dark = encoder.beginRenderPass({
@@ -270,7 +275,7 @@ export const create = async (
       bind(dark)
       run(dark, f.solid, true)
       dark.end()
-      const [r, g, b] = [40, 41, 42].map((i) => uniforms[i] ** (1 / 2.2))
+      const [r, g, b] = f.sky.map((v) => v ** (1 / 2.2))
       const main = encoder.beginRenderPass({
         colorAttachments: [{
           view: color.createView(),

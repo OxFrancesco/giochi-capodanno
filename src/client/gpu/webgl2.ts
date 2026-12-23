@@ -59,7 +59,6 @@ precision mediump float; void main() {}`
 
 export const create = (
   canvas: HTMLCanvasElement,
-  sun: readonly number[],
   ground: readonly number[],
   lost: () => void
 ): Renderer | null => {
@@ -89,7 +88,6 @@ export const create = (
   gl.bindVertexArray(gl.createVertexArray())
   const vertices = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
-  gl.bufferData(gl.ARRAY_BUFFER, MESHES.vertices, gl.STATIC_DRAW)
   let offset = 0
   ;[3, 3, 2, 1].forEach((n, i) => {
     gl.enableVertexAttribArray(i)
@@ -97,7 +95,12 @@ export const create = (
     offset += n * 4
   })
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, MESHES.indices, gl.STATIC_DRAW)
+  const load = () => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
+    gl.bufferData(gl.ARRAY_BUFFER, MESHES.vertices, gl.STATIC_DRAW)
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, MESHES.indices, gl.STATIC_DRAW)
+  }
+  load()
   const instances = gl.createBuffer()
   for (let i = 4; i < 10; i++) {
     gl.enableVertexAttribArray(i)
@@ -131,13 +134,14 @@ export const create = (
         o += n * 4
       })
       const m = MESHES.at[b.mesh]
-      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_SHORT, m.first * 2, b.count)
+      gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, m.first * 4, b.count)
     }
   }
 
   return {
     kind: "webgl2",
     resize() {},
+    meshes: load,
     atlas(source) {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, source)
@@ -166,13 +170,13 @@ export const create = (
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       gl.viewport(0, 0, canvas.width, canvas.height)
-      gl.clearColor(ground[0] ** (1 / 2.2), ground[1] ** (1 / 2.2), ground[2] ** (1 / 2.2), 1)
+      gl.clearColor(f.sky[0] ** (1 / 2.2), f.sky[1] ** (1 / 2.2), f.sky[2] ** (1 / 2.2), 1)
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
       gl.useProgram(main)
       gl.uniformMatrix4fv(at(main, "camera"), false, f.camera)
       gl.uniformMatrix4fv(at(main, "light"), false, f.light)
       gl.uniform4f(at(main, "eye"), ...f.eye, 0)
-      gl.uniform4f(at(main, "sun"), sun[0], sun[1], sun[2], 0)
+      gl.uniform4f(at(main, "sun"), ...f.sun, 0)
       gl.uniform4f(at(main, "ground"), ground[0], ground[1], ground[2], ground[3])
       gl.uniform1i(at(main, "atlas"), 0)
       gl.uniform1i(at(main, "shade"), 1)

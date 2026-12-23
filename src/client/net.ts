@@ -1,8 +1,9 @@
 import { Context, Layer } from "effect"
-import { type Action, PROTOCOL, type ServerMessage } from "../shared/protocol.ts"
+import { type Action, type LiveMessage, PROTOCOL, type ServerMessage } from "../shared/protocol.ts"
 import type { Look } from "../shared/style.ts"
+import { live as fast } from "./motion/live.ts"
 
-export type NetEvent = ServerMessage | { readonly t: "lost" }
+export type NetEvent = Exclude<ServerMessage, LiveMessage> | { readonly t: "lost" }
 
 export interface Session {
   readonly code: string | null
@@ -71,9 +72,12 @@ export class Net extends Context.Service<Net, {
             heard = Date.now()
             const message = JSON.parse(e.data) as ServerMessage
             if (message.t === "pong") return
+            // Many a second, straight to the 3D scene.
+            if (message.t === "live" || message.t === "event") return fast.hear(message)
             if (message.t === "welcome") {
               tries = 0
               live = ws
+              fast.plug(ws)
               code = message.code
               if (!session.tv) memory.set(code, message.token)
             } else if (message.t === "error" && message.fatal) {
@@ -85,6 +89,7 @@ export class Net extends Context.Service<Net, {
           ws.onclose = () => {
             if (closed || socket !== ws) return
             live = null
+            fast.plug(null)
             on({ t: "lost" })
             retry = setTimeout(connect, Math.min(4000, 250 * 2 ** tries++))
           }
@@ -122,6 +127,7 @@ export class Net extends Context.Service<Net, {
           document.removeEventListener("visibilitychange", visible)
           removeEventListener("online", check)
           live = null
+          fast.plug(null)
           socket?.close()
         }
         connect()

@@ -28,7 +28,7 @@ const code = (await page.locator(".code").innerText()).trim()
 
 // The other player is a bot that always plays or draws.
 let me = null, snap = null
-const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=2`)
+const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=3`)
 const send = (m) => ws.send(JSON.stringify(m))
 ws.onopen = () => send({ t: "join", code, name: "Giulia", token: null, tv: false })
 ws.onmessage = (e) => {

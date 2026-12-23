@@ -115,6 +115,26 @@ export const qmul = (a: Quat, b: Quat): Quat => [
   a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]
 ]
 
+/** The turn that takes x, y and z to these three directions, which must be square to each other. */
+export const fromAxes = (x: Vec3, y: Vec3, z: Vec3): Quat => {
+  const trace = x[0] + y[1] + z[2]
+  let q: Quat
+  if (trace > 0) q = [y[2] - z[1], z[0] - x[2], x[1] - y[0], 1 + trace]
+  else if (x[0] > y[1] && x[0] > z[2]) q = [1 + x[0] - y[1] - z[2], y[0] + x[1], z[0] + x[2], y[2] - z[1]]
+  else if (y[1] > z[2]) q = [y[0] + x[1], 1 + y[1] - x[0] - z[2], z[1] + y[2], z[0] - x[2]]
+  else q = [z[0] + x[2], z[1] + y[2], 1 + z[2] - x[0] - y[1], x[1] - y[0]]
+  return unit(q)
+}
+export const unit = (q: Quat): Quat => {
+  const n = Math.hypot(...q) || 1
+  return [q[0] / n, q[1] / n, q[2] / n, q[3] / n]
+}
+/** Part of the way from one turn to another, the short way round. */
+export const turnTo = (a: Quat, b: Quat, k: number): Quat => {
+  const same = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -1 : 1
+  return unit([0, 1, 2, 3].map((i) => a[i] + (b[i] * same - a[i]) * k) as Quat)
+}
+
 // ---------- easing ----------
 
 export const ease = {
