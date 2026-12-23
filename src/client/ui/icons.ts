@@ -12,6 +12,10 @@ export const ICONS = icons({
     body: [["circle", { cx: "9", cy: "8", r: "3" }], ["path", { d: "M3.5 19.5c0-3 2.4-5 5.5-5s5.5 2 5.5 5" }]],
     detail: [["path", { d: "M15.5 5.2a3 3 0 0 1 0 5.6M17 14.9c2.1.7 3.5 2.4 3.5 4.6" }]]
   },
+  back: {
+    body: [["path", { d: "M14.5 6l-6 6 6 6" }]],
+    detail: []
+  },
   x: {
     detail: [["path", { d: "M7 7l10 10M17 7L7 17" }]]
   },

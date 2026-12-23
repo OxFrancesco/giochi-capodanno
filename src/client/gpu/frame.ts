@@ -1,5 +1,5 @@
 import type { Mat4, Quat, Vec3 } from "./math.ts"
-import type { MeshId } from "./mesh.ts"
+import { type MeshId, MESHES } from "./mesh.ts"
 
 export type Rect = readonly [number, number, number, number]
 
@@ -59,6 +59,35 @@ export interface Frame {
   sun: Vec3
   /** What is behind everything, in linear light. */
   sky: Vec3
+  /** Lit by the sky, with materials and glow: the race and the duel. */
+  rich: boolean
+  /** Glow is the first thing to go on a slow phone. */
+  bloom: boolean
+  /** How many triangles this picture has, before shadows. */
+  triangles: number
+}
+
+/** The surfaces of the models and the sky (see assets/pictures.py). */
+export interface Pictures {
+  /** Eight squares, one above the other. */
+  readonly skin: ImageBitmap
+  readonly bumps: ImageBitmap
+  readonly sky: ImageBitmap
+}
+export const LAYERS = 8
+
+/** The same picture at half the size, again and again. */
+export const halves = (source: ImageBitmap | HTMLCanvasElement, levels: number): Array<ImageBitmap | HTMLCanvasElement> => {
+  const out = [source]
+  while (out.length < levels) {
+    const last = out[out.length - 1]
+    const half = document.createElement("canvas")
+    half.width = Math.max(1, last.width >> 1)
+    half.height = Math.max(1, last.height >> 1)
+    half.getContext("2d")!.drawImage(last, 0, 0, half.width, half.height)
+    out.push(half)
+  }
+  return out
 }
 
 export interface Renderer {
@@ -67,6 +96,8 @@ export interface Renderer {
   atlas(source: HTMLCanvasElement): void
   /** The shapes changed (see `ownMeshes`): load them again. */
   meshes(): void
+  /** Gets ready to draw frames that are `rich`, with these pictures. Until then they are drawn plainly. */
+  dress(pictures: Pictures): Promise<void>
   draw(frame: Frame): void
   destroy(): void
 }
@@ -80,7 +111,10 @@ export const frame: Frame = {
   light: new Float32Array(16),
   eye: [0, 0, 0],
   sun: [0, 1, 0],
-  sky: [0, 0, 0]
+  sky: [0, 0, 0],
+  rich: false,
+  bloom: true,
+  triangles: 0
 }
 
 const ranks = new Map<MeshId, number>()
@@ -127,5 +161,7 @@ export const pack = (items: ReadonlyArray<Item>, eye: Vec3) => {
   write(solid, frame.solid)
   write(glass, frame.glass)
   frame.count = n
+  frame.triangles = 0
+  for (const b of [...frame.solid, ...frame.glass]) frame.triangles += (MESHES.at[b.mesh]?.count ?? 0) / 3 * b.count
   frame.eye = eye
 }

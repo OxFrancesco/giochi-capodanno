@@ -73,6 +73,8 @@ export const roadShape = (track: Track): Shape => {
     })
     s.i.push(first, first + 1, first + 2, first + 2, first + 1, first + 3)
   }
+  // Asphalt, for the light that knows about surfaces.
+  const asphalt = 3
   for (let i = 0; i < n; i++) {
     const a = track.spots[i], b = track.spots[(i + 1) % n]
     const at = (spot: typeof a, x: number, y: number) => add(add(spot.p, scale(spot.r, x)), scale(spot.u, y))
@@ -82,7 +84,7 @@ export const roadShape = (track: Track): Shape => {
     quad([at(a, -HALF, 0), at(a, -HALF + 1.2, -0.7), at(b, -HALF, 0), at(b, -HALF + 1.2, -0.7)], [scale(a.r, -1), scale(b.r, -1)], null)
     quad([at(a, -HALF + 1.2, -0.7), at(a, HALF - 1.2, -0.7), at(b, -HALF + 1.2, -0.7), at(b, HALF - 1.2, -0.7)], [scale(a.u, -1), scale(b.u, -1)], null)
   }
-  return s
+  return { ...s, layer: asphalt }
 }
 
 /** Two glowing tubes along the edges. */
@@ -112,9 +114,9 @@ export const railShape = (track: Track): Shape => {
 
 /** Dark tiles with a line in the middle. The lines rush by, which is what makes it look fast. */
 export const paintRoad = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
-  ctx.fillStyle = "#2d2a4a"
+  ctx.fillStyle = "#26233f"
   ctx.fillRect(0, 0, w, h)
-  ctx.fillStyle = "#353158"
+  ctx.fillStyle = "#2b2847"
   ctx.fillRect(0, 0, w, h / 2)
   ctx.fillStyle = "#e8654f"
   ctx.fillRect(0, 0, w * 0.045, h / 2)
@@ -202,9 +204,22 @@ const standing = (out: Vec3) => {
 }
 
 /** The planets are what goes in a glass. */
-export const planetItems = (planets: ReadonlyArray<Planet>): Array<Item> => {
+export const planetItems = (planets: ReadonlyArray<Planet>, rich = false): Array<Item> => {
   const out: Array<Item> = []
   for (const { kind, p, r } of planets) {
+    if (rich) {
+      const lean = fromAxes(normalize([1, 0.3, 0]), normalize([-0.3, 1, 0]), [0, 0, 1])
+      const made = (mesh: Item["mesh"], size: number, more: Partial<Item> = {}) => out.push(item(mesh, { p, s: [size, size, size], shine: 0.7, shadow: false, ...more }))
+      if (kind === "orange") {
+        // The road goes around its waist, so what grows on top never reaches it.
+        made(r > 80 ? "m:orange" : "m:orange.far", r)
+        made("m:leafy", r * 0.75, { p: add(p, [0, r * 0.96, 0]) })
+      } else if (kind === "ice") {
+        made("m:heart", r * 1.5, { q: lean })
+        made("m:ice", r * 1.5, { q: lean, c: [1, 1, 1, 0.34] })
+      } else made(`m:${kind}`, r, { q: lean })
+      continue
+    }
     const solid = (mesh: Item["mesh"], color: string, at: Vec3, s: Vec3, more: Partial<Item> = {}) =>
       out.push(item(mesh, { p: add(p, at), s, c: [...rgb(color), 1], shine: 0.35, shadow: false, ...more }))
     if (kind === "orange") {
@@ -255,8 +270,13 @@ const PAPER = ["#ff5fa2", "#ffd23f", "#2ec4b6", "#7a5cff", "#ff7a3d", "#f7f4ee"]
 export class Sparks {
   private bits: Array<{ readonly it: Item; readonly bit: Bit; v: Vec3; left: number; readonly spin: number }> = []
 
+  /** Where light glows by itself, small sparks are enough. */
+  fine = false
+
   add(bit: Bit) {
-    const { clear = 1, color, glow = 1.6, mesh = "ball", p, size } = bit
+    const { clear = 1, color, glow = 1.6, mesh = "ball", p } = bit
+    const size = bit.size * (this.fine && mesh === "ball" && bit.grow === undefined ? 0.6 : 1)
+    bit = { ...bit, size }
     this.bits.push({
       it: item(mesh, { p, s: [size, size, size], c: [...rgb(color), clear], glow, shine: mesh === "cube" ? 0.3 : 0, shadow: false }),
       bit,

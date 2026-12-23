@@ -14,7 +14,10 @@ Live at https://play.oddofrancesco.com, as the Cloudflare Worker `giochi-capodan
 - `src/server/worker.ts` one Durable Object per room, asleep between moves, and one per signed-in person
 - `src/server/auth.ts` signing in with WorkOS, for browsers and for the terminal
 - `src/client/App.ts` the interface, in Effect UI. `ui/rules.ts` is the panel for house rules
-- `src/client/gpu` the renderer: WebGPU, and WebGL2 for phones without it
+- `src/client/gpu` the renderer: WebGPU, and WebGL2 for phones without it. The race and the duel have a second way of
+  being lit (`rich-*.ts`): materials, reflections of the sky, and glow
+- `src/client/models` the 3D models, surfaces and sky of those two games, 3.4 MB fetched only when one of them starts
+- `assets` where they come from. Everything is made by code, in Blender and numpy: `bash assets/make.sh`
 - `src/client/scenes` the tables, the race, the duel, the lobby and the turntable for choosing a style. `faces.ts` gives
   everyone eyes
 - `src/client/motion` what the race and the duel are made of: the gyroscope, the roads, how a kart drives, how a swing is
@@ -95,7 +98,7 @@ script keeps the page working meanwhile. It needs `.cloudflare/live`, a copy of 
 WorkOS. The checks in `test/e2e`: `full.mjs` (a whole game, start to finish, in either language, with any number of phones),
 `rules.mjs` (house rules, languages, accounts), `server.mjs`, `cli.mjs`, `room.mjs`, `skip.mjs`, `draw.mjs`, `follow.mjs`,
 `styles.mjs`, `party.mjs`, `phones.mjs` and `look.mjs`. For the race and the duel, `motion.mjs` tilts and swings real pages,
-and `crowd.mjs` fills a room with 30.
+and `crowd.mjs` fills a room with 30. `home.mjs` goes through every way in from the front page.
 
 ## License
 

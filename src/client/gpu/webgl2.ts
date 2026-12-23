@@ -1,4 +1,5 @@
 import { type Frame, INSTANCE_FLOATS, type Renderer } from "./frame.ts"
+import type { Rich } from "./rich-webgl2.ts"
 import { MESHES, VERTEX_FLOATS } from "./mesh.ts"
 
 // For phones without WebGPU. Same frames, same lighting, loaded only when needed.
@@ -9,7 +10,7 @@ precision highp float; precision highp sampler2DShadow;
 uniform mat4 camera, light; uniform vec4 eye, sun, ground;
 `
 const SPIN = `vec3 turn(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
-layout(location=0) in vec3 pos; layout(location=1) in vec3 nrm; layout(location=2) in vec2 uv; layout(location=3) in float tex;
+layout(location=0) in vec3 pos; layout(location=1) in vec3 nrm; layout(location=2) in vec2 uv; layout(location=3) in vec2 tex;
 layout(location=4) in vec3 p; layout(location=5) in vec3 s; layout(location=6) in vec4 q;
 layout(location=7) in vec4 c; layout(location=8) in vec4 r; layout(location=9) in vec4 k;
 `
@@ -18,7 +19,7 @@ out vec3 world; out vec3 vn; out vec2 vuv; flat out vec4 vc; flat out vec4 vk; o
 void main() {
   world = p + turn(q, pos * s);
   gl_Position = camera * vec4(world, 1.0); gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
-  vn = turn(q, nrm / s); vuv = r.xy + uv * r.zw; vc = c; vk = vec4(k.x * tex, k.yzw);
+  vn = turn(q, nrm / s); vuv = r.xy + uv * r.zw; vc = c; vk = vec4(k.x * tex.x, k.yzw);
   vec4 l = light * vec4(world + normalize(vn) * 0.04, 1.0);
   lit = vec3(l.xy * 0.5 + 0.5, l.z - 0.002);
 }`
@@ -89,11 +90,15 @@ export const create = (
   const vertices = gl.createBuffer()
   gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
   let offset = 0
-  ;[3, 3, 2, 1].forEach((n, i) => {
+  ;[3, 3, 2, 2].forEach((n, i) => {
     gl.enableVertexAttribArray(i)
     gl.vertexAttribPointer(i, n, gl.FLOAT, false, VERTEX_FLOATS * 4, offset)
     offset += n * 4
   })
+  for (const [i, from] of [[10, 40], [11, 44]]) {
+    gl.enableVertexAttribArray(i)
+    gl.vertexAttribPointer(i, 4, gl.UNSIGNED_BYTE, true, VERTEX_FLOATS * 4, from)
+  }
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer())
   const load = () => {
     gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
@@ -124,6 +129,7 @@ export const create = (
   gl.enable(gl.DEPTH_TEST)
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
   let ready = false
+  let rich: Rich | null = null
 
   const run = (batches: Frame["solid"], shadows: boolean) => {
     for (const b of batches) {
@@ -141,6 +147,9 @@ export const create = (
   return {
     kind: "webgl2",
     resize() {},
+    async dress(pictures) {
+      rich ??= (await import("./rich-webgl2.ts")).createRich(gl, program, SHADOW, pictures)
+    },
     meshes: load,
     atlas(source) {
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
@@ -168,6 +177,7 @@ export const create = (
       run(f.solid, true)
       gl.disable(gl.POLYGON_OFFSET_FILL)
 
+      if (f.rich && rich) return rich.draw(f, atlas, canvas.width, canvas.height, run)
       gl.bindFramebuffer(gl.FRAMEBUFFER, null)
       gl.viewport(0, 0, canvas.width, canvas.height)
       gl.clearColor(f.sky[0] ** (1 / 2.2), f.sky[1] ** (1 / 2.2), f.sky[2] ** (1 / 2.2), 1)

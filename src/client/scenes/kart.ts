@@ -1,6 +1,6 @@
 import { words } from "../../shared/i18n.ts"
 import type { KartView, LiveMessage } from "../../shared/protocol.ts"
-import { DRINKS } from "../../shared/style.ts"
+import { DRINKS, PIECES } from "../../shared/style.ts"
 import { item, type Item, type Rect } from "../gpu/frame.ts"
 import { add, clamp, cross, fromAxes, lerp, mix, normalize, qmul, type Quat, rgb, rotX, rotY, rotZ, scale, sub, type Vec3 } from "../gpu/math.ts"
 import { boxAt, charged, climb, type Controls, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, TOP } from "../motion/drive.ts"
@@ -98,6 +98,10 @@ export class KartScene implements Scene {
   private readonly sky: ReadonlyArray<Item>
   private readonly ramp: Rect
   private readonly arrows: readonly [Rect, Rect]
+  /** Ramps and signs, simpler from afar. */
+  private stands: Array<{ readonly it: Item; readonly near: `m:${string}`; readonly reach: number }> = []
+  /** What holds the glowing rails to the road. */
+  private brackets: Array<Item> = []
   private floating: Array<{ readonly it: Item; readonly at: Vec3; readonly seed: number }> = []
   private crowd = new Crowd([])
   private readonly streaks = Array.from({ length: 22 }, (_, i) => ({
@@ -233,23 +237,34 @@ export class KartScene implements Scene {
       b.body.c = [...rgb(hexOf(p.color)), 1]
       dressPiece(b.piece, p.color, p.style)
       // The driver is the same colour as the kart, so it is a little lighter.
-      b.piece.c = [...mix([b.piece.c[0], b.piece.c[1], b.piece.c[2]], [1, 1, 1], 0.28), b.piece.c[3]]
+      b.piece.c = [...mix([b.piece.c[0], b.piece.c[1], b.piece.c[2]], [1, 1, 1], this.stage.rich ? 0.12 : 0.28), b.piece.c[3]]
       b.kind = p.style.piece
       b.drink = DRINKS[p.style.drink % DRINKS.length]
-      for (const f of b.flames) f.c = [...mix(rgb(b.drink), [1, 0.75, 0.3], 0.35), 0.8]
+      if (this.stage.rich) b.piece.mesh = `m:${b.piece.mesh}`
+      for (const f of b.flames) f.c = [...mix(rgb(b.drink), [1, 0.75, 0.3], 0.35), this.stage.rich ? 1 : 0.8]
       b.tag.uv = this.stage.tag(p)
     }
   }
 
+  /** Builds everything again with the detailed models, wherever the race is. */
+  refit() {
+    if (!this.args || !this.game) return
+    this.bodies.clear()
+    this.spills = []
+    this.lay(this.trackN)
+    this.update(this.args)
+  }
+
   private body(id: string): Body {
+    const { rich } = this.stage
     const made: Body = {
-      body: item("kart", { shine: 0.9 }),
+      body: item(rich ? "m:kart" : "kart", { shine: 0.9 }),
       chrome: item("chrome", { c: [...rgb("#e9e6dd"), 1], shine: 1.2 }),
-      tyres: WHEELS.map(() => item("tyre", { c: [...rgb("#1b1c22"), 1], shine: 0.25 })),
+      tyres: WHEELS.map(() => item(rich ? "m:wheel" : "tyre", { c: [...rgb("#1b1c22"), 1], shine: 0.25 })),
       rims: WHEELS.map(() => item("rim", { c: [...rgb("#f4efe2"), 1], shine: 0.9, shadow: false })),
       piece: item("piece0"),
       eyes: new Eyes(this.bodies.size),
-      flames: [0, 1].map(() => item("flame", { glow: 1.8, shine: 0, shadow: false, hidden: true })),
+      flames: [0, 1].map(() => item(rich ? "m:flame" : "flame", { glow: rich ? 1 : 1.8, shine: 0, shadow: false, hidden: true })),
       bubble: item("ball", { c: [0.55, 0.85, 1, 0.16], shine: 0.5, glow: 0.2, shadow: false, hidden: true }),
       tag: item("quad", { s: [2.3, 1, 0.45], c: [0, 0, 0, 0], glow: 0.5, shine: 0, shadow: false }),
       drink: "#ffffff",
@@ -264,6 +279,7 @@ export class KartScene implements Scene {
       high: 0,
       spat: 0
     }
+    made.eyes.rich = rich
     this.bodies.set(id, made)
     return made
   }
@@ -271,34 +287,50 @@ export class KartScene implements Scene {
   /** Builds the road and everything beside it. */
   private lay(n: number) {
     this.trackN = n
+    this.sparks.fine = this.stage.rich
     const track = this.track = trackOf(n)
     this.stage.shapes([roadShape(track), railShape(track), starsShape(700, 420)])
     const flat = (s: number, x: number, long: number, wide: number, uv: Rect, glow: number, y = 0.03) => {
       const spot = spotAt(track, s)
       return item("quad", { p: place(spot, x, y), s: [wide, 1, long], q: fromAxes(spot.r, spot.u, scale(spot.t, -1)), c: [0, 0, 0, 0], uv, glow, shine: 0, shadow: false })
     }
+    const { rich } = this.stage
     const gate = spotAt(track, 0)
     const turn = fromAxes(gate.r, gate.u, scale(gate.t, -1))
     this.fixed = [
       item("own0", { c: [...rgb("#22232c"), 1], uv: this.road, shine: 0.25 }),
-      item("own1", { c: [...rgb("#e8654f"), 1], glow: 0.9, shine: 0.4, shadow: false }),
+      item("own1", { c: [...rgb(rich ? "#f04a2e" : "#e8654f"), 1], glow: rich ? 0.55 : 0.9, shine: 0.4, shadow: false }),
       stars("own2"),
-      ...this.sky,
-      ...planetItems(track.planets),
+      ...(rich ? [] : this.sky),
+      ...planetItems(track.planets, rich),
       ...track.pads.map(([s, x]) => flat(s + 1.5, x, 3.4, 3.2, this.pad, 1.1)),
       flat(0, 0, 2.4, HALF * 2, this.line, 0.35),
-      ...[-1, 1].map((side) => item("rod", { p: place(gate, side * (HALF + 0.5), -0.6), s: [0.42, 6.2, 0.42], q: turn, c: [...rgb("#f7f4ee"), 1], glow: 0.25 })),
-      item("cube", { p: place(gate, 0, 5.1), s: [HALF * 2 + 1.6, 1, 0.3], q: turn, c: [...rgb("#e8654f"), 1], glow: 0.35 }),
+      ...(rich ? [item("m:gate", { p: gate.p, q: turn, c: [...rgb("#e8654f"), 1], shine: 0.7 })] : []),
+      ...(rich ? [] : [-1, 1]).map((side) => item("rod", { p: place(gate, side * (HALF + 0.5), -0.6), s: [0.42, 6.2, 0.42], q: turn, c: [...rgb("#f7f4ee"), 1], glow: 0.25 })),
+      item("cube", { p: place(gate, 0, 5.1), s: [HALF * 2 + 1.6, 1, 0.3], q: turn, c: [...rgb("#e8654f"), 1], glow: 0.35, hidden: rich }),
       item("quad", { p: place(gate, 0, 5.1), s: [HALF * 2, 1, 0.7], q: qmul(turn, rotX(Math.PI / 2)), c: [0, 0, 0, 0], uv: this.line, glow: 0.6, shine: 0, shadow: false })
     ]
     // The checks sit just in front of the beam, on the side people come from.
-    this.fixed[this.fixed.length - 1].p = add(place(gate, 0, 5.1), scale(gate.t, -0.17))
+    this.fixed[this.fixed.length - 1].p = add(place(gate, 0, 5.1), scale(gate.t, rich ? -0.2 : -0.17))
+    // People on the podium look at the other side of it.
+    const checks = this.fixed[this.fixed.length - 1]
+    if (rich) this.fixed.push({ ...checks, p: add(place(gate, 0, 5.1), scale(gate.t, 0.2)), q: qmul(turn, qmul(rotY(Math.PI), rotX(Math.PI / 2))) })
     this.scenery(track)
+    this.brackets = []
+    for (let i = 0; rich && i < track.spots.length; i += 4) {
+      const spot = track.spots[i]
+      const back = scale(spot.t, -1)
+      for (const side of [-1, 1]) {
+        // The same thing on both sides, turned around so that its foot is always under the road.
+        const q = side === 1 ? fromAxes(spot.r, spot.u, back) : fromAxes(scale(spot.r, -1), spot.u, spot.t)
+        this.brackets.push(item("m:bracket.far", { p: place(spot, side * (HALF + 0.05), 0.32), q, c: [1, 1, 1, 1], shine: 0.7, shadow: false }))
+      }
+    }
     this.boxes = track.boxes.flatMap((s) => {
       const spot = spotAt(track, s)
       return LANES.map((x) => ({
-        glass: item("cube", { s: [1.15, 1.15, 1.15], c: [...rgb("#bfe6ff"), 0.42], shine: 1.5, glow: 0.25, shadow: false }),
-        drop: item("ball", { s: [0.5, 0.5, 0.5], c: [...rgb("#ffb03a"), 1], glow: 1.1, shadow: false }),
+        glass: item(rich ? "m:ice" : "cube", { s: [1.15, 1.15, 1.15], c: rich ? [1, 1, 1, 0.3] : [...rgb("#bfe6ff"), 0.42], shine: rich ? 0.7 : 1.5, glow: rich ? 0 : 0.25, shadow: false }),
+        drop: item(rich ? "m:cap" : "ball", { s: rich ? [0.66, 0.66, 0.66] : [0.5, 0.5, 0.5], c: [...rgb("#ffb03a"), 1], shine: rich ? 3 : 0.25, glow: rich ? 0.45 : 1.1, shadow: false }),
         spot,
         x,
         gone: 0
@@ -308,11 +340,17 @@ export class KartScene implements Scene {
 
   /** Ramps, arrows before the bends, lights to drive through, paper umbrellas and people who came to watch. */
   private scenery(track: Track) {
+    const { rich } = this.stage
+    this.stands = []
     const basis = (spot: Spot) => fromAxes(spot.r, spot.u, scale(spot.t, -1))
     for (const s of track.ramps) {
       const spot = spotAt(track, s - RAMP.long / 2)
       const tilt = Math.atan2(RAMP.high, RAMP.long)
       const q = qmul(basis(spot), rotX(tilt))
+      if (rich) {
+        this.stands.push({ it: item("m:ramp", { p: spot.p, q: basis(spot), shine: 0.7 }), near: "m:ramp", reach: 32 })
+        continue
+      }
       this.fixed.push(
         item("cube", { p: place(spot, 0, RAMP.high / 2 - 0.12), s: [RAMP.half * 2, 0.2, RAMP.long * 1.03], q, c: [...rgb("#a4662f"), 1], shine: 0.2 }),
         item("quad", { p: place(spot, 0, RAMP.high / 2 - 0.01), s: [RAMP.half * 2, 1, RAMP.long], q, c: [...rgb("#c98b4e"), 1], uv: this.ramp, glow: 0.3, shine: 0.1, shadow: false })
@@ -329,11 +367,21 @@ export class KartScene implements Scene {
     for (let i = 0; i < spots.length; i += 4) {
       const s = i * step
       const spot = spots[i]
-      if (Math.abs(spot.k) < 1 / 52 || s - last < 26 || s < 14) continue
+      if (Math.abs(spot.k) < 1 / 52 || s - last < 26 || s < 34) continue
       last = s
       const side = -Math.sign(spot.k)
       const p = place(spot, side * (HALF + 1.7), 1.7)
-      const q = qmul(basis(spot), qmul(rotY(side * -0.35), rotX(Math.PI / 2)))
+      const stand = qmul(basis(spot), rotY(side * -0.35))
+      const q = qmul(stand, rotX(Math.PI / 2))
+      if (rich) {
+        const high = add(p, scale(spot.u, 0.95))
+        this.stands.push({ it: item("m:sign", { p: high, q: stand, shine: 0.7, shadow: false }), near: "m:sign", reach: 22 })
+        const face = turnBy(stand, [0, 0, 0.075])
+        this.fixed.push(
+          item("quad", { p: add(high, face), s: [2.45, 1, 1.45], q, c: [...rgb("#1b1836"), 1], uv: this.arrows[spot.k > 0 ? 1 : 0], glow: 1, shine: 0, shadow: false })
+        )
+        continue
+      }
       this.fixed.push(
         item("quad", { p, s: [2.6, 1, 1.6], q, c: [...rgb("#1b1836"), 1], uv: this.arrows[spot.k > 0 ? 1 : 0], glow: 0.9, shine: 0, shadow: false }),
         item("rod", { p: place(spot, side * (HALF + 1.7), -0.6), s: [0.16, 1.7, 0.16], q: basis(spot), c: [...rgb("#f7f4ee"), 1], shadow: false })
@@ -344,6 +392,7 @@ export class KartScene implements Scene {
       const spot = spotAt(track, k * length)
       const c = rgb(["#2ec4b6", "#ff5fa2", "#ffd23f"][i])
       const q = basis(spot)
+      if (rich) return void this.fixed.push(item("m:hoop", { p: spot.p, q, c: [...c, 1], glow: 0.5, shine: 0.7, shadow: false }))
       const bar = (x: number, y: number, long: number, turn: number) =>
         this.fixed.push(item("rod", { p: place(spot, x, y), s: [0.3, long, 0.3], q: qmul(q, rotZ(turn)), c: [...c, 1], glow: 1.5, shadow: false }))
       bar(-HALF - 0.7, -0.4, 4.4, 0)
@@ -362,7 +411,7 @@ export class KartScene implements Scene {
       if (spots.some((o) => Math.hypot(...sub(o.p, at)) < HALF + 3.2)) continue
       const color = ["#ff5fa2", "#2ec4b6", "#ffd23f", "#7a5cff", "#ff7a3d"][i % 5]
       const size = 1.7 + (i * 0.53 % 1) * 1.5
-      this.floating.push({ at, seed: i, it: item("umbrella", { s: [size, size, size], c: [...rgb(color), 1], shine: 0.35, glow: 0.3, shadow: false }) })
+      this.floating.push({ at, seed: i, it: item(rich ? "m:umbrella" : "umbrella", { s: [size, size, size], c: [...rgb(color), 1], shine: 0.35, glow: rich ? 0.12 : 0.3, shadow: false }) })
     }
     this.crowd = new Crowd([-1, 1].flatMap((side) =>
       [-9, -5.5, -2, 5, 8.5, 12].map((s, i) => {
@@ -372,7 +421,7 @@ export class KartScene implements Scene {
         const ahead_ = normalize(sub(f, scale(spot.u, f[0] * spot.u[0] + f[1] * spot.u[1] + f[2] * spot.u[2])))
         return { at: place(spot, side * (HALF + 2.1 + (i % 2) * 1.2), 0.1 + (i % 2) * 0.6), q: fromAxes(cross(ahead_, spot.u), spot.u, scale(ahead_, -1)) }
       })
-    ))
+    ), 1.5, rich)
   }
 
   // ---------- what the others say ----------
@@ -429,7 +478,7 @@ export class KartScene implements Scene {
     if (!from || !target) return
     play.pop()
     const far = Math.max(4, target.s - from.s)
-    this.corks.push({ by, to, from: from.s, side: from.x, k: 0, time: clamp(far / 55, 0.55, 1.9), it: item("disc", { s: [0.42, 0.62, 0.42], c: [...rgb("#d9a86c"), 1], glow: 0.35 }) })
+    this.corks.push({ by, to, from: from.s, side: from.x, k: 0, time: clamp(far / 55, 0.55, 1.9), it: item(this.stage.rich ? "m:pop" : "disc", { s: this.stage.rich ? [0.95, 0.95, 0.95] : [0.42, 0.62, 0.42], c: [...rgb("#d9a86c"), 1], glow: this.stage.rich ? 0 : 0.35 }) })
   }
 
   private pour(id: string, by: string, s: number, x: number) {
@@ -441,7 +490,7 @@ export class KartScene implements Scene {
       s,
       x,
       at: performance.now(),
-      it: item("disc", { p: place(spot, x, 0.02), s: [2.3, 0.05, 1.9], q: fromAxes(spot.r, spot.u, scale(spot.t, -1)), c: [...rgb("#7a2cc4"), 1], shine: 1.6, glow: 0.5, shadow: false })
+      it: item(this.stage.rich ? "m:puddle" : "disc", { p: place(spot, x, 0.02), s: this.stage.rich ? [1, 1, 1] : [2.3, 0.05, 1.9], q: fromAxes(spot.r, spot.u, scale(spot.t, -1)), c: [...rgb("#8a35d8"), 1], shine: 1.6, glow: this.stage.rich ? 0.12 : 0.5, shadow: false })
     })
     if (this.spills.length > 24) this.spills.shift()
   }
@@ -611,7 +660,7 @@ export class KartScene implements Scene {
       this.crowd.cheer(0.8)
     }
     this.jolt = Math.max(0, this.jolt - dt)
-    this.crowd.step(dt, this.clock)
+    this.crowd.step(dt, this.clock, this.eye, this.stage.detail)
     this.sparks.step(dt)
     this.dress(g, track, dt)
     this.write(now)
@@ -921,6 +970,11 @@ export class KartScene implements Scene {
     if (!args || !g || !track) return []
     const now = performance.now()
     const out = [...this.fixed]
+    for (const { it, near, reach } of this.stands) {
+      const away = this.away(it.p)
+      it.mesh = away > reach ? `${near}.far` : near
+      if (away < 190) out.push(it)
+    }
     if (g.items) {
       const spin = rotY(this.clock * 1.4)
       for (const { drop, glass, gone, spot, x } of this.boxes) {
@@ -928,18 +982,38 @@ export class KartScene implements Scene {
         const q = qmul(fromAxes(spot.r, spot.u, scale(spot.t, -1)), qmul(spin, rotZ(0.5)))
         glass.p = drop.p = place(spot, x, 1.05 + Math.sin(this.clock * 2.4 + x) * 0.12)
         glass.q = q
+        if (!this.stage.rich) {
+          out.push(drop, glass)
+          continue
+        }
+        const away = Math.hypot(...sub(glass.p, this.eye))
+        glass.mesh = away > 30 ? "m:ice.far" : "m:ice"
+        drop.mesh = away > 22 ? "m:cap.far" : "m:cap"
+        // The cap stands up and turns, like a coin, so its picture is seen.
+        drop.q = qmul(fromAxes(spot.r, spot.u, scale(spot.t, -1)), qmul(rotY(this.clock * 2.2 + x), rotX(Math.PI / 2)))
         out.push(drop, glass)
       }
-      for (const s of this.spills) out.push(s.it)
+      for (const { it } of this.spills) {
+        if (this.stage.rich) it.mesh = this.away(it.p) > this.stage.detail ? "m:puddle.far" : "m:puddle"
+        out.push(it)
+      }
     }
     for (const { at, it, seed } of this.floating) {
       it.p = add(at, scale([0, 1, 0], Math.sin(this.clock * 0.8 + seed) * 0.5))
       it.q = qmul(rotZ(Math.sin(this.clock * 0.5 + seed) * 0.3), rotY(this.clock * 0.5 + seed))
+      if (this.stage.rich) it.mesh = Math.hypot(...sub(at, this.eye)) > 34 ? "m:umbrella.far" : "m:umbrella"
       out.push(it)
+    }
+    for (const b of this.brackets) {
+      const away = sub(b.p, this.eye)
+      if (Math.hypot(...away) < 70 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] > 0) out.push(b)
     }
     out.push(...this.crowd.items)
     if (g.phase === "over") out.push(...this.podium(g, track))
     else {
+      // However many there are, only the nearest few have every part.
+      const distances = [...this.bodies.values()].map((b) => Math.hypot(...sub(b.body.p, this.eye))).sort((a, b) => a - b)
+      const closest = distances[Math.min(distances.length, this.stage.detail > 10 ? 3 : this.stage.detail > 6 ? 2 : 1) - 1] ?? 0
       for (const id of g.order) {
         const b = this.bodies.get(id)
         if (!b || !this.at(id)) continue
@@ -948,7 +1022,16 @@ export class KartScene implements Scene {
         const far = Math.hypot(...away)
         if (far > 12 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] < 0) continue
         out.push(b.body, ...b.tyres, b.piece, ...b.flames)
-        if (far < 60) out.push(b.chrome, ...b.rims, b.bubble, b.tag)
+        if (this.stage.rich) {
+          // Up close every screw is there. A few lengths away nobody can tell.
+          const near = far < this.stage.detail && far <= closest
+          b.eyes.far = !near
+          b.body.mesh = near ? "m:kart" : "m:kart.far"
+          for (const t of b.tyres) t.mesh = near ? "m:wheel" : "m:wheel.far"
+          const piece = `m:piece${b.kind % PIECES}` as const
+          b.piece.mesh = near ? piece : `${piece}.far`
+          if (far < 60) out.push(b.bubble, b.tag)
+        } else if (far < 60) out.push(b.chrome, ...b.rims, b.bubble, b.tag)
         if (far < 38) out.push(...b.eyes.items)
       }
     }
@@ -958,11 +1041,15 @@ export class KartScene implements Scene {
       if (!target) continue
       const spot = spotAt(track, lerp(c.from + 1, target.s, c.k))
       c.it.p = place(spot, lerp(c.side, target.x, c.k), 0.8 + Math.sin(c.k * Math.PI) * 1.3)
-      c.it.q = qmul(fromAxes(spot.r, spot.u, scale(spot.t, -1)), rotX(this.clock * 16))
+      c.it.q = qmul(fromAxes(spot.r, spot.u, scale(spot.t, -1)), this.stage.rich ? qmul(rotX(Math.sin(this.clock * 9) * 0.25), rotZ(this.clock * 13)) : rotX(this.clock * 16))
       out.push(c.it)
     }
     out.push(...this.sparks.items)
     return out
+  }
+
+  private away(p: Vec3) {
+    return Math.hypot(...sub(p, this.eye))
   }
 
   /** Poses every kart: wheels, lean, bounce, driver. */
@@ -1018,6 +1105,12 @@ export class KartScene implements Scene {
         tyre.q = rim.q = turn
         tyre.s = [i < 2 ? 0.32 : 0.4, size, size]
         rim.s = [i < 2 ? 0.33 : 0.41, size * 0.84, size * 0.84]
+        if (this.stage.rich) {
+          // One wheel for both sides, its good face outwards. Turned around, it rolls the other way.
+          const left = x < 0
+          tyre.s = [size, size, size]
+          tyre.q = qmul(flip > 0 ? tilt : q, qmul(rotY(steer + (left ? Math.PI : 0)), rotX(left ? b.rolled : -b.rolled)))
+        }
       })
 
       // The driver leans too, a bit more and a bit later, and looks back at whoever is close behind.
@@ -1097,6 +1190,8 @@ export class KartScene implements Scene {
   }
 
   private readonly blocks = [0, 1, 2].map(() => item("cube", { shine: 0.5 }))
+  /** With the models, each step is a pile of bottle caps: three, two and one. */
+  private readonly caps = [3, 2, 1].map((n) => Array.from({ length: n }, () => item("m:cap", { shine: 0.7 })))
   /** The first three, on steps under the gate. */
   private podium(g: KartView, track: Track): ReadonlyArray<Item> {
     const out: Array<Item> = []
@@ -1105,13 +1200,25 @@ export class KartScene implements Scene {
     g.order.slice(0, 3).forEach((id, i) => {
       const b = this.bodies.get(id)
       if (!b) return
-      const x = [0, -2.3, 2.3][i], high = [1.2, 0.75, 0.45][i]
+      const x = [0, -2.3, 2.3][i], high = (this.stage.rich ? [1.38, 0.92, 0.46] : [1.2, 0.75, 0.45])[i]
       const block = this.blocks[i]
       block.c = [...rgb(["#ffc53d", "#d5dbe6", "#d08a54"][i]), 1]
       block.glow = 0.25
       block.q = q
       block.s = [2.1, high, 2.1]
       block.p = place(spot, x, high / 2)
+      if (this.stage.rich) {
+        block.hidden = true
+        this.caps[i].forEach((cap, n) => {
+          cap.c = block.c
+          // Never quite straight, like any pile of caps.
+          cap.p = place(spot, x + Math.sin(n * 2.1 + i) * 0.05, n * 0.46)
+          cap.q = qmul(q, rotY(n * 1.3 + i))
+          cap.s = [2.3, 2.3, 2.3]
+          out.push(cap)
+        })
+        b.piece.mesh = `m:piece${b.kind % PIECES}`
+      }
       const beat = Math.abs(Math.sin(this.clock * (i === 0 ? 5.2 : 4) + i))
       const hop = beat * (i === 0 ? 0.55 : 0.18)
       const squash = 1 - Math.max(0, 0.16 - beat) * 1.1

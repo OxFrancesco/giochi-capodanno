@@ -1,4 +1,5 @@
 import { type Frame, INSTANCE_FLOATS, type Renderer } from "./frame.ts"
+import type { Rich } from "./rich-webgpu.ts"
 import { MESHES, VERTEX_FLOATS } from "./mesh.ts"
 
 const SHADOW = 2048
@@ -12,7 +13,7 @@ struct Scene { camera: mat4x4f, light: mat4x4f, eye: vec4f, sun: vec4f, ground: 
 @group(1) @binding(3) var compare: sampler_comparison;
 
 struct In {
-  @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @location(3) tex: f32,
+  @location(0) pos: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @location(3) tex: vec2f,
   @location(4) p: vec3f, @location(5) s: vec3f, @location(6) q: vec4f,
   @location(7) c: vec4f, @location(8) r: vec4f, @location(9) k: vec4f,
 }
@@ -33,7 +34,7 @@ fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz
   o.nrm = turn(i.q, i.nrm / i.s);
   o.uv = i.r.xy + i.uv * i.r.zw;
   o.c = i.c;
-  o.k = vec4f(i.k.x * i.tex, i.k.yzw);
+  o.k = vec4f(i.k.x * i.tex.x, i.k.yzw);
   let l = scene.light * vec4f(o.world + normalize(o.nrm) * 0.03, 1.0);
   o.lit = vec3f(l.x * 0.5 + 0.5, 0.5 - l.y * 0.5, l.z - 0.0012);
   return o;
@@ -123,7 +124,14 @@ export const create = async (
     })
   }
   const buffers: Array<GPUVertexBufferLayout> = [
-    { arrayStride: VERTEX_FLOATS * 4, attributes: attributes(0, [3, 3, 2, 1]) },
+    {
+      arrayStride: VERTEX_FLOATS * 4,
+      attributes: [
+        ...attributes(0, [3, 3, 2, 2]),
+        { shaderLocation: 10, offset: 40, format: "unorm8x4" },
+        { shaderLocation: 11, offset: 44, format: "unorm8x4" }
+      ]
+    },
     { arrayStride: INSTANCE_FLOATS * 4, stepMode: "instance", attributes: attributes(4, [3, 3, 4, 4, 4, 4]) }
   ]
   const layout = device.createPipelineLayout({ bindGroupLayouts: [sceneLayout, lookLayout] })
@@ -183,11 +191,15 @@ export const create = async (
   let atlas: GPUTexture | null = null
   let color: GPUTexture | null = null
   let depth: GPUTexture | null = null
+  let rich: Rich | null = null
   const uniforms = new Float32Array(44)
   uniforms.set(ground, 40)
 
   return {
     kind: "webgpu",
+    async dress(pictures) {
+      rich ??= await (await import("./rich-webgpu.ts")).createRich({ device, format, buffers, shadow: SHADOW, shade: shadeView, smooth, compare }, pictures)
+    },
     meshes() {
       vertices.destroy()
       indices.destroy()
@@ -276,11 +288,14 @@ export const create = async (
       run(dark, f.solid, true)
       dark.end()
       const [r, g, b] = f.sky.map((v) => v ** (1 / 2.2))
+      const screen = context.getCurrentTexture().createView()
+      const fancy = f.rich && rich && atlas ? rich : null
+      const aside = fancy ? fancy.begin(f, atlas!, color.width, color.height) : null
       const main = encoder.beginRenderPass({
         colorAttachments: [{
           view: color.createView(),
-          resolveTarget: context.getCurrentTexture().createView(),
-          clearValue: { r, g, b, a: 1 },
+          resolveTarget: aside ?? screen,
+          clearValue: { r, g, b, a: fancy ? 0 : 1 },
           loadOp: "clear",
           storeOp: "discard"
         }],
@@ -291,13 +306,16 @@ export const create = async (
           depthStoreOp: "discard"
         }
       })
-      main.setPipeline(solid)
+      main.setPipeline(fancy ? fancy.solid : solid)
       bind(main)
-      main.setBindGroup(1, look)
+      if (fancy) fancy.bind(main)
+      else main.setBindGroup(1, look)
       run(main, f.solid, false)
-      main.setPipeline(glass)
+      fancy?.sky(main)
+      main.setPipeline(fancy ? fancy.glass : glass)
       run(main, f.glass, false)
       main.end()
+      if (aside) fancy!.finish(encoder, screen)
       device.queue.submit([encoder.finish()])
     },
     destroy() {

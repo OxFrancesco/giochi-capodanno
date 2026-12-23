@@ -29,7 +29,8 @@ import {
   sub,
   type Vec3
 } from "../gpu/math.ts"
-import { ownMeshes } from "../gpu/mesh.ts"
+import { addModels, ownMeshes } from "../gpu/mesh.ts"
+import type { Party } from "../models/load.ts"
 import type { Shape } from "../gpu/pieces.ts"
 import { BattleScene } from "./battle.ts"
 import { BladesScene } from "./blades.ts"
@@ -118,6 +119,8 @@ export interface Scene {
   film?(args: StageArgs, seconds: number, aspect: number): Film
   /** Fingers, when they do more than tap. Positions go from 0 to 1. */
   touch?(kind: "down" | "move" | "up", id: number, x: number, y: number): void
+  /** The detailed models arrived: use them from now on. */
+  refit?(): void
   close?(): void
 }
 
@@ -167,10 +170,13 @@ export class Stage {
   private focus = ""
   private jump = true
   private view = new Float32Array(16)
-  private own = false
+  private own: ReadonlyArray<Shape> = []
   /** Picture sizes to try, from sharp to fast, and how long the last pictures took. */
   private sharp = 0
   private slow = { since: 0, count: 0 }
+  private party: Party | null = null
+  /** Whether the scene may use the models of the workshop, named `m:...`. */
+  rich = false
   readonly calm = matchMedia("(prefers-reduced-motion: reduce)").matches
 
   constructor(readonly canvas: HTMLCanvasElement, args: StageArgs, readonly emit: (event: StageEvent) => void) {
@@ -223,6 +229,8 @@ export class Stage {
     }
     renderer ??= (await import("../gpu/webgl2.ts")).create(this.canvas, ground, again)
     if (this.closed) return renderer?.destroy()
+    // A phone that lost its GPU has to be given everything again.
+    if (renderer && this.party) await renderer.dress(this.party.pictures)
     this.renderer = renderer
     this.canvas.dataset.gpu = renderer?.kind ?? "none"
     this.atlas.dirty = true
@@ -244,7 +252,7 @@ export class Stage {
       this.dice = null
       this.jump = this.scene === null || this.scene.film !== undefined
       this.scene?.close?.()
-      if (this.own) this.shapes([])
+      if (this.own.length > 0) this.shapes([])
       this.scene = args.styling
         ? new StyleScene(this)
         : editing
@@ -262,6 +270,7 @@ export class Stage {
         : new BattleScene(this)
     }
     if (first) this.resize()
+    if (first && this.scene!.film) void this.furnish()
     this.scene!.update(args, first)
     const focus = this.scene!.focus(args)
     if (focus !== this.focus) {
@@ -280,6 +289,24 @@ export class Stage {
     this.renderer?.destroy()
   }
 
+  /** Brings in the detailed models and their light. The scene is already playing, and changes clothes when they are here. */
+  private async furnish() {
+    if (this.party) return
+    const party = await (await import("../models/load.ts")).loadParty()
+    if (!party || this.closed || this.party) return
+    addModels(party.models)
+    try {
+      await this.renderer?.dress(party.pictures)
+    } catch (error) {
+      return console.warn("This phone keeps the simple look", error)
+    }
+    this.party = party
+    this.rich = true
+    this.canvas.dataset.rich = "1"
+    this.shapes(this.own)
+    this.scene?.refit?.()
+  }
+
   // ---------- helpers for the scenes ----------
 
   /** The name tag of a player, drawn again only when that colour gets another name. */
@@ -291,9 +318,14 @@ export class Stage {
     return rect
   }
 
+  /** How far away things keep all their parts, in lengths of road. Slow phones see less of them. */
+  get detail() {
+    return this.sharp === 0 ? 13 : this.sharp === 1 ? 9 : 5
+  }
+
   /** Gives the scene shapes of its own, as `own0`, `own1` and `own2`. They go away with it. */
   shapes(own: ReadonlyArray<Shape>) {
-    this.own = own.length > 0
+    this.own = own
     ownMeshes(own)
     this.renderer?.meshes()
   }
@@ -405,6 +437,7 @@ export class Stage {
     if (slow.count === 0) slow.since = now
     if (++slow.count < 45) return
     const each = (now - slow.since) / (slow.count - 1)
+    this.canvas.dataset.triangles = String(frame.triangles)
     slow.count = 0
     // A page that was hidden for a while isn't a slow phone.
     if (each < 23 || each > 400 || this.sharp >= SHARP.length - 1) return
@@ -430,6 +463,8 @@ export class Stage {
     frame.light = light
     frame.sun = sun
     frame.sky = rgb(this.scene?.film ? SPACE : BACKGROUND)
+    frame.rich = this.rich && this.scene?.film !== undefined
+    frame.bloom = this.sharp < 3
     frame.eye = eye
     if (this.atlas.dirty) {
       this.renderer.atlas(this.atlas.canvas)

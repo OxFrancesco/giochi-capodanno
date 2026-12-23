@@ -44,8 +44,9 @@ for (let i = 0; i < n; i++) {
   page.on("console", (m) => m.type() === "error" && problems.push(`${NAMES[i]}: ${m.text().slice(0, 300)}`))
   await page.goto(code === null ? base : `${base}/${code}`)
   // Right after an update the page may need a few tries before every file is there.
+  if (code === null) await page.getByRole("button", { name: w.create, exact: true }).click({ timeout: 60_000 })
   await page.getByLabel(w.yourName).fill(NAMES[i], { timeout: 60_000 })
-  await page.getByRole("button", { name: code === null ? w.create : w.enter, exact: true }).click()
+  await page.getByRole("button", { name: w.enter, exact: true }).click()
   await page.locator(".code").waitFor()
   code ??= (await page.locator(".code").innerText()).trim()
   // Everyone makes it their own.

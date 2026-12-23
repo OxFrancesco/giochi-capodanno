@@ -1,15 +1,29 @@
 import { add, clamp, cross, dot, normalize, sub, type Vec3 } from "./math.ts"
 import { kartParts, pieces, type Shape } from "./pieces.ts"
 
-/** position 3, normal 3, uv 2, textured 1 */
-export const VERTEX_FLOATS = 9
+/** What a shape is written with: position 3, normal 3, uv 2, textured 1. */
+const SHAPE_FLOATS = 9
+/** What the GPU gets: the same, then which surface picture, a colour and a material, each of the last two four bytes. */
+export const VERTEX_FLOATS = 12
+/** A shape without materials of its own is all in the item's colour, as shiny as the item says. */
+const PLAIN = [0xffffffff, 0xff0000ff] as const
+
+/** A model from the workshop (see assets/), already as the GPU wants it. */
+export interface Model {
+  readonly vertices: Float32Array<ArrayBuffer>
+  readonly indices: Uint32Array<ArrayBuffer>
+}
+const models = new Map<string, Model>()
+export const addModels = (all: ReadonlyMap<string, Model>) => {
+  for (const [name, model] of all) models.set(`m:${name}`, model)
+}
 
 /** The shapes every phone has, and the few a scene builds for itself, such as a road. */
-export type MeshId = keyof typeof SHAPES | "own0" | "own1" | "own2"
+export type MeshId = keyof typeof SHAPES | "own0" | "own1" | "own2" | `m:${string}`
 
 const push = (s: Shape, p: Vec3, n: Vec3, u: number, v: number, tex: number) => {
   s.v.push(...p, ...n, u, v, tex)
-  return s.v.length / VERTEX_FLOATS - 1
+  return s.v.length / SHAPE_FLOATS - 1
 }
 
 /** The value on each face of a die, in the order the faces are built. */
@@ -37,7 +51,7 @@ const box = (w: number, h: number, d: number, r: number, seg: number, tex: "top"
     const a = along(f.u), b = along(f.v), c = along(f.n)
     const us = line(a), vs = line(b)
     const textured = tex === "die" || (tex === "top" && f.n[1] === 1)
-    const first = s.v.length / VERTEX_FLOATS
+    const first = s.v.length / SHAPE_FLOATS
     for (const v of vs) {
       for (const u of us) {
         const p: Vec3 = [0, 1, 2].map((k) => f.n[k] * c + f.u[k] * u + f.v[k] * v) as Vec3
@@ -105,7 +119,7 @@ const card = (w: number, h: number, d: number, r: number): Shape => {
       s.i.push(center, ...(side === 1 ? [b, a] : [a, b]))
     })
   }
-  const first = s.v.length / VERTEX_FLOATS
+  const first = s.v.length / SHAPE_FLOATS
   for (const [x, z, t] of ring) for (const y of [-h / 2, h / 2]) push(s, [x, y, z], [Math.cos(t), 0, Math.sin(t)], 0, 0, 0)
   ring.forEach((_, i) => {
     const a = first + i * 2, b = first + ((i + 1) % ring.length) * 2
@@ -171,23 +185,50 @@ type Meshes = {
   readonly at: Record<MeshId, { first: number; count: number }>
 }
 const gather = (shapes: Readonly<Record<string, Shape>>): Meshes => {
-  const vertices: Array<number> = []
-  const indices: Array<number> = []
+  const all = Object.entries(shapes)
+  let corners = 0, triangles = 0
+  for (const [, s] of all) {
+    corners += s.v.length / SHAPE_FLOATS
+    triangles += s.i.length
+  }
+  for (const m of models.values()) {
+    corners += m.vertices.length / VERTEX_FLOATS
+    triangles += m.indices.length
+  }
+  const vertices = new Float32Array(corners * VERTEX_FLOATS)
+  const bytes = new Uint32Array(vertices.buffer)
+  const indices = new Uint32Array(triangles)
+  let corner = 0, index = 0
   const at = {} as Record<MeshId, { first: number; count: number }>
-  for (const [id, s] of Object.entries(shapes) as Array<[MeshId, Shape]>) {
-    const base = vertices.length / VERTEX_FLOATS
-    at[id] = { first: indices.length, count: s.i.length }
-    for (const x of s.v) vertices.push(x)
+  for (const [id, s] of all as Array<[MeshId, Shape]>) {
+    const base = corner
+    at[id] = { first: index, count: s.i.length }
+    for (let k = 0; k < s.v.length; k += SHAPE_FLOATS) {
+      const o = corner++ * VERTEX_FLOATS
+      for (let j = 0; j < SHAPE_FLOATS; j++) vertices[o + j] = s.v[k + j]
+      vertices[o + 9] = s.layer ?? 0
+      bytes[o + 10] = PLAIN[0]
+      bytes[o + 11] = PLAIN[1]
+    }
     // Every triangle winds the way its normals point, so back faces can be skipped.
     const read = (i: number, from: number): Vec3 => [s.v[i * 9 + from], s.v[i * 9 + from + 1], s.v[i * 9 + from + 2]]
     for (let t = 0; t < s.i.length; t += 3) {
       const [a, b, c] = [s.i[t], s.i[t + 1], s.i[t + 2]]
       const face = cross(sub(read(b, 0), read(a, 0)), sub(read(c, 0), read(a, 0)))
       const out = dot(face, add(add(read(a, 3), read(b, 3)), read(c, 3))) >= 0
-      indices.push(a + base, (out ? b : c) + base, (out ? c : b) + base)
+      indices[index++] = a + base
+      indices[index++] = (out ? b : c) + base
+      indices[index++] = (out ? c : b) + base
     }
   }
-  return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices), at }
+  for (const [id, m] of models) {
+    at[id as MeshId] = { first: index, count: m.indices.length }
+    // Copied as bytes: reading packed colours as numbers could change them.
+    bytes.set(new Uint32Array(m.vertices.buffer, m.vertices.byteOffset, m.vertices.length), corner * VERTEX_FLOATS)
+    for (const i of m.indices) indices[index++] = i + corner
+    corner += m.vertices.length / VERTEX_FLOATS
+  }
+  return { vertices, indices, at }
 }
 export let MESHES = gather(SHAPES)
 

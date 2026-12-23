@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { boxAt, drive, type Kart, luck, newKart } from "../src/client/motion/drive.ts"
+import { type Model, VERTEX_FLOATS } from "../src/client/gpu/mesh.ts"
+import { readModels } from "../src/client/models/read.ts"
 import { TUNES } from "../src/client/motion/music.ts"
 import { bladeOf, facing, fromAngles, heading, turned, wheel, back } from "../src/client/motion/sensors.ts"
 import { stops, Swings } from "../src/client/motion/swing.ts"
@@ -9,6 +11,7 @@ import type * as Blades from "../src/game/blades.ts"
 import type * as Kart_ from "../src/game/kart.ts"
 import { begin, playBack, type Step, take, winners } from "../src/game/replay.ts"
 import * as Rooms from "../src/game/room.ts"
+import { PIECES } from "../src/shared/style.ts"
 import { cleanMods, isOriginal, Mods, ORIGINAL, TRACKS } from "../src/shared/mods.ts"
 import { type Action, cleanLive, DUEL_LASTS, GONE_AFTER, RACE_CLOSES } from "../src/shared/protocol.ts"
 import { Schema } from "effect"
@@ -340,6 +343,44 @@ describe("the music", () => {
       for (let bar = 0; bar < t.bars; bar++) expect(t.bass[bar * 16]).not.toBeNull()
     })
   }
+})
+
+describe("the models", async () => {
+  const folder = `${import.meta.dir}/../src/client`
+  const began = performance.now()
+  const models = await readModels(new Response(Bun.file(`${folder}/models/party.bin`)))
+  const took = performance.now() - began
+  test("every model a scene asks for is in the file", async () => {
+    const asked = new Set<string>()
+    for (const file of ["scenes/kart.ts", "scenes/blades.ts", "scenes/faces.ts", "motion/space.ts"]) {
+      for (const [, name] of (await Bun.file(`${folder}/${file}`).text()).matchAll(/["`]m:([a-z]+(?:\.far)?)["`]/g)) asked.add(name)
+    }
+    for (let i = 0; i < PIECES; i++) asked.add(`piece${i}`), asked.add(`piece${i}.far`)
+    for (const name of ["olive", "cherry", "cup.far", "filling.far", "eye.far", "kart.far", "ramp.far", "sign.far"]) asked.add(name)
+    expect(asked.size).toBeGreaterThan(50)
+    for (const name of asked) expect(models.has(name) ? "" : name).toBe("")
+  })
+  test("they are whole: corners in range, and every face lit from its own side", () => {
+    let triangles = 0
+    for (const [name, { indices: t, vertices: v }] of models as ReadonlyMap<string, Model>) {
+      const n = v.length / VERTEX_FLOATS
+      let wrong = 0, area = 0
+      for (let i = 0; i < t.length; i += 3) {
+        const [a, b, c] = [t[i], t[i + 1], t[i + 2]].map((k) => k * VERTEX_FLOATS)
+        expect(Math.max(t[i], t[i + 1], t[i + 2])).toBeLessThan(n)
+        const e = [0, 1, 2].map((k) => v[b + k] - v[a + k]), f = [0, 1, 2].map((k) => v[c + k] - v[a + k])
+        const face = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]]
+        const size = Math.hypot(...face)
+        const facing = [0, 1, 2].reduce((sum, k) => sum + face[k] * (v[a + 3 + k] + v[b + 3 + k] + v[c + 3 + k]), 0)
+        area += size
+        if (facing < 0) wrong += size
+      }
+      // The simplest versions may fold a corner nobody can see.
+      expect(`${name} ${wrong / area < 0.03}`).toBe(`${name} true`)
+      triangles += t.length / 3
+    }
+    console.log(`${models.size} models, ${triangles} triangles, unpacked in ${took.toFixed(0)} ms`)
+  })
 })
 
 describe("what travels between phones", () => {

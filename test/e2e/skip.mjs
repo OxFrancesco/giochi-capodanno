@@ -12,8 +12,9 @@ const check = (what, ok) => {
 const browser = await chromium.launch({ executablePath: "/usr/bin/chromium", args: ["--no-sandbox", "--disable-gpu", "--disable-3d-apis"] })
 const page = await (await browser.newContext({ locale: "it-IT", viewport: { width: 390, height: 844 }, reducedMotion: "reduce" })).newPage()
 await page.goto(base)
-await page.getByLabel("Il tuo nome").fill("Marco")
 await page.getByRole("button", { name: "Crea una stanza" }).click()
+await page.getByLabel("Il tuo nome").fill("Marco")
+await page.getByRole("button", { name: "Entra", exact: true }).click()
 const code = (await page.locator(".code").innerText()).trim()
 let token = null
 const bot = () =>

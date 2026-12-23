@@ -271,45 +271,69 @@ const PlayerPicker = (h: H, snap: Snapshot, ids: ReadonlyArray<string>, picks: R
     })
   )
 
+/** The keyboard opens by itself on the first thing to write. */
+const FocusHere = Mount.make("FocusHere", {}, (element: HTMLElement) => Effect.sync(() => (element.focus(), Component.noop)))
+
+/** One choice at a time: make a room or join one, then only what that needs. A link goes straight to the name. */
 const home = AppDef.fragment((h, model: Model) => {
   const w = words(model.lang)
   const invited = h.props.code !== ""
-  const code = model.code.length === 4
-  return h.form.class("dock").on("submit", Message.SubmittedJoin()).children(
-    h.p.class("lead").children(invited ? w.waitingInRoom(h.props.code) : w.lead),
-    h.label.class("field").children(
-      w.yourName,
-      Input(h, model.name, (name) => Message.UpdatedName({ name })).attrs({
-        name: "name",
-        maxlength: "14",
-        autocomplete: "given-name",
-        autocapitalize: "words",
-        enterkeyhint: "go"
-      })
-    ),
-    invited ? Button(h, { type: "submit", disabled: model.session !== null }).class("full").children(w.enter) : [
-      Button(h, { onPress: Message.PressedCreate(), variant: code ? "secondary" : "default" }).key("create").class("full")
-        .children(w.create),
-      h.div.key("join").class("row").children(
+  const { step } = model
+  const name = (first: boolean) => {
+    const input = Input(h, model.name, (name) => Message.UpdatedName({ name })).attrs({
+      name: "name",
+      maxlength: "14",
+      autocomplete: "given-name",
+      autocapitalize: "words",
+      enterkeyhint: "go"
+    })
+    return h.label.key("name").class("field").children(w.yourName, first ? input.onMount(FocusHere()) : input)
+  }
+  const enter = (disabled = false) =>
+    Button(h, { type: "submit", disabled: disabled || model.session !== null }).key("enter").class("full", "tall").children(w.enter)
+  const back = (title: string) =>
+    h.div.key("title").class("step").children(
+      Button(h, { onPress: Message.ChoseStep({ step: "start" }), variant: "ghost", size: "icon" }).attr("aria-label", w.cancel).children(Icon(h, "back")),
+      h.h2(title)
+    )
+  if (invited) {
+    return h.form.key("invited").class("dock").on("submit", Message.SubmittedJoin()).children(
+      h.p.class("lead").children(w.waitingInRoom(h.props.code)),
+      name(true),
+      enter()
+    )
+  }
+  if (step === "create") {
+    return h.form.key("create").class("dock").on("submit", Message.PressedCreate()).children(back(w.create), name(true), enter())
+  }
+  if (step === "join") {
+    return h.form.key("join").class("dock").on("submit", Message.SubmittedJoin()).children(
+      back(w.enterWithCode),
+      h.label.key("code").class("field").children(
+        w.code,
         Input(h, model.code, (code) => Message.UpdatedCode({ code })).class("mono", "code-input").attrs({
           name: "code",
-          "aria-label": w.roomCode,
-          placeholder: w.code,
           autocapitalize: "characters",
           autocomplete: "off",
           autocorrect: "off",
           spellcheck: "false",
           maxlength: "4",
-          enterkeyhint: "go"
-        }),
-        Button(h, { type: "submit", variant: code ? "default" : "secondary", disabled: !code }).children(w.enterWithCode)
-      )
-    ],
-    model.can && h.div.class("row").children(
-      h.p.class("muted", "grow").children(model.member === null ? w.guest : w.member(model.member)),
-      model.member === null
-        ? Button(h, { onPress: Message.PressedSignIn(), variant: "secondary", size: "sm" }).children(w.signIn)
-        : Button(h, { onPress: Message.PressedSignOut(), variant: "ghost", size: "sm" }).children(w.signOut)
+          enterkeyhint: "next"
+        }).onMount(FocusHere())
+      ),
+      name(false),
+      enter(model.code.length !== 4)
+    )
+  }
+  return h.section.key("start").class("dock").children(
+    h.p.class("lead").children(w.lead),
+    h.div.class("options").children(
+      Button(h, { onPress: Message.ChoseStep({ step: "create" }) }).class("full", "tall").attr("data-types", "").children(w.create),
+      Button(h, { onPress: Message.ChoseStep({ step: "join" }), variant: "secondary" }).class("full", "tall").attr("data-types", "").children(w.enterWithCode)
+    ),
+    model.can && model.member !== null && h.div.class("row").children(
+      h.p.class("muted", "grow").children(w.member(model.member)),
+      Button(h, { onPress: Message.PressedSignOut(), variant: "ghost", size: "sm" }).children(w.signOut)
     )
   )
 })
@@ -911,8 +935,10 @@ const view = AppDef.view((h, model) => {
         Button(h, { onPress: Message.ToggledWide(), variant: "secondary", size: "icon" })
           .attr("aria-label", model.wide ? w.followTurn : w.showTable)
           .children(Icon(h, model.wide ? "minimize" : "maximize")),
+      snap === null && !tv && model.session === null && model.can && model.member === null && (model.step === "start" || h.props.code !== "") &&
+        Button(h, { onPress: Message.PressedSignIn(), variant: "ghost", size: "sm" }).key("signin").children(w.signIn),
       g === null && !tv && !model.styling && !editing &&
-        Button(h, { onPress: Message.SwitchedLang(), variant: "secondary", size: "sm" }).attr("aria-label", `${w.language}: ${w.other}`).children(w.other),
+        Button(h, { onPress: Message.SwitchedLang(), variant: snap === null ? "ghost" : "secondary", size: "sm" }).attr("aria-label", `${w.language}: ${w.other}`).children(w.other),
       snap !== null && !tv && Button(h, { onPress: Message.OpenedSheet({ sheet: "people" }), variant: "secondary", size: "sm" })
         .attr("aria-label", w.players).children(Icon(h, "users"), h.span.class("mono").children(String(snap.players.length))),
       snap !== null && g !== null && !tv && Button(h, { onPress: Message.OpenedSheet({ sheet: "invite" }), variant: "secondary", size: "sm" })
@@ -963,6 +989,7 @@ const AppNoDeps = AppDef.make({
     noticed: 0,
     name: $.props.name,
     code: $.props.code,
+    step: "start" as const,
     session: $.props.code !== "" && ($.props.tv || $.props.known)
       ? { n: 0, code: $.props.code, name: $.props.name, tv: $.props.tv }
       : null,
@@ -991,6 +1018,7 @@ const AppNoDeps = AppDef.make({
   }),
   update: {
     UpdatedName: ($, { name }) => $.evolve({ name: name.slice(0, 14) }),
+    ChoseStep: ($, { step }) => $.evolve({ step }),
     UpdatedCode: ($, { code }) => $.evolve({ code: code.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) }),
     SubmittedJoin: ($) => $.model.code.length === 4 ? $.combine(join($.model.code)) : $.combine(toast(words($.model.lang).fourLetters)),
     PressedCreate: ($) => $.combine(join(null)),
@@ -1106,7 +1134,7 @@ const AppNoDeps = AppDef.make({
           }), tell)
       }
       return $.combine(
-        ($) => $.evolve({ session: null, snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, code: "", settled: 0 }),
+        ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, code: "", settled: 0 }),
         tell
       ).run(LeaveRoom.make({}))
     },

@@ -1,5 +1,5 @@
 import { item, type Item } from "../gpu/frame.ts"
-import { add, clamp, normalize, qmul, type Quat, rgb, rotY, scale, type Vec3 } from "../gpu/math.ts"
+import { add, clamp, cross, fromAxes, normalize, qmul, type Quat, rgb, rotY, scale, type Vec3 } from "../gpu/math.ts"
 import { DRINKS, PIECES } from "../../shared/style.ts"
 import { turned } from "../motion/sensors.ts"
 import { hexOf } from "./props.ts"
@@ -51,6 +51,9 @@ export class Eyes {
   private readonly whites = [0, 1].map(() => item("ball", { c: [1, 1, 1, 1], shine: 0.9, glow: 0.18, shadow: false }))
   private readonly pupils = [0, 1].map(() => item("ball", { c: [...rgb("#14141c"), 1], shine: 1.2, shadow: false }))
   private readonly beat: number
+  /** With an iris and a glint, from the workshop. */
+  rich = false
+  far = false
 
   /** `seed` keeps a crowd from blinking all together. */
   constructor(seed: number) {
@@ -77,6 +80,18 @@ export class Eyes {
       white.p = add(p, turned(q, local))
       white.q = pupil.q = q
       white.s = scale([round, round * 1.16 * open, round], mean)
+      if (this.rich) {
+        // One model that looks along its own -z.
+        const gaze = normalize(add(look, add(scale(side, clamp(x, -1, 1) * 0.6), [0, clamp(y, -1, 1) * 0.5, 0])))
+        const back = scale(gaze, -1)
+        const right = normalize(cross([0, 1, 0], back))
+        white.mesh = this.far ? "m:eye.far" : "m:eye"
+        white.q = qmul(q, fromAxes(right, cross(back, right), back))
+        white.s = scale([round, round * 1.12 * open, round], mean)
+        white.glow = 0
+        pupil.hidden = true
+        return
+      }
       const gaze = normalize(add(look, add(scale(side, clamp(x, -1, 1) * 0.75), [0, clamp(y, -1, 1) * 0.6, 0])))
       pupil.p = add(white.p, turned(q, scale(gaze, round * mean * 0.29)))
       const dark = round * (0.6 - wide * 0.14) * mean
@@ -95,18 +110,20 @@ export class Crowd {
   private joy = 0
 
   /** Each one stands at a place, facing the way its -z points. */
-  constructor(places: ReadonlyArray<{ readonly at: Vec3; readonly q: Quat }>, private readonly size = 1.5) {
+  constructor(places: ReadonlyArray<{ readonly at: Vec3; readonly q: Quat }>, private readonly size = 1.5, rich = false) {
     places.forEach(({ at, q }, i) => {
       const color = rgb(hexOf((i * 7 + 3) % 30))
+      const eyes = new Eyes(i + 11)
+      eyes.rich = rich
       this.people.push({
         at,
         q,
         up: turned(q, [0, 1, 0]),
         seed: i,
-        cup: item("cup", { c: [...color, 0.55], shine: 0.9, glow: 0.12, shadow: false }),
-        drink: item("drink", { c: [...rgb(DRINKS[(i * 3) % DRINKS.length]), 1], shine: 0.8, glow: 0.25, shadow: false }),
-        pad: item("disc", { c: [...rgb("#3b3560"), 1], shine: 0.3, glow: 0.1, shadow: false }),
-        eyes: new Eyes(i + 11)
+        cup: item(rich ? "m:cup" : "cup", { c: [...color, rich ? 1 : 0.55], shine: 0.7, glow: rich ? 0 : 0.12, shadow: false }),
+        drink: item(rich ? "m:filling" : "drink", { c: [...rgb(DRINKS[(i * 3) % DRINKS.length]), 1], shine: 0.8, glow: rich ? 0 : 0.25, shadow: false }),
+        pad: item(rich ? "m:cap" : "disc", { c: [...rgb(rich ? hexOf((i * 5 + 1) % 30) : "#3b3560"), 1], shine: 0.7, glow: rich ? 0 : 0.1, shadow: false }),
+        eyes
       })
     })
   }
@@ -115,7 +132,8 @@ export class Crowd {
     this.joy = Math.max(this.joy, how)
   }
 
-  step(dt: number, clock: number) {
+  /** `eye` is the camera: whoever is far from it gets simpler clothes. */
+  step(dt: number, clock: number, eye: Vec3 | null = null, near = 0) {
     this.joy = Math.max(0, this.joy - dt * 0.5)
     for (const c of this.people) {
       const pace = 5.5 + (c.seed % 3) * 0.7
@@ -126,8 +144,16 @@ export class Crowd {
       c.cup.p = c.drink.p = p
       c.cup.q = c.drink.q = c.pad.q = c.q
       c.cup.s = c.drink.s = s
-      c.pad.p = add(c.at, scale(c.up, -0.14))
-      c.pad.s = [this.size * 0.95, 0.12, this.size * 0.95]
+      const rich = c.eyes.rich
+      if (rich && eye) {
+        const far = Math.hypot(c.at[0] - eye[0], c.at[1] - eye[1], c.at[2] - eye[2]) > near ? ".far" : ""
+        c.cup.mesh = `m:cup${far}`
+        c.drink.mesh = `m:filling${far}`
+        c.pad.mesh = "m:cap.far"
+        c.eyes.far = far !== ""
+      }
+      c.pad.p = add(c.at, scale(c.up, rich ? -0.33 : -0.14))
+      c.pad.s = rich ? [this.size * 1.05, 1.6, this.size * 1.05] : [this.size * 0.95, 0.12, this.size * 0.95]
       c.eyes.on([[-0.115, 0.47, -0.3], [0.115, 0.47, -0.3]], [0, 0, -1], 0.17, p, c.q, s, clock, { wide: this.joy * 0.6, x: Math.sin(clock * 0.7 + c.seed) * 0.5 })
     }
   }

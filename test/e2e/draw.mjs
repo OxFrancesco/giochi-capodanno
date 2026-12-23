@@ -22,8 +22,9 @@ const quick = { timeout: 1500 }
 const page = await (await browser.newContext({ locale: "it-IT", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage()
 page.on("pageerror", (e) => check(String(e), false))
 await page.goto(base)
-await page.getByLabel("Il tuo nome").fill("Marco")
 await page.getByRole("button", { name: "Crea una stanza" }).click()
+await page.getByLabel("Il tuo nome").fill("Marco")
+await page.getByRole("button", { name: "Entra", exact: true }).click()
 const code = (await page.locator(".code").innerText()).trim()
 
 // The other player is a bot that always plays or draws.

@@ -4,6 +4,8 @@ import { normalize, type Vec3 } from "./math.ts"
 export interface Shape {
   readonly v: Array<number>
   readonly i: Array<number>
+  /** Which surface picture it wears, counting from 1. */
+  readonly layer?: number
 }
 type Lathe = (profile: ReadonlyArray<readonly [number, number]>, around: number) => Shape
 

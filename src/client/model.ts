@@ -51,6 +51,7 @@ export const Model = Schema.Struct({
   noticed: Schema.Number, // the last announcement already shown
   name: Schema.String,
   code: Schema.String,
+  step: Schema.Literals(["start", "create", "join"]), // where someone is on the front page
   session: Schema.NullOr(Schema.Struct({
     n: Schema.Number,
     code: Schema.NullOr(Schema.String),
@@ -87,6 +88,7 @@ export type Model = typeof Model.Type
 export const Message = UiSchema.TaggedEnum({
   UpdatedName: { name: Schema.String },
   UpdatedCode: { code: Schema.String },
+  ChoseStep: { step: Schema.Literals(["start", "create", "join"]) },
   SubmittedJoin: {},
   PressedCreate: {},
   Welcomed: { code: Schema.String, you: Schema.String },

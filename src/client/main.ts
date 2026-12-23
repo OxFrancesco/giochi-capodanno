@@ -23,6 +23,16 @@ if (signin !== null) {
 const music = memory.get("music")
 if (music !== null) tunes.on = music === "1"
 
+// iPhones open the keyboard only for something focused inside the tap itself, and the real field isn't there yet.
+addEventListener("click", (e) => {
+  if (!(e.target instanceof Element) || !e.target.closest("[data-types]") || !matchMedia("(pointer: coarse)").matches) return
+  const hold = document.createElement("input")
+  hold.className = "hold-keyboard"
+  document.body.append(hold)
+  hold.focus()
+  setTimeout(() => hold.remove(), 600)
+}, true)
+
 const Main = Layer.suspend(() =>
   BrowserHost.mount(App, {
     code,

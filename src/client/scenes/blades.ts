@@ -25,6 +25,8 @@ interface Fighter {
   /** An olive on the end: it is a cocktail stick, after all. */
   readonly olive: Item
   readonly heart: Item
+  /** Two gloves that belong to nobody else: one on the handle, one up in front. */
+  readonly gloves: readonly [Item, Item]
   readonly ghosts: ReadonlyArray<Item>
   readonly tag: Item
   /** How the blade is held, as the person holds it, facing ahead. */
@@ -67,7 +69,7 @@ export class BladesScene implements Scene {
   readonly key = "blades"
   private args: StageArgs | null = null
   private game: BladesView | null = null
-  private readonly fixed: Array<Item>
+  private fixed: Array<Item>
   private readonly slice: Rect
   private readonly near = this.fighter()
   private readonly far = this.fighter()
@@ -93,7 +95,7 @@ export class BladesScene implements Scene {
   private struck = -1
   private told = 0
   private hud: Hud = NO_HUD
-  private readonly crowd: Crowd
+  private crowd: Crowd
   private music: Music | null = null
   private eye: Vec3 = [0, 3, 8]
   /** Until then the screen stays with the duel that just ended. What came meanwhile waits here. */
@@ -123,15 +125,51 @@ export class BladesScene implements Scene {
         { kind: "ice", p: [-80, -20, 60], r: 14 }
       ])
     ]
-    // On the far side only, where neither camera has them in the way.
-    this.crowd = new Crowd(Array.from({ length: 11 }, (_, i) => {
+    this.crowd = this.people(false)
+    this.unlisten = live.listen((m) => this.hear(m))
+    this.unwatch = sensors.watch(() => this.feel())
+    if (stage.rich) this.refit()
+  }
+
+  /** The lime becomes a real one, on the rim of a glass as big as a house. */
+  refit() {
+    this.fixed = [
+      stars("own0"),
+      item("m:arena", { shine: 0.7 }),
+      item("m:coupe", { p: [0, -0.5, 0], s: [0.83, 0.83, 0.83], c: [1, 1, 1, 0.16], shine: 0.7, shadow: false }),
+      // What is left in the glass.
+      item("disc", { p: [0, -4.4, 0], s: [6.4, 0.05, 6.4], c: [...rgb("#ff7a3d"), 1], shine: 1.2, glow: 0.35, shadow: false }),
+      ...planetItems([
+        { kind: "orange", p: [-60, 6, -120], r: 34 },
+        { kind: "cherry", p: [52, 34, -110], r: 13 },
+        { kind: "olive", p: [90, -30, 40], r: 20 },
+        { kind: "ice", p: [-80, -20, 60], r: 14 }
+      ], true)
+    ]
+    this.crowd = this.people(true)
+    this.sparks.fine = true
+    for (const f of [this.near, this.far]) {
+      f.eyes.rich = true
+      f.foot.mesh = "m:cap"
+      f.cork.mesh = "m:hilt"
+      f.core.mesh = "m:beam"
+      f.olive.mesh = "m:tip"
+      f.olive.glow = 0.35
+      f.core.glow = 0.55
+      for (const g of f.gloves) g.hidden = false
+      if (f.piece.mesh.startsWith("piece")) f.piece.mesh = `m:${f.piece.mesh}`
+    }
+    if (this.args) for (const f of [this.near, this.far]) this.dress(f, this.args, f.id || undefined)
+  }
+
+  /** On the far side only, where neither camera has them in the way. */
+  private people(rich: boolean) {
+    return new Crowd(Array.from({ length: 11 }, (_, i) => {
       const a = (142 + i * 18.2) / 180 * Math.PI, far = 6.7 + (i % 2) * 1.1
       const at: Vec3 = [Math.cos(a) * far, -1.1 + (i % 2) * 0.9, Math.sin(a) * far]
       const inward = normalize([-at[0], 0, -at[2]])
       return { at, q: fromAxes(cross(inward, [0, 1, 0]), [0, 1, 0], scale(inward, -1)) }
-    }), 1.7)
-    this.unlisten = live.listen((m) => this.hear(m))
-    this.unwatch = sensors.watch(() => this.feel())
+    }), 1.7, rich)
   }
 
   close() {
@@ -155,6 +193,7 @@ export class BladesScene implements Scene {
       glow: beam({ glow: 1.3 }),
       olive: item("ball", { glow: 1, shine: 0.8, shadow: false }),
       heart: item("ball", { c: [...rgb("#ff5a4a"), 1], glow: 1.2, shadow: false }),
+      gloves: [item("m:fist", { shine: 0.7, hidden: true }), item("m:fist", { shine: 0.7, hidden: true })],
       ghosts: [0, 1, 2, 3, 4, 5, 6].map(() => beam({ glow: 0.9, hidden: true })),
       tag: item("quad", { s: [2, 1, 0.39], c: [0, 0, 0, 0], glow: 0.5, shine: 0, shadow: false }),
       q: rotX(-0.35),
@@ -315,6 +354,8 @@ export class BladesScene implements Scene {
       f.pain = f.fly = f.squash = f.squashing = 0
     }
     dressPiece(f.piece, p.color, p.style)
+    const { rich } = this.stage
+    if (rich) f.piece.mesh = `m:${f.piece.mesh}`
     f.shine = f.piece.glow
     f.kind = p.style.piece
     f.color = hexOf(p.color)
@@ -322,10 +363,14 @@ export class BladesScene implements Scene {
     // Dark colours still have to shine.
     const bright = Math.max(...c)
     const lit = bright < 0.45 ? mix(scale(c, 0.45 / Math.max(0.02, bright)), [0.5, 0.5, 0.5], 0.15) : c
-    f.foot.c = [...mix(c, [0.02, 0.02, 0.02], 0.55), 1]
+    f.foot.c = [...mix(c, rich ? [0.9, 0.85, 0.7] : [0.02, 0.02, 0.02], rich ? 0.2 : 0.55), 1]
+    f.cork.c = [...c, 1]
+    for (const g of f.gloves) g.c = [...c, 1]
+    if (!rich) f.cork.c = [...rgb("#c99a63"), 1]
     f.glow.c = [...lit, 0.42]
     f.core.c = [...mix(lit, [1, 1, 1], 0.72), 1]
     f.olive.c = [...mix(lit, [1, 1, 1], 0.12), 1]
+    if (rich) f.core.c = [...mix(lit, [1, 1, 1], 0.06), 1]
     f.ghosts.forEach((it, i) => (it.c = [...lit, 0.26 * (1 - i / 7)]))
     f.tag.uv = this.stage.tag(p)
   }
@@ -534,7 +579,7 @@ export class BladesScene implements Scene {
       this.crowd.cheer(0.9)
     }
     this.jolt = Math.max(0, this.jolt - real)
-    this.crowd.step(dt, this.clock)
+    this.crowd.step(dt, this.clock, this.eye, this.stage.detail * 1.2)
     this.sparks.step(dt)
     const hud: Hud = { ...NO_HUD, big: now < this.said.until ? this.said.text : "" }
     if (hud.big !== this.hud.big) {
@@ -606,6 +651,11 @@ export class BladesScene implements Scene {
       f.eyes.put(f.kind, f.piece.p, pose, size, this.clock, { x: b[0] * 0.7, y: b[1] * 0.3 - 0.1, wide: f.pain > 0 || f.fly > 0 ? 1 : 0, narrow: f.fast ? 1 : g.phase === "fight" ? 0.35 : 0 })
       f.piece.glow = f.shine + push * 1.4
       f.foot.p = base
+      const { rich } = this.stage
+      if (rich) {
+        f.foot.p = add(base, [0, -0.03, 0])
+        f.foot.s = [1.75, 0.55, 1.75]
+      }
       // The hand goes a little where the blade goes.
       const place = (q: Quat) => {
         const tip = bladeOf(q)
@@ -628,6 +678,28 @@ export class BladesScene implements Scene {
       f.olive.q = f.heart.q = q
       f.olive.s = [0.32, 0.42, 0.32]
       f.heart.s = [0.14, 0.1, 0.14]
+      if (rich) {
+        const START = 0.34
+        f.cork.p = add(at, scale(along, 0.04))
+        f.cork.s = [1, 1, 1]
+        f.core.p = f.glow.p = add(at, scale(along, START))
+        f.core.s = [1.75, LONG, 1.75]
+        f.glow.s = [0.24 * wave, LONG, 0.24 * wave]
+        f.glow.c[3] = 0.13
+        f.olive.p = add(at, scale(along, START + LONG + 0.12))
+        f.olive.s = [0.36, 0.36, 0.36]
+        f.heart.hidden = true
+        const [grip, guard] = f.gloves
+        grip.p = add(at, scale(along, -0.08))
+        // The fingers close around the handle, and the wrist stays behind it whichever way the stick is turned.
+        grip.q = q
+        grip.s = [1.02, 1.02, 1.02]
+        const up = f.fly > 0 ? pose : around
+        const bob = Math.sin(this.clock * 3.1 + side) * 0.035
+        guard.p = add(base, turned(up, [-0.66 + b[0] * 0.08, 1.02 + bob, -0.5 - push * 0.3]))
+        guard.q = qmul(up, qmul(rotY(-0.5), rotX(-0.5)))
+        guard.s = [0.95, 0.95, 0.95]
+      }
       f.ghosts.forEach((it, i) => {
         // Where the blade was a moment ago, evenly in time whatever the phone's speed.
         const when = performance.now() - (i + 1) * 15
@@ -644,7 +716,7 @@ export class BladesScene implements Scene {
       f.tag.q = facingEye(f.tag.p, this.eye, [0, 1, 0])
       f.tag.hidden = (f.id === this.args!.you && !party) || f.fly > 0
       f.foot.hidden = f.fly > 0 || party
-      out.push(f.piece, ...f.eyes.items, f.foot, f.cork, f.core, f.glow, f.olive, f.heart, ...f.ghosts, f.tag)
+      out.push(f.piece, ...f.eyes.items, f.foot, f.cork, f.core, f.glow, f.olive, f.heart, ...f.gloves, ...f.ghosts, f.tag)
     })
     out.push(...this.sparks.items)
     return out
