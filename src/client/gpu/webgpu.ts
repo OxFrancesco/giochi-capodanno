@@ -18,7 +18,7 @@ struct In {
   @location(7) c: vec4f, @location(8) r: vec4f, @location(9) k: vec4f,
 }
 struct Out {
-  @builtin(position) clip: vec4f,
+  @invariant @builtin(position) clip: vec4f,
   @location(0) world: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f,
   @location(3) @interpolate(flat) c: vec4f, @location(4) @interpolate(flat) k: vec4f, @location(5) lit: vec3f,
 }
@@ -137,7 +137,7 @@ export const create = async (
     { arrayStride: INSTANCE_FLOATS * 4, stepMode: "instance", attributes: attributes(4, [3, 3, 4, 4, 4, 4]) }
   ]
   const layout = device.createPipelineLayout({ bindGroupLayouts: [sceneLayout, lookLayout] })
-  const pipeline = (glass: boolean) =>
+  const pipeline = (glass: boolean, step: 0 | 1 | 2 = 0) =>
     device.createRenderPipelineAsync({
       layout,
       vertex: { module, entryPoint: "vertex", buffers },
@@ -148,6 +148,7 @@ export const create = async (
           glass
             ? {
               format,
+              writeMask: step === 1 ? 0 : GPUColorWrite.ALL,
               blend: {
                 color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
                 alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }
@@ -156,13 +157,15 @@ export const create = async (
             : { format }
         ]
       },
-      primitive: { topology: "triangle-list", cullMode: glass ? "none" : "back" },
-      depthStencil: { format: "depth24plus", depthWriteEnabled: !glass, depthCompare: "less" },
+      primitive: { topology: "triangle-list", cullMode: glass && !step ? "none" : "back" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: !glass || step === 1, depthCompare: step === 2 ? "less-equal" : "less" },
       multisample: { count: 4 }
     })
-  const [solid, glass, shadow] = await Promise.all([
+  const [solid, glass, near, front, shadow] = await Promise.all([
     pipeline(false),
     pipeline(true),
+    pipeline(true, 1),
+    pipeline(true, 2),
     device.createRenderPipelineAsync({
       layout: device.createPipelineLayout({ bindGroupLayouts: [sceneLayout] }),
       vertex: { module, entryPoint: "shadow", buffers },
@@ -268,9 +271,11 @@ export const create = async (
       uniforms.set(f.sun, 36)
       device.queue.writeBuffer(uniform, 0, uniforms)
       const encoder = device.createCommandEncoder()
-      const run = (pass: GPURenderPassEncoder, batches: Frame["solid"], shadows: boolean) => {
+      const run = (pass: GPURenderPassEncoder, batches: Frame["solid"], shadows: boolean, steps?: ReadonlyArray<GPURenderPipeline>) => {
+        let step = 0
         for (const b of batches) {
           if (shadows && !b.shadow) continue
+          if (steps && b.step !== step) pass.setPipeline(steps[step = b.step])
           const m = MESHES.at[b.mesh]
           pass.drawIndexed(m.count, b.count, m.first, 0, b.first)
         }
@@ -288,6 +293,7 @@ export const create = async (
       dark.setPipeline(shadow)
       bind(dark)
       run(dark, f.solid, true)
+      run(dark, f.glass.filter((b) => b.step === 2), true)
       dark.end()
       const [r, g, b] = f.sky.map((v) => v ** (1 / 2.2))
       const screen = context.getCurrentTexture().createView()
@@ -314,8 +320,9 @@ export const create = async (
       else main.setBindGroup(1, look)
       run(main, f.solid, false)
       fancy?.sky(main)
-      main.setPipeline(fancy ? fancy.glass : glass)
-      run(main, f.glass, false)
+      const steps = fancy ? fancy.steps : [glass, near, front]
+      main.setPipeline(steps[0])
+      run(main, f.glass, false, steps)
       main.end()
       if (aside) fancy!.finish(encoder, screen)
       device.queue.submit([encoder.finish()])

@@ -158,7 +158,8 @@ void main() {
   if (k.y < -0.5) {
     float nv = abs(dot(n, v));
     clear = k.y > -1.5 ? c.a * mix(1.0, nv * nv, clamp(-k.y * 2.0 - 1.0, 0.0, 1.0)) : c.a;
-    glint = vec3(0.0);
+    // What only fades keeps its shine for a while. Smoke has none.
+    glint *= clamp(k.y * 2.0 + 2.0, 0.0, 1.0);
     if (k.y < -1.5) light_ = vec4(vec3(1.0 + k.z * 1.5), 0.0);
   }
   vec4 at = light * vec4(world + n * 0.05, 1.0);
@@ -208,7 +209,7 @@ const DOWN = `${POST} void main() { o = four(uv, 1.0); }`
 const UP = `${POST} void main() { o = vec4(four(uv, 0.75).rgb + texture(two, uv).rgb * 0.8, 1.0); }`
 const LAST = `${POST}
 void main() {
-  vec3 c = texture(two, uv).rgb, g = four(uv, 0.75).rgb;
+  vec3 c = texture(two, uv).rgb, g = max(four(uv, 0.75).rgb - 0.045, 0.0) * 0.8;
   vec2 edge = uv - 0.5;
   o = vec4((c + (1.0 - c) * (1.0 - exp(-g * 1.25))) * (1.0 - dot(edge, edge) * 0.42), 1.0);
 }`

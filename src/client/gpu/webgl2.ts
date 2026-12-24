@@ -134,8 +134,18 @@ export const create = (
   let rich: Rich | null = null
 
   const run = (batches: Frame["solid"], shadows: boolean) => {
+    let step: 0 | 1 | 2 = 0
+    const turn = (to: 0 | 1 | 2) => {
+      gl.colorMask(to !== 1, to !== 1, to !== 1, to !== 1)
+      gl.depthMask(to === 1)
+      gl.depthFunc(to === 2 ? gl.LEQUAL : gl.LESS)
+      if (to) gl.enable(gl.CULL_FACE)
+      else gl.disable(gl.CULL_FACE)
+      step = to
+    }
     for (const b of batches) {
       if (shadows && !b.shadow) continue
+      if (!shadows && b.step !== step) turn(b.step)
       let o = b.first * INSTANCE_FLOATS * 4
       ;[3, 3, 4, 4, 4, 4].forEach((n, i) => {
         gl.vertexAttribPointer(4 + i, n, gl.FLOAT, false, INSTANCE_FLOATS * 4, o)
@@ -144,6 +154,7 @@ export const create = (
       const m = MESHES.at[b.mesh]
       gl.drawElementsInstanced(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, m.first * 4, b.count)
     }
+    if (step) turn(0)
   }
 
   return {
@@ -178,6 +189,7 @@ export const create = (
         gl.useProgram(dark)
         gl.uniformMatrix4fv(at(dark, "light"), false, f.light)
         run(f.solid, true)
+        run(f.glass.filter((b) => b.step === 2), true)
         gl.disable(gl.POLYGON_OFFSET_FILL)
       }
 

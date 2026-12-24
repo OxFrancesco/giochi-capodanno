@@ -20,6 +20,8 @@ export interface Item {
   mat: 0 | 1
   shadow: boolean
   hidden: boolean
+  /** Things with the same number fade as one: only their outside is seen, never what is inside or behind their own parts. */
+  whole: number
 }
 
 export const SMOKE = -1, LIGHT = -2
@@ -36,6 +38,7 @@ export const item = (mesh: MeshId, part: Partial<Item> = {}): Item => ({
   mat: 0,
   shadow: true,
   hidden: false,
+  whole: 0,
   ...part
 })
 
@@ -49,6 +52,8 @@ export interface Batch {
   readonly first: number
   readonly count: number
   readonly shadow: boolean
+  /** Things that fade as one are drawn twice: first only how near they are (1), then their outside (2). */
+  readonly step: 0 | 1 | 2
 }
 
 export interface Frame {
@@ -143,13 +148,17 @@ export const pack = (items: ReadonlyArray<Item>, eye: Vec3) => {
   }
   solid.sort((a, b) => rank(a) - rank(b))
   const far = (it: Item) => (it.p[0] - eye[0]) ** 2 + (it.p[1] - eye[1]) ** 2 + (it.p[2] - eye[2]) ** 2
-  glass.sort((a, b) => far(b) - far(a))
+  // What fades as one also has one place in the row, that of its first part.
+  const heart = new Map<number, number>()
+  for (const it of glass) if (it.whole && !heart.has(it.whole)) heart.set(it.whole, far(it))
+  const deep = (it: Item) => it.whole ? heart.get(it.whole)! : far(it)
+  glass.sort((a, b) => deep(b) - deep(a) || a.whole - b.whole || (a.whole ? rank(a) - rank(b) : 0))
   const n = solid.length + glass.length
   if (n * INSTANCE_FLOATS > frame.data.length) frame.data = new Float32Array(n * 2 * INSTANCE_FLOATS)
   let k = 0
   const write = (list: Array<Item>, out: Array<Batch>) => {
     out.length = 0
-    let start = 0
+    let start = 0, group: Array<Batch> = []
     list.forEach((it, i) => {
       const o = (k + i) * INSTANCE_FLOATS
       const d = frame.data
@@ -163,9 +172,17 @@ export const pack = (items: ReadonlyArray<Item>, eye: Vec3) => {
       d[o + 20] = it.glow
       d[o + 21] = it.mat
       const next = list[i + 1]
-      if (!next || next.mesh !== it.mesh || next.shadow !== it.shadow) {
-        out.push({ mesh: it.mesh, first: k + start, count: i + 1 - start, shadow: it.shadow })
+      const whole = list === glass ? it.whole : 0
+      const ends = !next || (list === glass && next.whole !== it.whole)
+      if (ends || next.mesh !== it.mesh || next.shadow !== it.shadow) {
+        const batch: Batch = { mesh: it.mesh, first: k + start, count: i + 1 - start, shadow: it.shadow, step: whole ? 2 : 0 }
         start = i + 1
+        if (whole) group.push(batch)
+        else out.push(batch)
+        if (whole && ends) {
+          out.push(...group.map((b) => ({ ...b, step: 1 as const })), ...group)
+          group = []
+        }
       }
     })
     k += list.length

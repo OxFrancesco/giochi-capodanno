@@ -33,7 +33,7 @@ interface Body {
   /** For each picture on the TV, whether this one is in the way there. */
   /** How polished its parts are, kept while they are glass. */
   gloss: Array<number> | null
-  readonly glass: Map<string, { readonly k: number; readonly at: number; readonly on: boolean }>
+  readonly glass: Map<string, { readonly k: number; readonly at: number; readonly on: boolean; readonly away: Vec3; readonly going: Vec3 }>
   drink: string
   kind: number
   /** How far the wheels have rolled. */
@@ -710,7 +710,7 @@ export class KartScene implements Scene {
     for (const [id, o] of this.others) {
       const before = o.k.s
       o.step(track, dt, now)
-      if (racing && g.items) this.take(boxAt(track, before, o.k), now)
+      if (racing && g.items) this.take(boxAt(track, before, o.k), now, o.k.v)
       if (!playerOf(args, id)) this.others.delete(id)
     }
     this.tune(args, g)
@@ -779,14 +779,15 @@ export class KartScene implements Scene {
   }
 
   /** Breaks the ice of a box, for whoever drove through it. */
-  private take(box: ReturnType<typeof boxAt>, now: number): boolean {
+  private take(box: ReturnType<typeof boxAt>, now: number, fast: number): boolean {
     const b = box && this.boxes[box[0] * LANES.length + box[1]]
     if (!b || now < b.gone) return false
     b.gone = now + BOX_BACK
-    const p = place(b.spot, b.x, 1), on = scale(b.spot.t, 23)
-    for (let i = 0; i < 18; i++) {
-      const a = Math.random() * Math.PI * 2, fast = 0.4 + Math.random()
-      this.sparks.add({ p, v: add(scale(on, 0.75 + Math.random() * 0.45), add(scale(b.spot.r, Math.cos(a) * 7 * fast), scale(b.spot.u, 2 + Math.sin(a) * 6 * fast))), color: i % 3 === 0 ? "#ffffff" : "#9fdcff", size: 0.3 + Math.random() * 0.2, life: 0.4, pull: scale(b.spot.u, -14), glow: 0.9, streak: 0.03 })
+    // The splinters fly along with the kart, or it would be past them before anyone saw them.
+    const p = place(b.spot, b.x, 1), on = scale(b.spot.t, fast)
+    for (let i = 0; i < 26; i++) {
+      const a = Math.random() * Math.PI * 2, wide = 0.4 + Math.random()
+      this.sparks.add({ p, v: add(scale(on, 0.9 + Math.random() * 0.25), add(scale(b.spot.r, Math.cos(a) * 6 * wide), scale(b.spot.u, 2.5 + Math.sin(a) * 5 * wide))), color: i % 3 === 0 ? "#ffffff" : "#9fdcff", size: 0.4 + Math.random() * 0.35, life: 0.5, pull: scale(b.spot.u, -14), glow: 1.1, streak: 0.012 })
     }
     return true
   }
@@ -894,7 +895,7 @@ export class KartScene implements Scene {
     if (this.game!.items) {
       const box = boxAt(track, before, me)
       if (box) {
-        if (this.take(box, now)) {
+        if (this.take(box, now, me.v)) {
           if (me.item === null) {
             me.item = luck(order.indexOf(you) + 1, order.length, Math.random())
             this.rolling = { item: me.item, until: now + 850 }
@@ -1221,18 +1222,23 @@ export class KartScene implements Scene {
         const far = Math.hypot(...away)
         // Right in front of the lens it would only be in the way.
         if (id !== this.seeing && g.phase === "race" && far < 1.7) continue
-        const fade = this.glass(id, b, far, (reach) => between(b.body.p, reach))
+        const fade = this.glass(id, b, far, away, between)
         const parts = [b.body, b.piece, ...b.tyres]
+        b.flames.forEach((it) => it.c[3] = 0.95 * (1 - fade))
+        b.cores.forEach((it) => it.c[3] = 0.98 * (1 - fade))
         if (b.gloss === null && fade > 0) b.gloss = parts.map((it) => it.shine)
         parts.forEach((it, i) => {
           // Like a breath on a window: soft at its edges, and what is behind it stays easy to see.
           it.c[3] = 1 - (i < 2 ? 0.68 : 0.84) * fade
+          it.whole = fade > 0 ? g.order.indexOf(id) + 1 : 0
+          it.shadow = fade < 0.6
           if (b.gloss) it.shine = fade > 0 ? -0.501 - 0.499 * fade : b.gloss[i]
         })
         if (fade === 0) b.gloss = null
         b.bubble.c[3] = 0.16 * (1 - 0.5 * fade)
         if (fade > 0) {
           out.push(b.body, b.piece, ...b.tyres, b.bubble)
+          if (fade < 1) out.push(...b.flames, ...b.cores)
           continue
         }
         if (far > 12 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] < 0) continue
@@ -1276,14 +1282,25 @@ export class KartScene implements Scene {
   }
 
   /** 0 to 1: how much of a rival is glass because it drives between the lens and the kart that is filmed. */
-  private glass(id: string, b: Body, far: number, between: (reach: number) => boolean): number {
+  private glass(id: string, b: Body, far: number, away: Vec3, between: (p: Vec3, reach: number) => boolean): number {
     if (id === this.seeing || this.game?.phase !== "race") return 0
-    const was = b.glass.get(this.seeing) ?? { k: 0, at: this.clock, on: false }
-    // It takes more to leave than to enter, so nobody flickers.
-    const on = was.on ? far < 5.2 || (far < 7.8 && between(2.1)) : far < 4.3 || (far < 6.6 && between(1.6))
-    const step = Math.min(0.1, Math.max(0, this.clock - was.at)) * (on ? 4.2 : 3)
+    const was = b.glass.get(this.seeing)
+    if (!was) {
+      b.glass.set(this.seeing, { k: 0, at: this.clock, on: false, away, going: [0, 0, 0] })
+      return 0
+    }
+    const dt = this.clock - was.at
+    if (dt <= 0) return smooth(was.k)
+    // Where it goes, seen from the lens: whoever is about to cross the picture starts to fade before they do.
+    const now = scale(sub(away, was.away), 1 / dt), fast = Math.hypot(...now)
+    const going = dt > 0.1 || fast > 40 ? was.going : add(scale(was.going, 0.7), scale(now, 0.3))
+    const on = far < (was.on ? 5.2 : 4.3) || [0, 0.12, 0.24].some((t) => {
+      const then = add(away, scale(going, t))
+      return Math.hypot(...then) < (was.on ? 7.8 : 6.8) && between(add(this.eye, then), was.on ? 2.1 : 1.7)
+    })
+    const step = Math.min(0.1, dt) * (on ? 5.5 : 3)
     const k = clamp(was.k + (on ? step : -step), 0, 1)
-    b.glass.set(this.seeing, { k, at: this.clock, on })
+    b.glass.set(this.seeing, { k, at: this.clock, on, away, going })
     return smooth(k)
   }
 

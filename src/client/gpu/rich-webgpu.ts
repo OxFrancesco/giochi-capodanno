@@ -23,7 +23,7 @@ struct In {
   @location(10) col: vec4f, @location(11) par: vec4f,
 }
 struct Out {
-  @builtin(position) clip: vec4f,
+  @invariant @builtin(position) clip: vec4f,
   @location(0) world: vec3f, @location(1) nrm: vec3f, @location(2) uv: vec2f, @location(3) auv: vec2f,
   @location(4) @interpolate(flat) c: vec4f, @location(5) @interpolate(flat) k: vec4f, @location(6) lit: vec3f,
   @location(7) col: vec4f, @location(8) par: vec4f, @location(9) @interpolate(flat) layer: f32,
@@ -189,7 +189,8 @@ fn four(uv: vec2f, by: f32) -> vec4f {
 @fragment fn up(i: At) -> @location(0) vec4f { return vec4f(four(i.uv, 0.75).rgb + textureSampleLevel(two, smooth_, i.uv, 0.0).rgb * 0.8, 1.0); }
 @fragment fn last(i: At) -> @location(0) vec4f {
   let c = textureSampleLevel(two, smooth_, i.uv, 0.0).rgb;
-  let g = four(i.uv, 0.75).rgb;
+  // Without its faint, wide part, or all that is dark would turn grey.
+  let g = max(four(i.uv, 0.75).rgb - 0.045, vec3f(0.0)) * 0.8;
   let edge = i.uv - 0.5;
   let light = c + (1.0 - c) * (1.0 - exp(-g * 1.25));
   return vec4f(light * (1.0 - dot(edge, edge) * 0.42), 1.0);
@@ -260,13 +261,13 @@ export const createRich = async ({ buffers, compare, device, format, shade, shad
     color: { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" },
     alpha: { srcFactor: "zero", dstFactor: "one" }
   }
-  const pipeline = (glass: boolean) =>
+  const pipeline = (glass: boolean, step: 0 | 1 | 2 = 0) =>
     device.createRenderPipelineAsync({
       layout,
       vertex: { module, entryPoint: "vertex", buffers },
-      fragment: { module, entryPoint: "fragment", targets: [glass ? { format, blend: glassy } : { format }] },
-      primitive: { topology: "triangle-list", cullMode: glass ? "none" : "back" },
-      depthStencil: { format: "depth24plus", depthWriteEnabled: !glass, depthCompare: "less" },
+      fragment: { module, entryPoint: "fragment", targets: [glass ? { format, blend: glassy, writeMask: step === 1 ? 0 : GPUColorWrite.ALL } : { format }] },
+      primitive: { topology: "triangle-list", cullMode: glass && !step ? "none" : "back" },
+      depthStencil: { format: "depth24plus", depthWriteEnabled: !glass || step === 1, depthCompare: step === 2 ? "less-equal" : "less" },
       multisample: { count: 4 }
     })
   const single = (entryPoint: string) =>
@@ -276,9 +277,11 @@ export const createRich = async ({ buffers, compare, device, format, shade, shad
       fragment: { module: post, entryPoint, targets: [{ format }] },
       primitive: { topology: "triangle-list" }
     })
-  const [solid, glass, back, pick, down, up, last] = await Promise.all([
+  const [solid, glass, near, front, back, pick, down, up, last] = await Promise.all([
     pipeline(false),
     pipeline(true),
+    pipeline(true, 1),
+    pipeline(true, 2),
     device.createRenderPipelineAsync({
       layout,
       vertex: { module, entryPoint: "far" },
@@ -341,7 +344,8 @@ export const createRich = async ({ buffers, compare, device, format, shade, shad
 
   return {
     solid,
-    glass,
+    /** For see-through things: alone, and the two steps of what fades as one. */
+    steps: [glass, near, front],
     /** Fills in the uniforms and says where to draw: into a picture of our own when it will glow, else straight out. */
     begin(f: Frame, atlas: GPUTexture, width: number, height: number) {
       uniforms.set(f.camera, 0)

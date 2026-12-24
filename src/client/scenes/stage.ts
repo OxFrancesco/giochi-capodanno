@@ -251,7 +251,8 @@ export class Stage {
     }
     let renderer: Renderer | null = null
     // Only this one can show several pictures side by side, and TVs have nothing newer.
-    let plain = this.args.tv || new URLSearchParams(location.search).get("gpu") === "webgl2"
+    const wanted = new URLSearchParams(location.search).get("gpu")
+    let plain = wanted === "webgl2" || (this.args.tv && wanted !== "webgpu")
     try {
       plain ||= sessionStorage.getItem(PLAIN) === "1"
     } catch { /* no storage */ }
