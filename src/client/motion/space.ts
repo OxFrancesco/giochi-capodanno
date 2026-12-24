@@ -308,7 +308,9 @@ const PAPER = ["#ff5fa2", "#ffd23f", "#2ec4b6", "#7a5cff", "#ff7a3d", "#f7f4ee"]
 
 /** Everything small that flies about and is gone a moment later: sparks, bubbles, confetti. */
 export class Sparks {
-  private bits: Array<{ readonly it: Item; readonly bit: Bit; v: Vec3; left: number; readonly spin: number }> = []
+  /** Whose sparks are being added now. */
+  owner: string | null = null
+  private bits: Array<{ readonly owner: string | null; readonly it: Item; readonly bit: Bit; v: Vec3; left: number; readonly spin: number }> = []
 
   /** Where light glows by itself, small sparks are enough. */
   fine = false
@@ -318,6 +320,7 @@ export class Sparks {
     const size = bit.size * (this.fine && mesh === "ball" && bit.grow === undefined ? 0.6 : 1)
     bit = { ...bit, size }
     this.bits.push({
+      owner: this.owner,
       it: item(mesh === "cube" ? mesh : bit.streak !== undefined ? "needle" : "mote", { p, s: [size, size, size], c: [...rgb(color), clear], glow, shine: mesh === "cube" ? 0.3 : bit.smoke ? SMOKE : 0, shadow: false }),
       bit,
       v: bit.v,
@@ -368,9 +371,10 @@ export class Sparks {
   }
 
   /** Everything but what would be a smudge on the lens. */
-  seen(eye: Vec3) {
+  seen(eye: Vec3, without: (owner: string) => boolean = () => false) {
     const out: Array<Item> = []
-    for (const { bit, it } of this.bits) {
+    for (const { bit, it, owner } of this.bits) {
+      if (owner !== null && without(owner)) continue
       // Smoke grows, so it has to be gone sooner.
       if ((it.p[0] - eye[0]) ** 2 + (it.p[1] - eye[1]) ** 2 + (it.p[2] - eye[2]) ** 2 > (bit.smoke ? 20 : 9)) out.push(it)
     }

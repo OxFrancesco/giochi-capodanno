@@ -961,7 +961,7 @@ export class KartScene implements Scene {
     const views = this.args!.tv && g.phase === "race" ? this.watched() : []
     const hud: Hud = {
       touch: sensors.state !== "on",
-      hold: false,
+      shown: false,
       drift: me?.drifting ? charged(me) + 1 : this.pressing() ? 1 : 0,
       views: views.length === 0 || (views.length === 1 && isBot(this.args!, views[0])) ? [] : views.map((id) => {
         const s = this.at(id)?.s ?? 0
@@ -1265,7 +1265,8 @@ export class KartScene implements Scene {
       c.it.q = qmul(fromAxes(spot.r, spot.u, scale(spot.t, -1)), this.stage.rich ? qmul(rotX(Math.sin(this.clock * 9) * 0.25), rotZ(this.clock * 13)) : rotX(this.clock * 16))
       out.push(c.it)
     }
-    out.push(...this.sparks.seen(this.eye))
+    // A rival that is only a ghost in this picture takes its sparks and its smoke along.
+    out.push(...this.sparks.seen(this.eye, (id) => (this.bodies.get(id)?.glass.get(this.seeing)?.k ?? 0) > 0.25))
     return out
   }
 
@@ -1347,6 +1348,7 @@ export class KartScene implements Scene {
     for (const { aside: given, at: k, id, on: shifted } of all) {
       const b = this.bodies.get(id)
       if (!b || !k) continue
+      this.sparks.owner = id
       b.ahead = lerp(b.ahead, shifted, 1 - Math.exp(-dt * 24))
       const spot = spotAt(track, k.s + b.ahead)
       const { boosted, drifting, spinning } = k
@@ -1552,6 +1554,7 @@ export class KartScene implements Scene {
         })
       } else if (k.v < 4 && Math.random() < 0.3) this.puff(on(Math.random() < 0.5 ? -0.24 : 0.24, 0.42, 1.25), add(scale(f, -1.2), scale(spot.u, 0.6)), 0.13, 0.6)
     }
+    this.sparks.owner = null
     for (const m of this.marks) {
       if (m.it.hidden) continue
       m.left -= dt

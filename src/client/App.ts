@@ -890,7 +890,7 @@ const bladesDock = (h: H, model: Model, snap: Snapshot, g: BladesView) => {
   const w = words(model.lang)
   const { you } = model
   if (g.phase === "ready") return readyDock(h, model, snap, g)
-  if (g.phase === "over" && !model.hud.hold) {
+  if (g.phase === "over" && model.hud.shown) {
     return h.section.class("dock").children(Heading(h, g.winner === null ? w.ended : w.duelWins(nameIn(snap, g.winner))), again(h, model, snap))
   }
   const mine = g.duels.find((d) => d.a === you || d.b === you)
@@ -966,7 +966,7 @@ const view = AppDef.view((h, model) => {
   const board = boardOf(model.game)
   const moving = g?.kind === "kart" || g?.kind === "blades"
   // The knockout is worth watching before anything is written over it.
-  const busy = moving && (g.phase !== "over" ? g.phase !== "ready" : model.hud.hold)
+  const busy = moving && (g.phase !== "over" ? g.phase !== "ready" : g.kind === "blades" && !model.hud.shown)
   const racing = g?.kind === "kart" && g.phase === "race"
   return h.main.class("app", tv && "tv", racing && "racing", snap !== null && model.sending && "sending").children(
     h.canvas.class("stage").attr("aria-label", w.table).onMount(

@@ -795,9 +795,9 @@ export class BladesScene implements Scene {
     this.crowd.step(dt, this.clock, this.eye, this.stage.detail * 1.2)
     if (g.phase === "over") this.guests.step(dt, this.clock, this.eye, this.stage.detail * 1.2)
     this.sparks.step(dt)
-    const hold = g.phase === "over" && (now < this.until || this.won < 0.7)
-    const hud: Hud = { ...NO_HUD, hold, big: now < this.said.until ? this.said.text : "" }
-    if (hud.big !== this.hud.big || hud.hold !== this.hud.hold) {
+    const shown = g.phase === "over" && now >= this.until && this.won > 0.7
+    const hud: Hud = { ...NO_HUD, shown, big: now < this.said.until ? this.said.text : "" }
+    if (hud.big !== this.hud.big || hud.shown !== this.hud.shown) {
       this.hud = hud
       this.stage.emit({ t: "hud", hud })
     }
@@ -1004,7 +1004,8 @@ export class BladesScene implements Scene {
       })
       f.tag.p = add(base, [0, party ? 3.3 : 3.15, 0])
       f.tag.q = facingEye(f.tag.p, this.eye, [0, 1, 0])
-      f.tag.hidden = (this.hero !== null && !party) || f.fly > 0
+      // The winner's name comes when the score above has gone.
+      f.tag.hidden = (party ? this.won < 0.8 : this.hero !== null) || f.fly > 0
       f.foot.hidden = f.fly > 0 || party
       out.push(f.piece, ...f.eyes.items, f.foot, f.cork, f.core, f.glow, f.olive, f.heart, ...f.gloves, ...f.ghosts, f.tag)
     })
