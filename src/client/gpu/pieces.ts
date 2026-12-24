@@ -163,6 +163,8 @@ export const kartParts = (lathe: Lathe, soft: Shape, ball: Shape) => {
       { shape: lathe([[0, -1.3], [0.03, -1.3], [0.03, 0.5], [0, 0.5]], 8) }
     ),
     // What comes out of the back, pointing towards +z.
+    // Round where it leaves the pipe and round at its end: seen through its edges it looks like fire.
+    plume: lay(lathe([[0, 0.08], [0.3, 0.03], [0.47, -0.12], [0.5, -0.3], [0.43, -0.55], [0.29, -0.78], [0.13, -0.94], [0, -1]], 14)),
     flame: lay(lathe([[0, 0.12], [0.5, 0], [0.36, -0.35], [0.14, -0.8], [0, -1]], 14))
   }
 }

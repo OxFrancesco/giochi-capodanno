@@ -16,6 +16,8 @@ export interface Strike {
   readonly power: number
   /** Another blade was in the way. */
   stopped: boolean
+  /** It got through. Until that is known the blade only comes as far as another one could meet it. */
+  through?: boolean
 }
 const smooth = (a: number, b: number, x: number) => {
   const k = clamp((x - a) / (b - a), 0, 1)

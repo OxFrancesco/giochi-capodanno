@@ -30,6 +30,10 @@ interface Body {
   readonly bubble: Item
   readonly tag: Item
   readonly under: Item
+  /** For each picture on the TV, whether this one is in the way there. */
+  /** How polished its parts are, kept while they are glass. */
+  gloss: Array<number> | null
+  readonly glass: Map<string, { readonly k: number; readonly at: number; readonly on: boolean }>
   drink: string
   kind: number
   /** How far the wheels have rolled. */
@@ -117,6 +121,8 @@ export class KartScene implements Scene {
   private floating: Array<{ readonly it: Item; readonly at: Vec3; readonly seed: number }> = []
   private gate: Vec3 = [0, 0, 0]
   private pads: Array<Item> = []
+  /** 1 when someone just drove over it. */
+  private struckPads: Array<number> = []
   /** Planets that turn, and frames of light that breathe. */
   private globes: Array<{ readonly it: Item; readonly q: Quat; readonly pace: number }> = []
   private hoops: Array<Item> = []
@@ -294,12 +300,14 @@ export class KartScene implements Scene {
       rims: WHEELS.map(() => item("rim", { c: [...rgb("#f4efe2"), 1], shine: 0.9, shadow: false })),
       piece: item("piece0"),
       eyes: new Eyes(this.bodies.size),
-      flames: [0, 1].map(() => item("flame", { glow: 1.5, shine: SMOKE, shadow: false, hidden: true })),
-      cores: [0, 1].map(() => item("flame", { c: [1, 0.86, 0.5, 0.96], glow: 0.9, shine: LIGHT, shadow: false, hidden: true })),
+      flames: [0, 1].map(() => item("plume", { glow: 1.7, shine: SMOKE, shadow: false, hidden: true })),
+      cores: [0, 1].map(() => item("plume", { c: [1, 0.88, 0.55, 0.98], glow: 2.6, shine: SMOKE, shadow: false, hidden: true })),
       burn: 0,
       bubble: item("ball", { c: [0.55, 0.85, 1, 0.16], shine: 0.5, glow: 0.2, shadow: false, hidden: true }),
       tag: item("quad", { s: [2.3, 1, 0.45], c: [0, 0, 0, 0], glow: 0.5, shine: 0, shadow: false }),
       under: item("mote", { c: [0.01, 0.008, 0.02, 0.3], shine: LIGHT, glow: 0, shadow: false }),
+      gloss: null,
+      glass: new Map(),
       drink: "#ffffff",
       kind: 0,
       rolled: 0,
@@ -749,6 +757,11 @@ export class KartScene implements Scene {
       if (g.phase === "race" && Math.random() < dt * 3 && g.order.some((id) => { const k = this.at(id); return k !== null && Math.hypot(...sub(spotAt(track, k.s).p, at)) < 16 })) crowd.cheer(0.9)
       crowd.step(dt, this.clock, this.eye, this.detail)
     }
+    track.pads.forEach(([s, x], i) => {
+      const over = g.order.some((id) => { const k = this.at(id); return k !== null && k.y < 0.3 && Math.abs(ahead(track, s + 1.5, k.s)) < 2.2 && Math.abs(k.x - x) < 1.9 })
+      this.struckPads[i] = over ? 1 : Math.max(0, (this.struckPads[i] ?? 0) - dt * 5)
+      if (this.pads[i]) this.pads[i].glow = 1.5 + this.struckPads[i] * 3
+    })
     for (const { it, pace, q } of this.globes) it.q = qmul(rotY(this.clock * pace), q)
     this.hoops.forEach((it, i) => (it.glow = 0.45 + 0.35 * Math.sin(this.clock * 3 + i * 2)))
     // A shooting star now and then.
@@ -1130,11 +1143,11 @@ export class KartScene implements Scene {
     }
     // Between the lens and the kart it follows, anything big would hide the road.
     const mine = this.bodies.get(this.seeing)?.body.p ?? null
-    const between = (p: Vec3) => {
+    const between = (p: Vec3, reach = 1.5) => {
       if (mine === null) return false
       const to = sub(mine, this.eye), way = sub(p, this.eye)
       const long = Math.hypot(...to), k = (to[0] * way[0] + to[1] * way[1] + to[2] * way[2]) / long
-      return k > 0 && k < long - 0.9 && Math.hypot(...sub(way, scale(to, k / long))) < 1.5
+      return k > 0 && k < long - 0.9 && Math.hypot(...sub(way, scale(to, k / long))) < reach
     }
     // The arrows run ahead: half of the picture is seen, and it slides back by one arrow again and again.
     const [px, py, pw, ph] = this.pad
@@ -1206,10 +1219,18 @@ export class KartScene implements Scene {
         const far = Math.hypot(...away)
         // Right in front of the lens it would only be in the way.
         if (id !== this.seeing && g.phase === "race" && far < 2.3) continue
-        const glassy = id !== this.seeing && g.phase === "race" && (far < 3.4 || (far < 6.4 && between(b.body.p)))
-        for (const it of [b.body, b.piece, ...b.tyres]) it.c[3] = glassy ? 0.26 : 1
-        if (glassy) {
-          out.push(b.body, b.piece, ...b.tyres)
+        const fade = this.glass(id, b, far, (reach) => between(b.body.p, reach))
+        const parts = [b.body, b.piece, ...b.tyres]
+        if (b.gloss === null && fade > 0) b.gloss = parts.map((it) => it.shine)
+        parts.forEach((it, i) => {
+          // Like a breath on a window: soft at its edges, and what is behind it stays easy to see.
+          it.c[3] = 1 - (i < 2 ? 0.68 : 0.84) * fade
+          if (b.gloss) it.shine = fade > 0 ? SMOKE : b.gloss[i]
+        })
+        if (fade === 0) b.gloss = null
+        b.bubble.c[3] = 0.16 * (1 - 0.5 * fade)
+        if (fade > 0) {
+          out.push(b.body, b.piece, ...b.tyres, b.bubble)
           continue
         }
         if (far > 12 && away[0] * this.look[0] + away[1] * this.look[1] + away[2] * this.look[2] < 0) continue
@@ -1249,6 +1270,18 @@ export class KartScene implements Scene {
   /** How near a thing must be to have every part. Several pictures at once share what the device can draw. */
   private get detail() {
     return this.stage.detail / (this.args?.tv ? Math.max(1, this.watched().length) : 1)
+  }
+
+  /** 0 to 1: how much of a rival is glass because it drives between the lens and the kart that is filmed. */
+  private glass(id: string, b: Body, far: number, between: (reach: number) => boolean): number {
+    if (id === this.seeing || this.game?.phase !== "race") return 0
+    const was = b.glass.get(this.seeing) ?? { k: 0, at: this.clock, on: false }
+    // It takes more to leave than to enter, so nobody flickers.
+    const on = was.on ? far < 4.6 || (far < 7.6 && between(2.1)) : far < 3.5 || (far < 6.2 && between(1.4))
+    const step = Math.min(0.1, Math.max(0, this.clock - was.at)) * (on ? 7 : 4)
+    const k = clamp(was.k + (on ? step : -step), 0, 1)
+    b.glass.set(this.seeing, { k, at: this.clock, on })
+    return smooth(k)
   }
 
   private away(p: Vec3) {
@@ -1418,8 +1451,8 @@ export class KartScene implements Scene {
         const wave = 1 + Math.sin(this.clock * 151 + i * 2.6) * 0.15 + Math.sin(this.clock * 67 + i * 1.3) * 0.1
         flame.p = core.p = middle(i === 0 ? -0.24 : 0.24, 0.42, 1.24)
         flame.q = core.q = tilt
-        flame.s = [0.72 * b.burn * (2 - wave), 0.72 * b.burn * (2 - wave), 1.6 * wave * b.burn]
-        core.s = [0.25 * b.burn, 0.25 * b.burn, 0.8 * wave * wave * b.burn]
+        flame.s = [0.78 * b.burn * (2 - wave), 0.78 * b.burn * (2 - wave), 1.5 * wave * b.burn]
+        core.s = [0.42 * b.burn, 0.42 * b.burn, 0.85 * wave * wave * b.burn]
       })
       b.bubble.hidden = !k.shielded
       const wave = Math.sin(this.clock * 5) * 0.06
@@ -1475,12 +1508,12 @@ export class KartScene implements Scene {
         }
         b.worth = worth
         for (const x of [-0.68, 0.68]) {
-          for (let n = 0; n < 2; n++) {
+          for (let n = 0; n < (boosted ? 1 : 2); n++) {
             this.sparks.add({
               p: on(x, 0.12, 0.85),
               v: add(scale(f, k.v * 0.45), add(scale(right, -k.side * (1 + Math.random() * 5) + (Math.random() - 0.5) * 3), scale(spot.u, 2 + Math.random() * 3.5))),
               color: CHARGE[worth],
-              size: 0.13 + worth * 0.045,
+              size: (0.12 + worth * 0.03) * (boosted ? 0.6 : 1),
               life: 0.3 + worth * 0.05,
               streak: 0.05,
               pull: scale(spot.u, -15),
@@ -1551,7 +1584,7 @@ export class KartScene implements Scene {
         const off = sub(d, scale(look, front))
         const across = (off[0] * right[0] + off[1] * right[1] + off[2] * right[2]) / front, up = (off[0] * high[0] + off[1] * high[1] + off[2] * high[2]) / front
         // Never over the middle: only at both sides.
-        return Math.abs(across) > 0.62 && (across / 1.02) ** 2 + (up / 0.6) ** 2 > 1
+        return Math.abs(across) > 0.8 && (across / 1.02) ** 2 + (up / 0.6) ** 2 > 1
       })
       it.hidden = !rim
       return it
