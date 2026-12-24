@@ -1,4 +1,4 @@
-import { type Frame, INSTANCE_FLOATS, type Renderer } from "./frame.ts"
+import { type Frame, INSTANCE_FLOATS, type Renderer, type Steps, stepsOf } from "./frame.ts"
 import type { Rich } from "./rich-webgpu.ts"
 import { MESHES, VERTEX_FLOATS } from "./mesh.ts"
 
@@ -24,6 +24,7 @@ struct Out {
 }
 fn turn(q: vec4f, v: vec3f) -> vec3f { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 
+@fragment fn nothing() -> @location(0) vec4f { return vec4f(0.0); }
 @vertex fn shadow(i: In) -> @builtin(position) vec4f {
   return scene.light * vec4f(i.p + turn(i.q, i.pos * i.s), 1.0);
 }
@@ -143,7 +144,7 @@ export const create = async (
       vertex: { module, entryPoint: "vertex", buffers },
       fragment: {
         module,
-        entryPoint: "fragment",
+        entryPoint: step === 1 ? "nothing" : "fragment",
         targets: [
           glass
             ? {
@@ -161,11 +162,9 @@ export const create = async (
       depthStencil: { format: "depth24plus", depthWriteEnabled: !glass || step === 1, depthCompare: step === 2 ? "less-equal" : "less" },
       multisample: { count: 4 }
     })
-  const [solid, glass, near, front, shadow] = await Promise.all([
+  const [solid, glass, shadow] = await Promise.all([
     pipeline(false),
     pipeline(true),
-    pipeline(true, 1),
-    pipeline(true, 2),
     device.createRenderPipelineAsync({
       layout: device.createPipelineLayout({ bindGroupLayouts: [sceneLayout] }),
       vertex: { module, entryPoint: "shadow", buffers },
@@ -179,6 +178,8 @@ export const create = async (
       }
     })
   ])
+
+  const plain = stepsOf(glass, pipeline)
 
   const shade = device.createTexture({
     size: [SHADOW, SHADOW],
@@ -271,11 +272,12 @@ export const create = async (
       uniforms.set(f.sun, 36)
       device.queue.writeBuffer(uniform, 0, uniforms)
       const encoder = device.createCommandEncoder()
-      const run = (pass: GPURenderPassEncoder, batches: Frame["solid"], shadows: boolean, steps?: ReadonlyArray<GPURenderPipeline>) => {
+      const run = (pass: GPURenderPassEncoder, batches: Frame["solid"], shadows: boolean, steps?: Steps) => {
         let step = 0
         for (const b of batches) {
           if (shadows && !b.shadow) continue
-          if (steps && b.step !== step) pass.setPipeline(steps[step = b.step])
+          if (steps && b.step === 1 && !steps[1]) continue
+          if (steps && b.step !== step) pass.setPipeline(steps[step = b.step] ?? steps[0])
           const m = MESHES.at[b.mesh]
           pass.drawIndexed(m.count, b.count, m.first, 0, b.first)
         }
@@ -320,7 +322,7 @@ export const create = async (
       else main.setBindGroup(1, look)
       run(main, f.solid, false)
       fancy?.sky(main)
-      const steps = fancy ? fancy.steps : [glass, near, front]
+      const steps = fancy ? fancy.steps : plain
       main.setPipeline(steps[0])
       run(main, f.glass, false, steps)
       main.end()

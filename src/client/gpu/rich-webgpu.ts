@@ -1,4 +1,4 @@
-import { type Frame, halves, LAYERS, type Pictures } from "./frame.ts"
+import { type Frame, halves, LAYERS, type Pictures, stepsOf } from "./frame.ts"
 import { invert } from "./math.ts"
 
 // How the race and the duel are lit with WebGPU: materials, reflections of the sky, light through fruit, and glow.
@@ -151,6 +151,7 @@ fn film(x: vec3f) -> vec3f {
   return vec4f(pow(film(color * 0.7), vec3f(1.0 / 2.2)), select(alpha, bright, i.c.a >= 1.0));
 }
 
+@fragment fn nothing() -> @location(0) vec4f { return vec4f(0.0); }
 struct Sky { @builtin(position) clip: vec4f, @location(0) at: vec2f }
 @vertex fn far(@builtin(vertex_index) i: u32) -> Sky {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -265,7 +266,7 @@ export const createRich = async ({ buffers, compare, device, format, shade, shad
     device.createRenderPipelineAsync({
       layout,
       vertex: { module, entryPoint: "vertex", buffers },
-      fragment: { module, entryPoint: "fragment", targets: [glass ? { format, blend: glassy, writeMask: step === 1 ? 0 : GPUColorWrite.ALL } : { format }] },
+      fragment: { module, entryPoint: step === 1 ? "nothing" : "fragment", targets: [glass ? { format, blend: glassy, writeMask: step === 1 ? 0 : GPUColorWrite.ALL } : { format }] },
       primitive: { topology: "triangle-list", cullMode: glass && !step ? "none" : "back" },
       depthStencil: { format: "depth24plus", depthWriteEnabled: !glass || step === 1, depthCompare: step === 2 ? "less-equal" : "less" },
       multisample: { count: 4 }
@@ -277,11 +278,9 @@ export const createRich = async ({ buffers, compare, device, format, shade, shad
       fragment: { module: post, entryPoint, targets: [{ format }] },
       primitive: { topology: "triangle-list" }
     })
-  const [solid, glass, near, front, back, pick, down, up, last] = await Promise.all([
+  const [solid, glass, back, pick, down, up, last] = await Promise.all([
     pipeline(false),
     pipeline(true),
-    pipeline(true, 1),
-    pipeline(true, 2),
     device.createRenderPipelineAsync({
       layout,
       vertex: { module, entryPoint: "far" },
@@ -345,7 +344,7 @@ export const createRich = async ({ buffers, compare, device, format, shade, shad
   return {
     solid,
     /** For see-through things: alone, and the two steps of what fades as one. */
-    steps: [glass, near, front],
+    steps: stepsOf(glass, pipeline),
     /** Fills in the uniforms and says where to draw: into a picture of our own when it will glow, else straight out. */
     begin(f: Frame, atlas: GPUTexture, width: number, height: number) {
       uniforms.set(f.camera, 0)

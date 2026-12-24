@@ -116,6 +116,14 @@ export interface Renderer {
   destroy(): void
 }
 
+/** For see-through things: alone, and the two steps of what fades as one. Those two are made later, so they hold nothing up. */
+export type Steps = [GPURenderPipeline, GPURenderPipeline | null, GPURenderPipeline | null]
+export const stepsOf = (glass: GPURenderPipeline, make: (glass: boolean, step: 1 | 2) => Promise<GPURenderPipeline>): Steps => {
+  const steps: Steps = [glass, null, null]
+  setTimeout(() => void Promise.all([make(true, 1), make(true, 2)]).then(([near, front]) => (steps[1] = near, steps[2] = front), () => {}), 2500)
+  return steps
+}
+
 export const frame: Frame = {
   data: new Float32Array(256 * INSTANCE_FLOATS),
   count: 0,
