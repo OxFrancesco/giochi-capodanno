@@ -140,7 +140,7 @@ fn film(x: vec3f) -> vec3f {
   color += (base * 0.6 + 0.12) * vec3f(1.0, 0.42, 0.78) * behind * ao * 1.3;
   color += base * glow * 1.5;
   if (i.k.y < -0.5) {
-    if (i.k.y > -1.5) { alpha *= nv * nv; } else { color = base * (1.0 + glow * 1.5); }
+    if (i.k.y > -1.5) { alpha *= mix(1.0, nv * nv, clamp(-i.k.y * 2.0 - 1.0, 0.0, 1.0)); } else { color = base * (1.0 + glow * 1.5); }
   } else if (alpha < 1.0 && ink == 0.0) {
     let rim = pow(1.0 - nv, 2.2);
     let shine = dot(room(r, rough), vec3f(0.33));

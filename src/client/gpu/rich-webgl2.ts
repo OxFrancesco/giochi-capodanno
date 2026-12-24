@@ -103,7 +103,7 @@ void main() {
   color += (base * 0.6 + 0.12) * vec3(1.0, 0.42, 0.78) * behind * ao * 1.3;
   color += base * glow * 1.5;
   if (vk.y < -0.5) {
-    if (vk.y > -1.5) alpha *= nv * nv; else color = base * (1.0 + glow * 1.5);
+    if (vk.y > -1.5) alpha *= mix(1.0, nv * nv, clamp(-vk.y * 2.0 - 1.0, 0.0, 1.0)); else color = base * (1.0 + glow * 1.5);
   } else if (alpha < 1.0 && ink == 0.0) {
     float rim = pow(1.0 - nv, 2.2);
     alpha = min(1.0, alpha + rim * 0.5 + dot(around, vec3(0.33)) * 0.22);
@@ -157,7 +157,7 @@ void main() {
   clear = c.a < 1.0 ? min(1.0, c.a + edge * 0.6) : 1.0;
   if (k.y < -0.5) {
     float nv = abs(dot(n, v));
-    clear = k.y > -1.5 ? c.a * nv * nv : c.a;
+    clear = k.y > -1.5 ? c.a * mix(1.0, nv * nv, clamp(-k.y * 2.0 - 1.0, 0.0, 1.0)) : c.a;
     glint = vec3(0.0);
     if (k.y < -1.5) light_ = vec4(vec3(1.0 + k.z * 1.5), 0.0);
   }

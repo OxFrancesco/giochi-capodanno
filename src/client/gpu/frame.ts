@@ -13,7 +13,7 @@ export interface Item {
   c: [number, number, number, number]
   /** Where its texture is in the atlas, or null for a plain colour. */
   uv: Rect | null
-  /** 0 dull, 1 polished. For see-through things also `SMOKE`, thin at its edges, and `LIGHT`, a plain shape of light. */
+  /** 0 dull, 1 polished. For see-through things also `SMOKE`, thin at its edges (from -0.5, hardly, to -1), and `LIGHT`, a plain shape of light. */
   shine: number
   glow: number
   /** 1: the table top, which fades into the background. */

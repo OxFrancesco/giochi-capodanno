@@ -1,4 +1,4 @@
-import { bounce, boxAt, BUBBLE, charged, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, SPIN_TIME, steerTo, tell } from "../client/motion/drive.ts"
+import { bounce, boxAt, BUBBLE, charged, CORK, drive, FIZZ, FLAGS, type Kart, luck, newKart, SPILL, SPIN_TIME, steerTo, tell } from "../client/motion/drive.ts"
 import { ahead, LANES, spotAt, type Track, trackOf } from "../client/motion/track.ts"
 import type { Action, Live } from "../shared/protocol.ts"
 import type { State } from "./kart.ts"
@@ -45,7 +45,7 @@ interface Racer {
 export class Racers {
   private readonly track: Track
   private readonly racers: Array<Racer>
-  private readonly people = new Map<string, { s: number; x: number; m: number; v: number; y: number }>()
+  private readonly people = new Map<string, { s: number; x: number; m: number; v: number; y: number; drifting: boolean; shielded: boolean }>()
   private corks: Array<{ readonly to: string; readonly at: number }> = []
   private spills: Array<{ readonly id: string; readonly by: string; readonly s: number; readonly x: number; readonly at: number }> = []
   private last: number
@@ -67,7 +67,7 @@ export class Racers {
   /** What a phone just said, `["m", ...]` or `["e", ...]`. */
   hear(by: string, [kind, a, b, c, d, ...more]: Live, now: number) {
     const n = (v: unknown) => (typeof v === "number" ? v : 0)
-    if (kind === "m" && typeof a === "number" && typeof b === "number") this.people.set(by, { s: a, x: b, v: n(d), y: n(more[1]), m: n(more[4]) })
+    if (kind === "m" && typeof a === "number" && typeof b === "number") this.people.set(by, { s: a, x: b, v: n(d), y: n(more[1]), m: n(more[4]), drifting: (n(more[0]) & FLAGS.DRIFTING) !== 0, shielded: (n(more[0]) & FLAGS.SHIELDED) !== 0 })
     else if (a === "cork" && typeof b === "string") this.fly(by, b, now)
     else if (a === "spill" && typeof b === "string" && typeof c === "number" && typeof d === "number") this.spills.push({ id: b, by, s: c, x: d, at: now })
     else if (a === "mop") this.spills = this.spills.filter((s) => s.id !== b)

@@ -3,7 +3,7 @@ import type { KartView, LiveMessage } from "../../shared/protocol.ts"
 import { DRINKS, PIECES } from "../../shared/style.ts"
 import { item, type Item, LIGHT, type Rect, SMOKE } from "../gpu/frame.ts"
 import { add, clamp, cross, fromAxes, lerp, mix, normalize, qmul, type Quat, rgb, rotX, rotY, rotZ, scale, sub, type Vec3 } from "../gpu/math.ts"
-import { bounce, boxAt, charged, climb, type Controls, CORK, drive, FIZZ, type Kart, luck, newKart, SPILL, LONG, SPIN_TIME, steerTo, tell, TOP, WIDE } from "../motion/drive.ts"
+import { bounce, boxAt, charged, climb, type Controls, CORK, drive, extent, FIZZ, type Kart, luck, newKart, SPILL, LONG, SPIN_TIME, steerTo, tell, TOP, WIDE } from "../motion/drive.ts"
 import { Chase, Ghost, type Seen } from "../motion/follow.ts"
 import { live } from "../motion/live.ts"
 import { Music } from "../motion/music.ts"
@@ -53,6 +53,7 @@ interface Body {
   worth: number
   /** How far it is drawn to the side so that it doesn't stand in another one. */
   given: number
+  ahead: number
   /** Seconds since it began to spin around. */
   spun: number
   /** The speed a moment ago: braking dips the nose. */
@@ -322,6 +323,7 @@ export class KartScene implements Scene {
       sliding: 0,
       worth: 0,
       given: 0,
+      ahead: 0,
       spun: 0,
       was: 0,
       lit: false,
@@ -781,10 +783,10 @@ export class KartScene implements Scene {
     const b = box && this.boxes[box[0] * LANES.length + box[1]]
     if (!b || now < b.gone) return false
     b.gone = now + BOX_BACK
-    const p = place(b.spot, b.x, 1), on = scale(b.spot.t, 9)
+    const p = place(b.spot, b.x, 1), on = scale(b.spot.t, 23)
     for (let i = 0; i < 18; i++) {
       const a = Math.random() * Math.PI * 2, fast = 0.4 + Math.random()
-      this.sparks.add({ p, v: add(scale(on, 0.6 + Math.random() * 1.1), add(scale(b.spot.r, Math.cos(a) * 7 * fast), scale(b.spot.u, 2 + Math.sin(a) * 6 * fast))), color: i % 3 === 0 ? "#ffffff" : "#9fdcff", size: 0.3 + Math.random() * 0.2, life: 0.4, pull: scale(b.spot.u, -14), glow: 0.9, streak: 0.03 })
+      this.sparks.add({ p, v: add(scale(on, 0.75 + Math.random() * 0.45), add(scale(b.spot.r, Math.cos(a) * 7 * fast), scale(b.spot.u, 2 + Math.sin(a) * 6 * fast))), color: i % 3 === 0 ? "#ffffff" : "#9fdcff", size: 0.3 + Math.random() * 0.2, life: 0.4, pull: scale(b.spot.u, -14), glow: 0.9, streak: 0.03 })
     }
     return true
   }
@@ -1218,14 +1220,14 @@ export class KartScene implements Scene {
         const away = sub(b.body.p, this.eye)
         const far = Math.hypot(...away)
         // Right in front of the lens it would only be in the way.
-        if (id !== this.seeing && g.phase === "race" && far < 2.3) continue
+        if (id !== this.seeing && g.phase === "race" && far < 1.7) continue
         const fade = this.glass(id, b, far, (reach) => between(b.body.p, reach))
         const parts = [b.body, b.piece, ...b.tyres]
         if (b.gloss === null && fade > 0) b.gloss = parts.map((it) => it.shine)
         parts.forEach((it, i) => {
           // Like a breath on a window: soft at its edges, and what is behind it stays easy to see.
           it.c[3] = 1 - (i < 2 ? 0.68 : 0.84) * fade
-          if (b.gloss) it.shine = fade > 0 ? SMOKE : b.gloss[i]
+          if (b.gloss) it.shine = fade > 0 ? -0.501 - 0.499 * fade : b.gloss[i]
         })
         if (fade === 0) b.gloss = null
         b.bubble.c[3] = 0.16 * (1 - 0.5 * fade)
@@ -1277,8 +1279,8 @@ export class KartScene implements Scene {
     if (id === this.seeing || this.game?.phase !== "race") return 0
     const was = b.glass.get(this.seeing) ?? { k: 0, at: this.clock, on: false }
     // It takes more to leave than to enter, so nobody flickers.
-    const on = was.on ? far < 4.6 || (far < 7.6 && between(2.1)) : far < 3.5 || (far < 6.2 && between(1.4))
-    const step = Math.min(0.1, Math.max(0, this.clock - was.at)) * (on ? 7 : 4)
+    const on = was.on ? far < 5.2 || (far < 7.8 && between(2.1)) : far < 4.3 || (far < 6.6 && between(1.6))
+    const step = Math.min(0.1, Math.max(0, this.clock - was.at)) * (on ? 4.2 : 3)
     const k = clamp(was.k + (on ? step : -step), 0, 1)
     b.glass.set(this.seeing, { k, at: this.clock, on })
     return smooth(k)
@@ -1292,30 +1294,41 @@ export class KartScene implements Scene {
    * Messages come a moment late, so two karts may be in each other here and not over there. In the picture they never
    * are: they give way to the side, and sparks fly where they touch. My own stays where I drive it.
    */
-  private part(all: Array<{ readonly id: string; readonly at: Seen | null; aside: number }>, track: Track, dt: number) {
-    const you = this.args!.you
-    for (let turn = 0; turn < 2; turn++) {
+  private part(all: Array<{ readonly id: string; readonly at: Seen | null; aside: number; on: number }>, track: Track, dt: number) {
+    // The ones a picture follows stay where they are driven: everyone else makes room.
+    const kept = new Set(this.args!.tv ? this.watched() : [this.args!.you ?? ""])
+    const room = all.map(({ at, id }) => {
+      const e = extent((at?.h ?? 0) + (this.bodies.get(id)?.slide ?? 0)), more = at?.shielded ? 0.22 : 0
+      return { long: e.long + more, wide: e.wide + more }
+    })
+    for (let turn = 0; turn < 3; turn++) {
       for (let i = 0; i < all.length; i++) {
         const a = all[i]
         if (!a.at) continue
         for (let j = i + 1; j < all.length; j++) {
           const b = all[j]
-          if (!b.at || Math.abs(a.at.s - b.at.s) > LONG || Math.abs(a.at.y - b.at.y) > 1) continue
-          const dx = a.at.x + a.aside - b.at.x - b.aside
-          // Nose to tail they may be in line, so the closer they are along the road the more room they need across it.
-          const beside = clamp((LONG - Math.abs(a.at.s - b.at.s)) / 0.7, 0, 1)
-          const deep = WIDE * beside - Math.abs(dx)
-          if (deep <= 0) continue
-          const side = dx === 0 ? 1 : Math.sign(dx)
-          const mine = a.id === you ? 0 : b.id === you ? 1 : 0.5
+          if (!b.at || Math.abs(a.at.y - b.at.y) > 1) continue
+          const ds = a.at.s + a.on - b.at.s - b.on, deepS = room[i].long + room[j].long - Math.abs(ds)
+          if (deepS <= 0) continue
+          const dx = a.at.x + a.aside - b.at.x - b.aside, deepX = room[i].wide + room[j].wide - Math.abs(dx)
+          if (deepX <= 0) continue
+          const side = dx === 0 ? 1 : Math.sign(dx), first = ds === 0 ? 1 : Math.sign(ds)
+          const mine = kept.has(a.id) === kept.has(b.id) ? 0.5 : kept.has(a.id) ? 0 : 1
           if (turn === 0) {
             // They lean on each other.
             const p = this.bodies.get(a.id), q = this.bodies.get(b.id)
             if (p) p.leaning -= side * dt * 26
             if (q) q.leaning += side * dt * 26
           }
-          a.aside += side * deep * mine
-          b.aside -= side * deep * (1 - mine)
+          // The shorter way out, unless a rail is in the way.
+          const wall = (mine > 0 && Math.abs(a.at.x + a.aside + side * deepX * mine) > EDGE) || (mine < 1 && Math.abs(b.at.x + b.aside - side * deepX * (1 - mine)) > EDGE)
+          if (deepS < deepX || wall) {
+            a.on += first * deepS * mine
+            b.on -= first * deepS * (1 - mine)
+          } else {
+            a.aside += side * deepX * mine
+            b.aside -= side * deepX * (1 - mine)
+          }
           if (turn === 0 && !this.stage.calm && Math.random() < dt * 22) {
             const spot = spotAt(track, (a.at.s + b.at.s) / 2), p = place(spot, (a.at.x + b.at.x) / 2, 0.45)
             for (let n = 0; n < 3; n++) {
@@ -1329,12 +1342,13 @@ export class KartScene implements Scene {
 
   /** Poses every kart: wheels, lean, bounce, driver. */
   private dress(g: KartView, track: Track, dt: number) {
-    const all = g.order.map((id) => ({ id, at: this.at(id), aside: 0 }))
+    const all = g.order.map((id) => ({ id, at: this.at(id), aside: 0, on: 0 }))
     this.part(all, track, dt)
-    for (const { aside: given, at: k, id } of all) {
+    for (const { aside: given, at: k, id, on: shifted } of all) {
       const b = this.bodies.get(id)
       if (!b || !k) continue
-      const spot = spotAt(track, k.s)
+      b.ahead = lerp(b.ahead, shifted, 1 - Math.exp(-dt * 24))
+      const spot = spotAt(track, k.s + b.ahead)
       const { boosted, drifting, spinning } = k
       const flying = k.y > 0.05
 

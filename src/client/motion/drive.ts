@@ -196,13 +196,19 @@ export const drive = (track: Track, k: Kart, c: Controls, behind: number, dt: nu
   return bumps
 }
 
+/** Half of the room a kart takes, along the road and across it, when it is turned by `yaw`. */
+export const extent = (yaw: number) => ({ long: LONG / 2 * Math.abs(Math.cos(yaw)) + WIDE / 2 * Math.abs(Math.sin(yaw)), wide: WIDE / 2 * Math.abs(Math.cos(yaw)) + LONG / 2 * Math.abs(Math.sin(yaw)) })
+
 /** How close the middles of two karts can get, along the road and across it. */
 export const LONG = 2.7, WIDE = 2.15
 /** Two karts that touch push each other apart. It moves only `k`: the other one is moved by whoever drives it. */
-export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; readonly m: number; readonly v: number; readonly y: number }): boolean => {
+export const bounce = (k: Kart, o: { readonly s: number; readonly x: number; readonly m: number; readonly v: number; readonly y: number; readonly drifting?: boolean; readonly shield?: number; readonly shielded?: boolean }): boolean => {
+  // Sideways in a drift it needs more room across the road, and a shield is as big as it looks.
+  const round = (k.shield > 0 ? 0.3 : 0) + (o.shielded || (o.shield ?? 0) > 0 ? 0.3 : 0)
+  const wide = WIDE + (k.drifting ? 0.22 : 0) + (o.drifting ? 0.22 : 0) + round, long = LONG + round
   const ds = k.s - o.s, dx = k.x - o.x
-  if (Math.abs(ds) >= LONG || Math.abs(dx) >= WIDE || Math.abs(k.y - o.y) > 0.9) return false
-  const deepX = WIDE - Math.abs(dx), deepS = LONG - Math.abs(ds)
+  if (Math.abs(ds) >= long || Math.abs(dx) >= wide || Math.abs(k.y - o.y) > 0.9) return false
+  const deepX = wide - Math.abs(dx), deepS = long - Math.abs(ds)
   // Nose to tail: the one behind slows down to the speed of the one in front.
   if (deepS < deepX * 0.8) {
     k.s += Math.sign(ds || 1) * deepS * 0.35
