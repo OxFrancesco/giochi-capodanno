@@ -2,7 +2,7 @@
 
 SOUNDS: number: (name, group, [takes], [other candidates]). A take is (file, start, seconds, settings). When a sound has several takes the
 mixer picks a different one each time. Settings: hp and lp cut lows and highs (hertz), fi and fo fade in and out (seconds), sp plays it
-faster or slower, even takes the pulse out of a noise, then joins more pieces to it, under lays a loop of another recording below it (file, start, seconds, decibels), loop makes a seamless loop with a crossfade of that many seconds, rate is the sample rate in the pack, raw stores it without compression, lv is loudness
+faster or slower, even takes the pulse out of a noise, then joins more pieces to it, join is how long they blend, under lays a loop of another recording below it (file, start, seconds, decibels), loop makes a seamless loop with a crossfade of that many seconds, rate is the sample rate in the pack, raw stores it without compression, lv is loudness
 in decibels against the others, dip lowers 2 to 5 kHz by that many decibels.
 ENGINES: name: [(number, file, start, seconds, pitch guide)]. Each one becomes a loop with one steady pitch."""
 
@@ -88,10 +88,10 @@ MORE = {
   17:[('fs/593601',4.2,5,dict(loop=.4,hp=700,lp=6000,dip=3,rate=22050,len=2.6)),('fs/593601',4.2,8,dict(loop=.6,hp=600,lp=6500,dip=3,rate=22050,len=3,even=1))],
   31:[('fs/329963',.01,.6,dict(fo=.3))],
   47:[('fs/458398',0,.4,dict(fo=.2,dip=2))],
-  51:[('fs/403252',.79,.24,dict(fo=.06,lp=6000,dip=3))],
+  51:[('fs/403252',.79,.24,dict(fo=.06,lp=6000,dip=3)),('fs/403252',.79,.24,dict(fo=.09,lp=6000,dip=3,then=[('fs/403252',2.27,.2),('fs/403252',.86,.14)],join=.025))],
   56:[('fs/26349',.07,.5,dict(fo=.2))],
   57:[('fs/692828',0,.3,dict(fo=.12))],
   18:[('fs/396293',7.5,6,dict(loop=.8,hp=120,rate=16000,len=4))],
 }
 SOUNDS[37]=('bonk','impacts',[('fs/607215',0,.45,dict(fo=.2))],[('fs/533093',0,.35,dict(fo=.15)),('fs/692828',0,.35,dict(fo=.15))])
-CHOSEN = {10:'E',12:'E',13:'D',14:'E',15:'D',16:'D',17:'E',18:'D',20:'B',21:'B',22:'B',23:'B',25:'B',31:'D',32:'B',34:'B',35:'C',36:'C',41:'B',42:'B',44:'B',46:'C',47:'D',50:'B',51:'D',56:'D',57:'D',61:'B',62:'C',63:'C',67:'B'}
+CHOSEN = {10:'E',12:'E',13:'D',14:'E',15:'D',16:'D',17:'E',18:'D',20:'B',21:'B',22:'B',23:'B',25:'B',31:'D',32:'B',34:'B',35:'C',36:'C',41:'B',42:'B',44:'B',46:'C',47:'D',50:'B',51:'E',56:'D',57:'D',61:'B',62:'C',63:'C',67:'B'}

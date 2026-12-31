@@ -30,6 +30,11 @@ def noise_loop(x,fade,want):
 def present(x):
     """what a phone can play of an engine: a broad lift around 750 Hz, wide enough not to whistle"""
     X=np.fft.rfft(x); f=np.fft.rfftfreq(len(x),1/SR)+1e-6; return np.fft.irfft(X*10**(7/20*np.exp(-(np.log2(f/750)/1.1)**2)),len(x))
+def tamed(x,most,dip=0):
+    """tones of an engine that stick out between 900 and 4500 Hz come down to `most` decibels over their surroundings: no whistle, same loudness"""
+    X=np.fft.rfft(x); f=np.fft.rfftfreq(len(x),1/SR); P=np.abs(X)**2; d=f[1]; u=smooth(P,2*int(8/d)+3)+1e-12; v=smooth(P,2*int(260/d)+3)+1e-12; g=np.minimum(1,np.sqrt(10**(most/10)*v/u)); m=np.clip((f-800)/150,0,1)*np.clip((5000-f)/400,0,1)
+    if dip: g=g*10**(-dip/20*np.exp(-(np.log2((f+1)/1500)/.6)**2))
+    return np.fft.irfft(X*(1-m+m*g),len(x))
 def even(x):
     """a noise without pulse: in every band the loudness stays where it is on average"""
     n=1024; h=256; w=np.hanning(n+1)[:n]; p=np.pad(x,n,'reflect'); k=(len(p)-n)//h+1; F=np.array([np.fft.rfft(p[i*h:i*h+n]*w) for i in range(k)]); e=np.geomspace(2,n//2+1,15).astype(int); e[0]=0; G=np.ones(F.shape)
@@ -54,7 +59,7 @@ def take(t):
     if sp!=1: x=np.interp(np.arange(0,len(x)-1,sp),np.arange(len(x)),x)
     x=cutoff(x,o.get('hp',35),o.get('lp',0),o.get('dip',0))
     for q,b,m in o.get('then',[]):
-        u=load(find(q),SR,ss=b,t=m); u=cutoff(u-u.mean(),o.get('hp',35),o.get('lp',0),o.get('dip',0)); u*=x.std()/u.std(); F=int(.35*SR); k=np.linspace(0,np.pi/2,F); x=np.concatenate([x[:-F],x[-F:]*np.cos(k)+u[:F]*np.sin(k),u[F:]])
+        u=load(find(q),SR,ss=b,t=m); u=cutoff(u-u.mean(),o.get('hp',35),o.get('lp',0),o.get('dip',0)); u*=x.std()/u.std(); F=int(o.get('join',.35)*SR); k=np.linspace(0,np.pi/2,F); x=np.concatenate([x[:-F],x[-F:]*np.cos(k)+u[:F]*np.sin(k),u[F:]])
     if 'even' in o: x=even(even(x))
     if 'loop' in o:
         x=noise_loop(x,o['loop'],o.get('len'))
@@ -114,7 +119,7 @@ def wav(name,x):
     if AUD: os.makedirs(AUD,exist_ok=True); save(f'{AUD}/{name}.wav',x)
 for name,ls in ENGINES.items():
     for i,p,a,n,g in ls:
-        x=load(find(p),SR,ss=a,t=n); x=cutoff(x-x.mean(),lo=30); x=cutoff(cutoff(x,dip=12,hi=3500),dip=6) if name=='scooter' else present(x); y,hz,s=flat(x,g); z,hz,c=loop(y,hz,min(1.3,(n-.35)*.8)); z*=min(10**((-17-loud(z))/20),.96/np.abs(z).max())
+        x=load(find(p),SR,ss=a,t=n); x=cutoff(x-x.mean(),lo=30); x=cutoff(cutoff(x,dip=12,hi=3500),dip=6) if name=='scooter' else present(x); y,hz,s=flat(x,g); z,hz,c=loop(y,hz,min(1.3,(n-.35)*.8)); z=tamed(z,2,4) if i==6 else tamed(z,4) if i in (5,8,9) else z; z*=min(10**((-17-loud(z))/20),.96/np.abs(z).max())
         r=put(i,z,44100 if i<4 else 32000,True,hz); used.append((p,a,n,f'engine {name}')); report.append(f'{i} {name} {hz:.1f} Hz {len(z)/SR:.2f}s seam {c:.2f} adpcm {r[0]:.0f} dB {r[1]//1024}K'); wav(f'engine-{name}-{i}',np.tile(z,4))
 for i,(name,group,takes,alts) in SOUNDS.items():
     letters=[takes[0]]+alts+MORE.get(i,[])
