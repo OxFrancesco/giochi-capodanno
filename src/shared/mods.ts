@@ -62,9 +62,15 @@ export const BladeRules = Schema.Struct({ hits: Schema.Number, sips: Schema.Numb
 export type BladeRules = typeof BladeRules.Type
 export const BLADE_RULES: BladeRules = { hits: 3, sips: 2 }
 
-export const BottleRules = Schema.Struct({ sips: Schema.Number })
+/** A truth or a dare somebody at the table wrote. */
+export const OwnCard = Schema.Struct({ dare: Schema.Boolean, text: Schema.String })
+export type OwnCard = typeof OwnCard.Type
+export const BottleRules = Schema.Struct({
+  sips: Schema.Number,
+  cards: Schema.optional(Schema.Array(OwnCard)) // missing in rules saved before people could write them
+})
 export type BottleRules = typeof BottleRules.Type
-export const BOTTLE_RULES: BottleRules = { sips: 2 }
+export const BOTTLE_RULES: BottleRules = { sips: 2, cards: [] }
 
 const Cells = Schema.Record(Schema.String, CustomCell)
 export const Mods = Schema.Struct({
@@ -107,10 +113,23 @@ const CELLS = { alcolizzato: 72, viafine: 60 }
 export const MAX_SIPS = 5
 export const MAX_CARD_RULES = 8
 export const TEXT_LENGTH = 90
+export const MAX_OWN_CARDS = 60
+export const OWN_CARD_LENGTH = 120
 
-const text = (s: string, most: number) => s.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, most).trim()
+/** Without line breaks and invisible characters, except the one that joins emoji such as a family. */
+const text = (s: string, most: number) =>
+  s.replace(/(?:(?!\u200d)[\p{C}\s])+/gu, " ").trim().slice(0, most).replace(/[\ud800-\udbff]$/, "").replace(/^[\u200d\s]+|[\u200d\s]+$/g, "")
 const within = (n: number, low: number, high: number) => (Number.isFinite(n) ? Math.min(high, Math.max(low, Math.round(n))) : low)
 const sips = (n: number) => within(n, 0, MAX_SIPS)
+
+const ownCards = (cards: ReadonlyArray<OwnCard>): Array<OwnCard> => {
+  const out: Array<OwnCard> = []
+  for (const { dare, text: written } of cards) {
+    const card = { dare, text: text(written, OWN_CARD_LENGTH) }
+    if (card.text !== "" && out.length < MAX_OWN_CARDS && !out.some((c) => c.dare === dare && c.text === card.text)) out.push(card)
+  }
+  return out
+}
 
 /** Whatever a phone or a file sends, this is what a table can play with. */
 export const cleanMods = (m: Mods): Mods => {
@@ -153,7 +172,7 @@ export const cleanMods = (m: Mods): Mods => {
     },
     kart: { track: within(kart.track, -1, TRACKS - 1), laps: within(kart.laps, 1, 5), items: kart.items, sips: sips(kart.sips) },
     blades: { hits: within(blades.hits, 1, 7), sips: sips(blades.sips) },
-    bottle: { sips: sips(bottle.sips) }
+    bottle: { sips: sips(bottle.sips), cards: ownCards(bottle.cards ?? []) }
   }
 }
 

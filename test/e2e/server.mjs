@@ -61,6 +61,14 @@ const later = await (await me((await signIn()).cookie)).json()
 check("the rules are there at the next sign-in", later.kept.variants[0]?.mods.alcolizzato[4].text === "Fai il gatto" && later.kept.lang === "en", later)
 check("and only for that person", (await (await me(bruno.cookie)).json()).kept.variants.length === 0)
 check("thirty saved rules become twenty", (await (await put(bruno.cookie, { ...kept, variants: Array.from({ length: 30 }, (_, i) => ({ id: `v${i}`, mods: casa })) })).json()).kept.variants.length === 20)
+const own = [{ dare: true, text: "Balla come Luca" }]
+const withCards = (bottle) => ({ ...kept, variants: [{ id: "abc", mods: { ...casa, bottle } }] })
+const cardsNow = async () => (await (await me(anna.cookie)).json()).kept.variants[0].mods.bottle.cards
+await put(anna.cookie, withCards({ sips: 2, cards: own }))
+await put(anna.cookie, withCards({ sips: 3 }))
+check("an old page or terminal can't lose somebody's cards", JSON.stringify(await cardsNow()) === JSON.stringify(own), await cardsNow())
+await put(anna.cookie, withCards({ sips: 3, cards: [] }))
+check("and deleting them works", (await cardsNow()).length === 0, await cardsNow())
 const out = await get("/auth/logout", { method: "POST", headers: { cookie: anna.cookie } })
 check("signing out ends the session at WorkOS too", /sessions\/logout\?session_id=session_/.test((await out.json()).to) && /Max-Age=0/.test(out.headers.getSetCookie()[0]))
 
@@ -75,7 +83,7 @@ check("a made-up code gets nothing", (await get("/auth/device/token", { method: 
 
 // ---------- a room ----------
 const sockets = []
-const enter = (code, name, { tv = false, v = "?v=4" } = {}) =>
+const enter = (code, name, { tv = false, v = "?v=5" } = {}) =>
   new Promise((done) => {
     const p = { said: [], snap: null, mods: null, code: null, you: null }
     const ws = p.ws = new WebSocket(`${base.replace("http", "ws")}/ws${code ? `/${code}` : ""}${v}`)

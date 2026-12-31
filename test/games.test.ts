@@ -7,7 +7,9 @@ import { begin, playBack, type Step, take } from "../src/game/replay.ts"
 import * as Rooms from "../src/game/room.ts"
 import * as Uno from "../src/game/uno.ts"
 import { BOARDS, notPicked } from "../src/shared/boards.ts"
-import { promptOf, TRUTHS } from "../src/shared/bottle.ts"
+import { keepCards } from "../src/shared/account.ts"
+import { cardsFor, DARES, FIRST_MOODS, type Mood, MOODS, promptOf, TRUTHS } from "../src/shared/bottle.ts"
+import { cleanMods, MAX_OWN_CARDS, type Mods, ORIGINAL, OWN_CARD_LENGTH, type OwnCard } from "../src/shared/mods.ts"
 import { type Action, COLORS, type GameId, GRID, MAX_PLAYERS, playable, shipCells, Snapshot } from "../src/shared/protocol.ts"
 import { sayAll } from "../src/shared/say.ts"
 import { Schema } from "effect"
@@ -396,7 +398,8 @@ describe("the bottle", () => {
     const room = setup(3, "bottle")
     room.level = 2
     const asked: Array<number> = []
-    for (let i = 0; i < TRUTHS.length + 1; i++) {
+    const many = cardsFor(false, room.moods, time).length
+    for (let i = 0; i < many + 1; i++) {
       const g = room.game as Bottle.State
       Rooms.act(room, g.turn, { t: "spin" })
       const { to } = g.spin!
@@ -407,7 +410,130 @@ describe("the bottle", () => {
       Rooms.act(room, to, { t: i === 0 ? "refuse" : "done" })
       expect(Rooms.player(room, to)!.drinks - drinks).toBe(i === 0 ? 2 : 0)
     }
-    expect(new Set(asked.slice(0, TRUTHS.length)).size).toBe(TRUTHS.length)
+    expect(new Set(asked.slice(0, many)).size).toBe(many)
+  })
+  /** What comes up, `n` times in a row. */
+  const ask = (room: Rooms.Room, n: number, dare = false) =>
+    Array.from({ length: n }, () => {
+      const g = room.game as Bottle.State
+      Rooms.act(room, g.turn, { t: "spin" })
+      Rooms.act(room, g.spin!.to, { t: dare ? "dare" : "truth" })
+      const card = g.card!
+      Rooms.act(room, g.spin!.to, { t: "done" })
+      return card
+    })
+  const only = (room: Rooms.Room, moods: ReadonlyArray<Mood>) => {
+    for (const mood of moods) Rooms.act(room, "p0", { t: "mood", mood, on: true })
+    for (const mood of MOODS) if (!moods.includes(mood)) Rooms.act(room, "p0", { t: "mood", mood, on: false })
+  }
+  test("only the moods the host picked come up, also when they change in the middle of a game", () => {
+    Rooms.random.next = seeded(11)
+    const room = setup(3, "bottle")
+    expect(Rooms.view(room, "p1").moods).toEqual([...FIRST_MOODS])
+    for (const moods of [["calm", "funny"], ["spicy"], ["kisses"], ["calm", "kisses"]] as const) {
+      only(room, moods)
+      for (const dare of [false, true]) {
+        const list = dare ? DARES : TRUTHS
+        const seen = new Set(ask(room, 200, dare).map((c) => list[c.i].mood))
+        expect([...seen].sort()).toEqual([...moods].sort())
+      }
+    }
+    only(room, ["spicy"])
+    Rooms.act(room, "p0", { t: "mood", mood: "spicy", on: false })
+    expect(Rooms.view(room, "p1").moods).toEqual(["spicy"])
+    expect(() => Rooms.act(room, "p1", { t: "mood", mood: "calm", on: true })).toThrow("hostOnly")
+  })
+  test("the New Year cards stay out for the rest of the year", () => {
+    const newYear = (day: string) => [false, true].map((dare) => cardsFor(dare, MOODS, Date.parse(day)).filter((i) => (dare ? DARES : TRUTHS)[i].newYear).length)
+    for (const day of ["2026-12-20", "2026-12-31T23:59:00Z", "2027-01-10"]) expect(Math.min(...newYear(day))).toBeGreaterThan(0)
+    for (const day of ["2026-12-19", "2027-01-11", "2027-06-15"]) expect(newYear(day)).toEqual([0, 0])
+    for (const mood of MOODS) for (const dare of [false, true]) expect(cardsFor(dare, [mood], Date.parse("2027-06-15")).length).toBeGreaterThanOrEqual(20)
+  })
+  test("their own cards come up early, once each, as they wrote them", () => {
+    Rooms.random.next = seeded(5)
+    const room = setup(3)
+    const cards = ["Chi ha perso le chiavi di Marco?", "Racconta la gita a Rimini", "Chi russa di più?"].map((text) => ({ dare: false, text }))
+    Rooms.act(room, "p0", { t: "mods", mods: { ...ORIGINAL, bottle: { sips: 2, cards: [...cards, { dare: true, text: "Balla come Luca" }] } } })
+    Rooms.act(room, "p0", { t: "start", game: "bottle" })
+    const many = cardsFor(false, room.moods, time).length + cards.length
+    const asked = ask(room, many)
+    const at = cards.map((c) => asked.findIndex((x) => x.text === c.text))
+    expect(Math.min(...at)).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...at)).toBeLessThan(40)
+    expect(new Set(asked.map((c) => c.text ?? c.i)).size).toBe(many)
+    expect(asked.some((c) => c.text === "Balla come Luca")).toBe(false)
+    const mine = asked[at[0]]
+    expect(promptOf(mine, "it")).toBe(mine.text!)
+    expect(promptOf(mine, "en")).toBe(mine.text!)
+  })
+  test("when a mood runs out only its cards start over, and never with the one that just came up", () => {
+    Rooms.random.next = seeded(21)
+    const room = setup(3, "bottle")
+    for (let k = 0; k < 40; k++) {
+      Rooms.act(room, "p0", { t: "lobby" })
+      Rooms.act(room, "p0", { t: "start", game: "bottle" })
+      only(room, ["spicy"])
+      const spicy = ask(room, 20).map((c) => c.i)
+      only(room, ["kisses"])
+      const kisses = ask(room, 45).map((c) => c.i)
+      expect(kisses.some((i, at) => i === kisses[at - 1])).toBe(false)
+      only(room, ["spicy"])
+      const rest = cardsFor(false, ["spicy"], time).length - spicy.length
+      expect(ask(room, rest).filter((c) => spicy.includes(c.i))).toEqual([])
+    }
+  })
+  test("a game that was already going when moods came says that spicy cards are in it", () => {
+    const room = setup(3, "bottle")
+    delete room.moods
+    expect(Rooms.view(room, "p1").moods).toEqual(["calm", "funny", "spicy"])
+    Rooms.act(room, "p0", { t: "mood", mood: "spicy", on: false })
+    expect(room.moods as unknown).toEqual(["calm", "funny"])
+  })
+  test("an account keeps the cards when an old page or terminal saves the rules without them", () => {
+    const cards = [{ dare: true, text: "Balla come Luca" }]
+    const kept = (bottle: Mods["bottle"]) => ({ variants: [{ id: "a", mods: { ...ORIGINAL, name: "Casa", bottle } }], look: null, lang: null })
+    const after = (bottle: Mods["bottle"]) => keepCards(kept(bottle), kept({ sips: 2, cards })).variants[0].mods.bottle
+    expect(after({ sips: 4 })).toEqual({ sips: 4, cards })
+    expect(after(undefined)).toEqual({ sips: 2, cards })
+    expect(after({ sips: 2, cards: [] })).toEqual({ sips: 2, cards: [] })
+    expect(keepCards(kept({ sips: 1 }), { variants: [], look: null, lang: null }).variants[0].mods.bottle).toEqual({ sips: 1 })
+  })
+  test("cleans what a phone sends as cards, and still reads rules from before them", () => {
+    const own = (cards: Array<OwnCard>) => cleanMods({ ...ORIGINAL, bottle: { sips: 2, cards } }).bottle!.cards!
+    expect(own([{ dare: true, text: "  a\n\u0007 b " }, { dare: true, text: "a b" }, { dare: false, text: "a b" }, { dare: false, text: " " }])).toEqual([{ dare: true, text: "a b" }, { dare: false, text: "a b" }])
+    expect(own([{ dare: true, text: "x".repeat(500) }])[0].text.length).toBe(OWN_CARD_LENGTH)
+    expect(own(Array.from({ length: 200 }, (_, i) => ({ dare: true, text: `n ${i}` }))).length).toBe(MAX_OWN_CARDS)
+    const couple = "\u{1f469}\u200d\u2764\ufe0f\u200d\u{1f48b}\u200d\u{1f469}"
+    expect(own([{ dare: true, text: `Bacia ${couple}` }, { dare: true, text: " \u200d " }])).toEqual([{ dare: true, text: `Bacia ${couple}` }])
+    expect(own([{ dare: true, text: `${"x".repeat(OWN_CARD_LENGTH - 1)}\u{1f48b}` }])[0].text).toBe("x".repeat(OWN_CARD_LENGTH - 1))
+    expect(cleanMods({ ...ORIGINAL, bottle: { sips: 3 } }).bottle).toEqual({ sips: 3, cards: [] })
+  })
+  test("a game recorded before moods asks the same things again", () => {
+    // How it drew then: one of the 60 that hadn't come up.
+    const then = (seed: number) => {
+      Rooms.random.next = seeded(seed)
+      const room = setup(3, "bottle")
+      const used: Array<number> = []
+      return Array.from({ length: 130 }, () => {
+        const g = room.game as Bottle.State
+        Rooms.act(room, g.turn, { t: "spin" })
+        if (used.length >= 60) used.length = 0
+        const left = Array.from({ length: 60 }, (_, i) => i).filter((i) => !used.includes(i))
+        const i = left[Rooms.int(left.length)]
+        used.push(i)
+        Object.assign(g, { card: { dare: false, i }, phase: "card" })
+        Rooms.act(room, g.spin!.to, { t: "done" })
+        return `${g.spin!.to} ${i}`
+      })
+    }
+    Rooms.random.next = seeded(9)
+    const room = setup(3, "bottle")
+    delete room.moods
+    const now = Array.from({ length: 130 }, () => {
+      const [card] = ask(room, 1)
+      return `${(room.game as Bottle.State).spin!.to} ${card.i}`
+    })
+    expect(now).toEqual(then(9))
   })
   test("points at computers only when nobody else is there", () => {
     Rooms.random.next = seeded(3)

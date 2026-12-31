@@ -19,7 +19,7 @@ const code = (await page.locator(".code").innerText()).trim()
 let token = null
 const bot = () =>
   new Promise((done) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=4`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=5`)
     ws.onopen = () => ws.send(JSON.stringify({ t: "join", code, name: "Giulia", token, tv: false }))
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data)
@@ -27,8 +27,8 @@ const bot = () =>
     }
   })
 let giulia = await bot()
-await page.locator(".tab", { hasText: "Medio" }).click()
-await page.locator(".tab.on", { hasText: "Medio" }).waitFor()
+await page.locator(".options:not(.bots) > .tabs .tab", { hasText: "Medio" }).click()
+await page.locator(".options:not(.bots) .tab.on", { hasText: "Medio" }).waitFor()
 check("the host can choose how much to drink", true)
 await page.locator(".game", { hasText: "Battle Shots" }).click()
 await page.getByRole("button", { name: "Inizia in 2" }).click()

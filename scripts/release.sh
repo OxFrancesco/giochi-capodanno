@@ -18,14 +18,15 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 deploy() { (cd "$1" && cf deploy --prebuilt --message "$2" "${@:3}" 2>&1 | grep -E 'rror|Version ID|complete'); }
+answers() { [ "$(curl -sI -o /dev/null -m 5 -w '%{http_code}' "$1")" = 200 ]; }
 # Good when every new file answers 40 times in a row, and never sooner than 75 seconds.
 settle() {
   local good=0 from=$SECONDS
   while [ $good -lt 40 ] || [ $((SECONDS - from)) -lt 75 ]; do
-    local ok=1
-    for f in "$NEW/$ASSETS"/*; do
-      [ "$(curl -s -o /dev/null -m 5 -w '%{http_code}' "$SITE/assets/$(basename "$f")?$RANDOM")" = 200 ] || ok=0
-    done
+    local ok=1 asks=()
+    # Only the headers, all files at once: downloading them in full 40 times doesn't fit in 5 minutes on a slow line.
+    for f in "$NEW/$ASSETS"/*; do answers "$SITE/assets/$(basename "$f")?$RANDOM" & asks+=($!); done
+    for ask in "${asks[@]}"; do wait "$ask" || ok=0; done
     if [ $ok = 1 ]; then good=$((good + 1)); else good=0; fi
     [ $((SECONDS - from)) -gt 300 ] && { echo "still not everywhere after 5 minutes"; return 1; }
     sleep 0.3

@@ -1,3 +1,4 @@
+import { MOODS } from "../shared/bottle.ts"
 import { cellAt, notPicked } from "../shared/boards.ts"
 import { words } from "../shared/i18n.ts"
 import { isOriginal, type Mods, ORIGINAL, sameMods, type Variant } from "../shared/mods.ts"
@@ -67,6 +68,10 @@ export const play = (options: {
         if (snap.players.length > 1) for (const game of GameId.literals.filter((id) => !MOVING.includes(id)).sort((a, b) => Number(b === options.first) - Number(a === options.first))) add(w.cli.startGame(w.games[game]), { t: "start", game })
         add(`${w.howMuch}: ${w.levels[snap.level]}`, { t: "level", level: (snap.level + 1) % w.levels.length })
         add(`${w.dice}: ${snap.dice === 1 ? w.oneDie : w.twoDice}`, { t: "dice", dice: snap.dice === 1 ? 2 : 1 })
+        for (const mood of MOODS) {
+          const on = snap.moods.includes(mood)
+          add(`${on ? coral("● ") : ""}${w.bottle.cards}: ${w.bottle.moods[mood]}`, { t: "mood", mood, on: !on })
+        }
         const all: ReadonlyArray<Mods> = [ORIGINAL, ...options.rules.map((v) => v.mods)]
         const on = mods ?? ORIGINAL
         if (all.length > 1) {

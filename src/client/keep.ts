@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { cleanKept, Kept, merge, NOTHING } from "../shared/account.ts"
+import { cleanKept, keepCards, Kept, merge, NOTHING } from "../shared/account.ts"
 import { memory } from "./net.ts"
 
 // What someone keeps between parties: their rules, their style and their language. It always lives on the phone, and
@@ -16,7 +16,8 @@ const read = (key: keyof Kept): Partial<Kept> => {
     return {}
   }
 }
-export const kept = (): Kept => cleanKept({ ...NOTHING, ...read("variants"), ...read("look"), ...read("lang") })
+const written = (): Kept => ({ ...NOTHING, ...read("variants"), ...read("look"), ...read("lang") })
+export const kept = (): Kept => cleanKept(written())
 
 const store = (part: Partial<Kept>) => {
   for (const [key, value] of Object.entries(part)) memory.set(key, value === null ? null : JSON.stringify(value))
@@ -57,7 +58,12 @@ export const loadMe = async (): Promise<Me | null> => {
     }
     const account = cleanKept(decode(me.kept))
     const mine = kept()
-    const joined = memory.get("account") === null ? merge(account, mine) : memory.get("unsaved") !== null ? mine : account
+    const joined = memory.get("account") === null
+      ? merge(account, mine)
+      // What this phone never got to send may come from a page that didn't know about people's own cards.
+      : memory.get("unsaved") !== null
+      ? cleanKept(keepCards(written(), account))
+      : account
     // The language belongs to the phone. The account's is only for a phone where nobody chose one.
     const next = { ...joined, lang: mine.lang ?? account.lang }
     memory.set("account", "1")

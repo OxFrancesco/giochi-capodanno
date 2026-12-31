@@ -347,6 +347,13 @@ const it = {
     dare: "Obbligo",
     truthFor: (name: string) => `Verità per ${name}`,
     dareFor: (name: string) => `Obbligo per ${name}`,
+    cards: "Carte",
+    moods: { calm: "Tranquille", funny: "Divertenti", spicy: "Piccanti", kisses: "Baci" },
+    yours: "Le vostre carte",
+    add: "Aggiungi carta",
+    text: "Testo della carta",
+    remove: "Rimuovi carta",
+    about: "Si mescolano alle carte del gioco ed escono spesso.",
     rules: { sips: "Sorsi per chi passa" }
   },
 
@@ -797,6 +804,13 @@ const en: Words = {
     dare: "Dare",
     truthFor: (name) => `Truth for ${name}`,
     dareFor: (name) => `Dare for ${name}`,
+    cards: "Cards",
+    moods: { calm: "Calm", funny: "Funny", spicy: "Spicy", kisses: "Kisses" },
+    yours: "Your cards",
+    add: "Add a card",
+    text: "Card text",
+    remove: "Remove card",
+    about: "They mix into the game deck and come up often.",
     rules: { sips: "Sips for whoever passes" }
   },
 

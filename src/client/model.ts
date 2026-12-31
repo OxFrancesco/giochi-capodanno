@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Kept } from "../shared/account.ts"
-import { CardRule, CustomCell, Mods, Variant } from "../shared/mods.ts"
+import { CardRule, CustomCell, Mods, OwnCard, Variant } from "../shared/mods.ts"
 import { Action, type Alert, GameId, SaidSchema, Snapshot } from "../shared/protocol.ts"
 import { defaultStyle, Look } from "../shared/style.ts"
 
@@ -26,7 +26,8 @@ export const Editing = Schema.Struct({
   mods: Mods,
   n: Schema.Number, // goes up with every change, so only the last one is sent
   cell: Schema.NullOr(Schema.Struct({ i: Schema.Number, draft: CustomCell })),
-  card: Schema.NullOr(Schema.Struct({ i: Schema.Number, draft: CardRule })) // i past the end adds one
+  card: Schema.NullOr(Schema.Struct({ i: Schema.Number, draft: CardRule })), // i past the end adds one
+  own: Schema.NullOr(Schema.Struct({ i: Schema.Number, draft: OwnCard })) // a truth or a dare of theirs, the same way
 })
 export type Editing = typeof Editing.Type
 
@@ -66,6 +67,7 @@ export const Model = Schema.Struct({
   snap: Schema.NullOr(Snapshot),
   lost: Schema.Boolean,
   sending: Schema.Boolean, // a move is on its way: taps wait for the answer
+  asked: Schema.NullOr(Schema.Struct({ n: Schema.Number, level: Schema.Number })), // the bots the host wants, until the room has them
   settled: Schema.Number, // the last dice throw whose animation is over
   acked: Schema.Number, // the last "Bevi" already seen
   game: GameId, // what the host is about to start
@@ -118,6 +120,10 @@ export const Message = UiSchema.TaggedEnum({
   EditedCard: { draft: CardRule },
   SavedCard: {},
   RemovedCard: { i: Schema.Number },
+  OpenedOwn: { i: Schema.NullOr(Schema.Number) },
+  EditedOwn: { draft: OwnCard },
+  SavedOwn: {},
+  RemovedOwn: { i: Schema.Number },
   Settled: { n: Schema.Number },
   TappedCell: { cell: Schema.Number },
   TappedDeck: {},

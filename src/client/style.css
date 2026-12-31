@@ -375,6 +375,10 @@ h2 {
 .tint:disabled {
   opacity: 0.18;
 }
+.tab:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
 :is(.tab, .tint):focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
@@ -390,7 +394,8 @@ h2 {
   grid-template-columns: 1fr 1.6fr;
   align-items: center;
 }
-.beside .tabs {
+.beside .tabs,
+.tabs.two {
   grid-template-columns: 1fr 1fr;
 }
 
@@ -420,6 +425,7 @@ h2 {
   color: inherit;
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
   touch-action: manipulation;
 }

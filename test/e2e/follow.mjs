@@ -8,7 +8,7 @@ let code = null
 const bots = []
 const bot = (name) =>
   new Promise((done) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=4`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=5`)
     const b = { ws, send: (m) => ws.send(JSON.stringify(m)) }
     ws.onopen = () => b.send({ t: "join", code, name, token: null, tv: false })
     ws.onmessage = (e) => {

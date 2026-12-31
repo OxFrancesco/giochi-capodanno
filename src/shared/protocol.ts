@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { MOODS } from "./bottle.ts"
 import type { Said } from "./i18n.ts"
 import { Mods } from "./mods.ts"
 import { Look, Style } from "./style.ts"
@@ -11,7 +12,7 @@ const B = Schema.Boolean
 export const SaidSchema = Schema.Union([S, Schema.Struct({ k: S, a: Schema.Array(Schema.Union([S, N, Schema.Array(S)])) })])
 
 /** Goes up when an open page can no longer understand the server. */
-export const PROTOCOL = 4
+export const PROTOCOL = 5
 
 export const GameId = Schema.Literals(["alcolizzato", "viafine", "uno", "battle", "kart", "blades", "bottle"])
 export type GameId = typeof GameId.Type
@@ -30,6 +31,7 @@ export const Action = Schema.Union([
   Schema.Struct({ t: Schema.Literal("style"), look: Look }),
   Schema.Struct({ t: Schema.Literal("level"), level: N }),
   Schema.Struct({ t: Schema.Literal("dice"), dice: N }),
+  Schema.Struct({ t: Schema.Literal("mood"), mood: Schema.Literals(MOODS), on: B }), // which cards the bottle has
   Schema.Struct({ t: Schema.Literal("mods"), mods: Mods }),
   Schema.Struct({ t: Schema.Literal("bots"), n: N, level: N }), // how many computer players, and how good
   // board games
@@ -214,14 +216,14 @@ export const BladesView = Schema.Struct({
 })
 export type BladesView = typeof BladesView.Type
 
-/** Truth or dare. The words of `card` are in bottle.ts. */
+/** Truth or dare. The words of `card` are in bottle.ts, or in `text` when somebody at the table wrote it. */
 export const BottleView = Schema.Struct({
   kind: Schema.Literal("bottle"),
   order: Schema.Array(S),
   turn: S, // whoever spins
   phase: Schema.Literals(["spin", "choose", "card"]),
   spin: Schema.NullOr(Schema.Struct({ n: N, by: S, to: S })),
-  card: Schema.NullOr(Schema.Struct({ dare: B, i: N }))
+  card: Schema.NullOr(Schema.Struct({ dare: B, i: N, text: Schema.optional(S) }))
 })
 export type BottleView = typeof BottleView.Type
 
@@ -231,6 +233,7 @@ export const Snapshot = Schema.Struct({
   host: S,
   level: N,
   dice: N, // how many dice move a piece on the boards
+  moods: Schema.Array(Schema.Literals(MOODS)), // which cards the bottle has
   rules: N, // which house rules: they travel apart, because they are long and rarely change
   notice: Schema.NullOr(Schema.Struct({ id: N, text: SaidSchema })), // a house rule for everyone to hear
   players: Schema.Array(PlayerView),
