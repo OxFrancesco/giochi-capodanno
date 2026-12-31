@@ -1,0 +1,189 @@
+/// What only some courses have: strands, planets, flights, and everything that moves by the clock.
+namespace client
+
+/// How a strand looks on each course: its deck, the light along its edges, and the second colour for bends.
+priv fn dress_of(course: u8) -> engine.Dress {
+    match course {
+        0 => engine.Dress { deck: math.Vec3.new(0.16, 0.10, 0.07), glow: math.Vec3.new(1.0, 0.62, 0.18), accent: math.Vec3.new(0.95, 0.20, 0.08) }
+        1 => engine.Dress { deck: math.Vec3.new(0.05, 0.035, 0.035), glow: math.Vec3.new(1.0, 0.30, 0.03), accent: math.Vec3.new(1.0, 0.75, 0.15) }
+        2 => engine.Dress { deck: math.Vec3.new(0.16, 0.30, 0.45), glow: math.Vec3.new(0.35, 0.85, 1.0), accent: math.Vec3.new(1.0, 1.0, 1.0) }
+        3 => engine.Dress { deck: math.Vec3.new(0.06, 0.05, 0.13), glow: math.Vec3.new(0.95, 0.10, 0.75), accent: math.Vec3.new(0.05, 0.85, 1.0) }
+        _ => engine.Dress {}
+    }
+}
+
+/// The colour of flights and of what the ground throws up, by course.
+fn wonder_color(course: u8) -> math.Vec3 {
+    match course { 0 => math.Vec3.new(1.0, 0.62, 0.18), 1 => math.Vec3.new(2.4, 0.55, 0.06), 2 => math.Vec3.new(0.5, 0.85, 1.0), 3 => math.Vec3.new(0.95, 0.15, 0.8), _ => math.Vec3.new(0.45, 0.9, 1.0) }
+}
+
+priv fn kind_of(model: u16) -> engine.PlanetKind {
+    match model { 200 | 204 => .Citrus, 201 | 203 => .Sugar, 202 => .Olive, 206 => .Lava, 207 => .Ice, _ => .Green }
+}
+
+/// Everything of this kind that never moves. Called once, after the roads.
+pub fn build_wonders(mut r: engine.Renderer, c: rules.Course, index: u8) needs { engine.Host } {
+    for n in 0..c.ways() {
+        let way = (n + 1).to_u8()
+        let spots = c.way_spots(way)
+        if c.is_flight(way) {
+            let path: Vec<math.Vec3> = []
+            for i in 0..spots.len() { if i % 2 == 0 { path.push(spots[i].at) } }
+            r.flight(path, wonder_color(index))
+            continue
+        }
+        let road = road_of(spots)
+        r.strand(road, dress_of(index))
+        for b in c.way_boosts() { if b.0 == way { r.strip(road, b.1.s, b.1.x, b.1.half_wide, b.1.long) } }
+    }
+    // What throws karts up: a waterspout on the lagoon, the crater's smoke on the volcano. Both stand beside the arc, never on it: they would hide the kart.
+    if index < 2 {
+        for n in 0..c.ways() {
+            let way = (n + 1).to_u8()
+            if !c.is_flight(way) { continue }
+            let spots = c.way_spots(way)
+            let foot = if index == 0 { spots[spots.len() * 2 / 5] } else { spots[0] }
+            let beside = foot.at.add(math.Vec3.new(foot.right.x, 0.0, foot.right.z).normalize_or_zero().scale(24.0))
+            let at = if index == 0 { math.Vec3.new(beside.x, c.plan().sea, beside.z) } else { foot.at.add(foot.ahead.scale(26.0)).add(foot.right.scale(34.0)) }
+            if index == 1 { at.y = 60.0 }
+            r.place(211 + index.to_u32(), engine.Instance.standing(at, math.Vec3.Y, math.Vec3.NEG_Z, 1.0))
+            break
+        }
+    }
+    // The wave that froze as it broke, around the corkscrew on the glacier.
+    if index == 2 && c.ways() > 0 {
+        let way = c.ways().to_u8()
+        // The same place as in the bake's own film: its floor lies 3 metres under the road.
+        let foot = c.way_spots(way)[8]
+        r.place(230, engine.Instance.standing(foot.at.sub(foot.up.scale(3.0)).add(foot.ahead.scale(8.0)), foot.up, foot.ahead, 1.0))
+    }
+    for p in c.planets() {
+        // Hollow when the road inside has its head towards the middle.
+        let hollow = false
+        for n in 0..c.ways() {
+            for s in c.way_spots((n + 1).to_u8()) {
+                let from = s.at.sub(p.at)
+                if !(s.surface is .Void) && from.length() < p.radius * 1.15 && from.dot(s.up) < 0.0 { hollow = true }
+            }
+        }
+        r.planet(engine.PlanetPlan { at: p.at, radius: p.radius, kind: kind_of(p.model), hollow, up: p.up, ahead: p.ahead, seed: p.model.to_u32(), model: p.model.to_u32(), split: if p.model == 203 { p.radius * 0.5 } else { 0.0 } })
+    }
+}
+
+/// A flat piece of water, 1 by 1 metre, for tides.
+@derive(Copy)
+pub struct Sheet { mesh: engine.MeshId, material: engine.MaterialId }
+
+pub fn Sheet.make(mut r: engine.Renderer) -> Sheet needs { engine.Host } {
+    let data = engine.MeshData.new()
+    let n: u32 = 12
+    for z in 0..=n {
+        for x in 0..=n {
+            let u = x.to_f32() / n.to_f32()
+            let v = z.to_f32() / n.to_f32()
+            data.verts.push(engine.Vertex { pos: math.Vec3.new(u - 0.5, 0.0, v - 0.5), normal: math.Vec3.Y, uv: math.Vec2.new(u, v) })
+            if x == n || z == n { continue }
+            let a = z * (n + 1) + x
+            for i in [a, a + n + 1, a + 1, a + 1, a + n + 1, a + n + 2] { data.index.push(i) }
+        }
+    }
+    let material = r.material(engine.Material { color: math.Vec4.new(0.02, 0.30, 0.36, 0.48), roughness: 0.08, flags: engine.FLAG_BLEND | engine.FLAG_NO_SHADOW | engine.FLAG_TWO_SIDED, look: .Glass })
+    Sheet { mesh: r.mesh(data), material }
+}
+
+pub fn Sheet.show(s: Sheet, mut f: engine.Frame, at: math.Vec3, ahead: math.Vec3, half: f32, long: f32) {
+    // Two layers that rock against each other by a few centimetres: the edge laps over the road and the light on it moves.
+    for w in [1.0f32, -1.0] {
+        let up = math.Vec3.new(0.05 * std.f32.sin(f.time * 1.3 * w) / half, 1.0, 0.09 * std.f32.cos(f.time * 0.9 + w) / long).normalize_or_zero()
+        let on = engine.standing(at.add(math.Vec3.Y.scale(0.02 * w)), up, ahead).mul(math.Transform.from_scale(math.Vec3.new(half * 2.0, 1.0, long)))
+        f.add(s.mesh, s.material, engine.Instance.of(on))
+    }
+}
+
+/// Which part of its beat a mover is in, 0 to 1, at a tick with fractions. The same clock as `rules.Course.mover_at`.
+priv fn beat_of(m: rules.Mover, tick: f64) -> f32 {
+    let every = std.f64.max(std.f64.round(m.every.to_f64() * 60.0), 1.0)
+    std.f64.fract(tick / every + m.ahead.to_f64()).to_f32()
+}
+
+/// The movers at `tick`, which has fractions: they are drawn where they are between two ticks. True when a tile close by goes in this moment.
+pub fn Stage.movers(mut s: Stage, r: engine.Renderer, mut f: engine.Frame, mut sparks: engine.Sparks, tick: f64, eye: math.Vec3, dt: f32) -> bool {
+    let went = false
+    let n = s.course.movers().len()
+    while s.fades.len() < n { s.fades.push(0.0) }
+    let whole = std.f64.max(tick, 0.0).to_u32()
+    let part = std.f64.fract(std.f64.max(tick, 0.0)).to_f32()
+    let color = wonder_color(s.index)
+    for i in 0..n {
+        let m = s.course.movers()[i]
+        let a = s.course.mover_at(i, whole)
+        if a.at.distance_sq(eye) > 160000.0 { continue }
+        let b = s.course.mover_at(i, whole + 1)
+        // Whoever starts again at the other end does not fly there.
+        let at = if a.at.distance_sq(b.at) > 25.0 { a.at } else { a.at.lerp(b.at, part) }
+        let t = beat_of(m, tick)
+        match m.kind {
+            .Tile => {
+                if a.on > 0.0 && b.on == 0.0 && s.fades[i] == 0.0 && at.distance_sq(eye) < 1600.0 { went = true }
+                s.fades[i] = std.f32.clamp(s.fades[i] + (if a.on > 0.0 { -dt } else { dt }) * 6.0, 0.0, 1.0)
+                let warn = if a.on > 0.0 { clamp01((1.0 - a.on) * 2.0) } else { 1.0 }
+                r.tile(mut f, engine.standing(at, a.up, a.ahead), math.Vec3.new(m.half, 0.3, m.long * 0.5), warn, s.fades[i], color)
+            }
+            .Roller => {
+                let turn = a.turn + (if (b.turn - a.turn).abs() < 1.0 { (b.turn - a.turn) * part } else { 0.0 })
+                let on = engine.standing(at, a.up, a.ahead)
+                let axis = if m.long == 0.0 { math.Transform.from_rotation_z(-turn) } else { math.Transform.from_rotation_x(-turn) }
+                r.model(mut f, m.model.to_u32(), engine.Instance.of(on.mul(axis).mul(math.Transform.from_scale(math.Vec3.splat(m.half)))))
+                if m.long != 0.0 && at.distance_sq(eye) < 6400.0 { sparks.burst_up(.Dust, at.sub(a.up.scale(m.half * 0.9)), a.up.scale(1.5), 1, math.Vec4.new(0.8, 0.8, 0.85, 0.4), a.up) }
+            }
+            .Tide => {
+                if at.distance_sq(eye) < 40000.0 { s.sheet.show(mut f, at, a.ahead, m.half + 1.5, m.long) }
+            }
+            .Geyser => {
+                let power = if t < m.part { std.f32.min(t * m.every * 5.0, 1.0) * clamp01((m.part - t) * m.every * 4.0) } else { 0.0 }
+                let warn = if t >= m.part { clamp01(1.0 - (1.0 - t) * m.every / 0.9) } else { 1.0 }
+                if m.model > 0 { r.model(mut f, m.model.to_u32(), engine.Instance.standing(at, a.up, a.ahead, m.half * 0.5)) }
+                r.geyser(mut f, at, a.up, m.half, 9.0, power, warn, color)
+            }
+        }
+    }
+    went
+}
+
+/// Fields and launchers. `near` is the kart of this phone. True while it comes close to a launcher.
+pub fn Stage.space(mut s: Stage, r: engine.Renderer, mut f: engine.Frame, karts: [rules.Kart], near: math.Vec3, eye: math.Vec3, dt: f32) -> bool {
+    let tight = false
+    for x in s.course.fields() {
+        if x.at.distance(near) > x.radius + 260.0 { continue }
+        match x.kind {
+            .Well => {
+                f.wells.push(engine.Well { at: x.at, radius: x.radius, color: math.Vec3.new(1.0, 0.55, 0.22) })
+                f.bulbs.push(engine.Bulb { at: x.at, reach: x.radius * 1.4, color: math.Vec3.new(3.0, 1.6, 0.7) })
+            }
+            .Wind => f.fields.push(engine.Field { at: x.at, half: math.Vec3.splat(x.radius), kind: .Wind, drift: x.to.scale(std.f32.max(x.power * 2.0, 6.0)) })
+            .Light => f.fields.push(engine.Field { at: x.at, half: math.Vec3.splat(x.radius), kind: .Low })
+        }
+    }
+    while s.shots.len() < s.course.ways() { s.shots.push(0.0) }
+    for n in 0..s.course.ways() {
+        let way = (n + 1).to_u8()
+        if !s.course.is_flight(way) { continue }
+        s.shots[n] = std.f32.max(s.shots[n] - dt * 1.8, 0.0)
+        let mouth = s.course.on_way(way, 0.0)
+        if mouth.at.distance_sq(near) > 90000.0 { continue }
+        // It pulls itself tight while somebody comes, and lets go when they are through.
+        let charge: f32 = 0.0
+        let own = mouth.at.sub(near).dot(mouth.ahead)
+        if own > 20.0 && own < 30.0 && near.distance(mouth.at) < 34.0 { tight = true }
+        for k in karts {
+            let to = mouth.at.sub(k.at)
+            let ahead = to.dot(mouth.ahead)
+            if ahead > 0.0 && ahead < 45.0 && to.length() < 50.0 { charge = std.f32.max(charge, 1.0 - ahead / 45.0) }
+            if k.way == way && ahead <= 0.0 && ahead > -14.0 && s.shots[n] < 0.4 { s.shots[n] = 1.0 }
+        }
+        // The one you have just gone through would fill the picture with its light until the camera is through as well.
+        if own <= 0.0 && mouth.at.sub(eye).dot(mouth.ahead) > -16.0 && mouth.at.distance_sq(eye) < 520.0 { continue }
+        r.launcher(mut f, mouth.at, mouth.up, mouth.ahead, charge, s.shots[n])
+    }
+    tight
+}

@@ -12,26 +12,37 @@ pub fn scenery(id: u32) -> Model fails { bloodshot.Error } {
         140 => fir(mut m, 10.0, 5.0, 6, 4), 141 => fir(mut m, 4.5, 2.6, 4, 9), 142 => snowy_rock(mut m), 143 => ice_spike(mut m), 144 => ice_blocks(mut m), 145 => chalet(mut m), 146 => snowman(mut m), 147 => pylon(mut m)
         148 => road_pole(mut m), 149 => ice_arch(mut m)?
         160 => tower(mut m), 161 => slim_tower(mut m), 162 => low_block(mut m), 163 => neon_sign(mut m), 164 => street_lamp(mut m), 165 => street_tree(mut m), 166 => gantry(mut m), 167 => van(mut m)
+        210 => launcher(mut m), 211 => waterspout(mut m), 212 => crater_smoke(mut m), 213 => landing(mut m), 220 => stone_tile(mut m), 221 => snowball(mut m), 222 => rolling_keg(mut m), 223 => geyser_vent(mut m)
+        230 => frozen_wave(mut m), 231 => cork_rock(mut m), 232 => ice_rock(mut m)?, 233 => straw_satellite(mut m), 234 => lantern(mut m), 235 => comet(mut m)
         _ => fail bloodshot.err(bloodshot.ErrorKind.Verify, "no model $id")
     }
     let (lo, hi) = m.bounds(); let big = hi.sub(lo).length()
-    m.settle(Shade { reach: std.f32.clamp(big * 0.28, 0.8, 7.0), rays: 48, floor: .Some(0.0), dark: 0.22 }, [])
+    m.settle(Shade { reach: std.f32.clamp(big * 0.28, 0.8, 7.0), rays: 48, floor: if id < 200 || id == 223 { .Some(0.0) } else { .None }, dark: 0.22, lights: id >= 200 }, [])
     m
 }
 /// Every model that a course may use, also ones it does not place yet.
 pub fn models_of(course: str) -> Vec<u32> {
     match course {
-        "lagoon" => [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118]
-        "volcano" => [100, 103, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130]
-        "glacier" => [140, 141, 142, 143, 144, 145, 146, 147, 148, 149]
-        _ => [103, 160, 161, 162, 163, 164, 165, 166, 167]
+        "lagoon" => [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 211]
+        "volcano" => [100, 103, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 206, 212, 223]
+        "glacier" => [140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 207, 221, 230]
+        "skyline" => [103, 160, 161, 162, 163, 164, 165, 166, 167, 222]
+        _ => [200, 201, 202, 203, 204, 205, 231, 232, 233, 234, 235]
     }
 }
-pub fn bake_scenery(course: str, dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error } {
-    save_materials(dir)?
-    for id in models_of(course) {
-        let m = scenery(id)?; let (lo, hi) = m.bounds(); let low = m.lower(if m.tris() > 1500 { 0.18 } else { 0.32 }, hi.sub(lo).length() * 0.09)
-        std.sys.Stdio.eprintln("$id: ${m.tris()} triangles, ${low.tris()} far away, ${hi.x - lo.x} x ${hi.y} x ${hi.z - lo.z}")
-        save_model(dir, m)?; save_model(dir, low)?
-    }
+/// Planets need the course they are cut for, everything else only its number.
+pub fn model_for(id: u32, c: Course) -> Model needs { std.tasks.Tasks } fails { bloodshot.Error } { if id >= 200 && id < 210 { planet(id, c)? } else { scenery(id)? } }
+
+/// What it looks like from the middle distance (id + 1000) and from far away (id + 2000).
+pub fn save_levels(dir: str, m: Model) -> str needs { std.sys.Fs } fails { bloodshot.Error } {
+    let (lo, hi) = m.bounds(); let big = hi.sub(lo).length(); let n = m.tris().to_f32(); let round = m.id >= 200 && m.id < 210
+    let low = m.lower(if round { 0.16 } else if n > 1500.0 { 0.18 } else { 0.32 }, big * (if round { 0.03 } else { 0.09 }))
+    let far = m.lower(if round { 0.05 } else if n > 1500.0 { 0.06 } else { 0.13 }, big * 0.16); far.id = m.id + 2000
+    if m.id == 205 { for k in 1..3u64 { let q = Model.new(205 + 1000 * k.to_u32(), "the whirl"); whirl(mut q, k); q.settle(Shade { reach: 4.0, rays: 48, dark: 0.25, lights: true }, []); if k == 1 { low = move q } else { far = move q } } }
+    save_model(dir, m)?; save_model(dir, low)?; if far.tris() > 0 { save_model(dir, far)? }
+    "${m.tris()}, ${low.tris()} and ${far.tris()} triangles, ${hi.x - lo.x} x ${hi.y - lo.y} x ${hi.z - lo.z}"
+}
+pub fn bake_scenery(course: str, courses: str, dir: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    save_materials(dir)?; let c = read_course(course, courses)?
+    for id in models_of(course) { let m = model_for(id, c)?; let what = save_levels(dir, m)?; let bad = if id >= 200 && id < 210 { "${in_the_way(m, c, id)}, nearest to the road ${nearest_edge(m, lanes_at(c, id))} m" } else { "" }; std.sys.Stdio.eprintln("$id: $what$bad") }
 }

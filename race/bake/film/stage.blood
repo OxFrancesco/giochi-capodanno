@@ -22,7 +22,7 @@ pub fn install(mut g: bloodshot.Geometry3D, m: Model, tint: bloodshot.V3, part: 
         let mesh = bloodshot.Mesh3D {}; let paint: Vec<bloodshot.Paint3D> = []
         for s in m.solids {
             if part is .Some(k) && s.part != k { continue }
-            let glass = m.finish[s.part.to_u64()] == .Glass
+            let glass = m.finish[s.part.to_u64()] == .Glass || m.finish[s.part.to_u64()] == .Ice || m.finish[s.part.to_u64()] == .Smoke || m.finish[s.part.to_u64()] == .Water
             if glass != (kind == 1) { continue }
             let place: Vec<u32> = Vec.filled<u32>(s.mesh.positions.len(), NONE)
             for t in 0..s.mesh.indices.len() / 3 {

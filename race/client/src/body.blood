@@ -23,6 +23,8 @@ pub struct Body {
     pub power: f32 = 0.0
     pub fire: f32 = 0.0
     pub flash: f32 = 0.0
+    /// A trick in the air: 1 when it begins, 0 when it is over.
+    pub trick: f32 = 0.0
     /// Where the driver looks, in radians to the left, and how glad they are, 0 to 1.
     pub look: f32 = 0.0
     pub joy: f32 = 0.0
@@ -84,6 +86,7 @@ pub fn Body.step(mut b: Body, k: rules.Kart, on: Stand, steer: f32, dt: f32) {
     if k.boost <= 0.0 { b.power = 0.0 } else if b.power == 0.0 { b.power = 1.0 }
     b.fire = ease(b.fire, b.power * clamp01(k.boost * 5.0), 14.0, dt)
     b.flash = std.f32.max(b.flash - dt * 5.0, 0.0)
+    b.trick = std.f32.max(b.trick - dt * 1.9, 0.0)
     b.glow = ease(b.glow, if k.boost > 0.0 { 0.7 } else { 0.0 }, 8.0, dt)
     b.hurt = std.f32.max(b.hurt - dt, 0.0)
     b.glad = std.f32.max(b.glad - dt, 0.0)
@@ -117,7 +120,7 @@ pub fn Body.pose(b: Body, k: rules.Kart, on: Stand, look: u8) -> engine.KartPose
     engine.KartPose {
         at: k.at.add(on.up.scale(std.f32.max(b.hop.x, 0.0)))
         yaw: 0.0
-        ahead: on.turned(b.spun + b.slide.x).ahead
+        ahead: on.turned(b.spun + b.slide.x + smooth(b.trick) * 2.0 * PI).ahead
         up: on.up
         kart: kart_of(look)
         driver: driver_of(look)

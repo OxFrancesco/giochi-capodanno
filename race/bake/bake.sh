@@ -9,16 +9,18 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); packs=$here/../web/packs
 work=${RACE_WORK:-/run/media/oddofrancesco/T6-7/Coding/Personal/scratch/blood-race-refs}
-courses="lagoon volcano glacier skyline"
+courses="lagoon volcano glacier skyline orbita"
 mkdir -p "$work/before" "$packs"; cp -p "$work"/courses/*.course "$work/before/" 2>/dev/null || true
 heavy --light race-bake "$here/export.sh" "$work/courses"
 
+# Orbita has no ground
+land() { [ "$1" = orbita ] || echo "land:$1"; }
 steps=("$@")
 if [ ${#steps[@]} = 0 ]; then
-  steps=(common details); for c in $courses; do steps+=("scenery:$c" "sky:$c" "land:$c" "picture:$c"); done
-  steps+=(menu pack:common pack:details); for c in $courses; do steps+=("pack:$c"); done
+  steps=(common); for c in $courses; do steps+=("scenery:$c" "sky:$c" $(land "$c") "picture:$c"); done
+  steps+=(menu pack:common); for c in $courses; do steps+=("pack:$c"); done
 elif [ "$1" = changed ]; then
-  steps=(); for c in $courses; do cmp -s "$work/courses/$c.course" "$work/before/$c.course" || steps+=("land:$c" "picture:$c" "pack:$c"); done
+  steps=(); for c in $courses; do cmp -s "$work/courses/$c.course" "$work/before/$c.course" || steps+=("scenery:$c" $(land "$c") "picture:$c" "pack:$c"); done
   [ ${#steps[@]} = 0 ] && { echo "No course changed."; exit 0; }
   steps=("${steps[@]}" menu pack:common)
 fi

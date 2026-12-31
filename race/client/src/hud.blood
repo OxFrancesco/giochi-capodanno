@@ -26,6 +26,8 @@ pub struct Hud {
     pub charge_seen: f32 = 0.0
     pub charge_pop: f32 = 0.0
     pub beep: f32 = 0.0
+    /// Close to a launcher, so its sound has begun.
+    pub tight: bool = false
 }
 
 /// White that stays readable over any ground.
@@ -157,6 +159,18 @@ priv fn Game.map(mut g: Game, r: engine.Rect) {
             let b = g.stage[0].outline[(i + 1) % n]
             engine.line(mut g.f.quads, cx + a.x * big, cy + a.y * big, cx + b.x * big, cy + b.y * big, wide, c)
         }
+    }
+    // Bridges, loops and roads through space: the upper one covers the lower one, with its dark edge.
+    for o in g.stage[0].over {
+        let i = o.to_u64()
+        let a = g.stage[0].outline[i]
+        let b = g.stage[0].outline[(i + 1) % n]
+        engine.line(mut g.f.quads, cx + a.x * big, cy + a.y * big, cx + b.x * big, cy + b.y * big, 6.5, engine.hex(INK, 1.0))
+        let z = g.stage[0].outline[(i + n - 1) % n]
+        let e = g.stage[0].outline[(i + 2) % n]
+        engine.line(mut g.f.quads, cx + z.x * big, cy + z.y * big, cx + a.x * big, cy + a.y * big, 3.2, engine.hex(TEXT, 1.0))
+        engine.line(mut g.f.quads, cx + a.x * big, cy + a.y * big, cx + b.x * big, cy + b.y * big, 3.2, engine.hex(TEXT, 1.0))
+        engine.line(mut g.f.quads, cx + b.x * big, cy + b.y * big, cx + e.x * big, cy + e.y * big, 3.2, engine.hex(TEXT, 1.0))
     }
     for pass in 0..2u64 {
         for i in 0..g.karts.len() {

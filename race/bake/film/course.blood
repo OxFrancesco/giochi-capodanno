@@ -9,16 +9,29 @@ pub struct Pool { pub x: f32, pub z: f32, pub r: f32, pub y: f32 }
 pub struct Placed { pub model: u32, pub at: bloodshot.V3, pub yaw: f32, pub scale: f32 }
 @derive(Copy)
 pub struct Strip { pub s: f32, pub x: f32, pub half: f32, pub long: f32 }
+@derive(Copy)
+pub struct Ball { pub at: bloodshot.V3, pub radius: f32, pub up: bloodshot.V3, pub ahead: bloodshot.V3, pub model: u32 }
+@derive(Copy)
+pub struct Thing { pub kind: u32, pub at: bloodshot.V3, pub ahead: bloodshot.V3, pub up: bloodshot.V3, pub half: f32, pub long: f32, pub model: u32 }
+/// A strand with an up of its own, or a flight.
+pub struct Way { pub flight: bool, pub spots: Vec<Spot> }
 pub struct Course {
     pub name: str, pub size: f32, pub sea: f32, pub void: bool, pub mood: Mood
     pub n: u64, pub high: Vec<f32>, pub clear: Vec<f32>, pub kind: Vec<u8>
     pub roads: Vec<Vec<Spot>>, pub pools: Vec<Pool>, pub ice: Vec<Pool>, pub props: Vec<Placed>, pub boosts: Vec<Strip>, pub ramps: Vec<Strip>
+    pub ways: Vec<Way>, pub balls: Vec<Ball>, pub things: Vec<Thing>
 }
 
 struct Reader { d: Vec<u8>, at: u64 }
 fn Reader.int(mut r: Reader) -> u32 { r.at += 4; u32_at(r.d, r.at - 4) }
 fn Reader.num(mut r: Reader) -> f32 { std.f32.from_bits(r.int()) }
 fn Reader.vec(mut r: Reader) -> bloodshot.V3 { let x = r.num(); let y = r.num(); let z = r.num(); v(x, y, z) }
+
+fn Reader.spots(mut r: Reader) -> Vec<Spot> {
+    let one: Vec<Spot> = []
+    for _ in 0..r.int() { let at = r.vec(); let ahead = r.vec(); let right = r.vec(); let up = r.vec(); let half = r.num(); let surface = r.int(); let bridge = r.int() == 1; let wall = r.int(); one.push(Spot { at, ahead, right, up, half, surface, bridge, wall }) }
+    one
+}
 
 pub fn read_course(name: str, dir: str) -> Course needs { std.sys.Fs } fails { bloodshot.Error } {
     let r = Reader { d: load_file("$dir/$name.course")?, at: 4 }
@@ -30,17 +43,16 @@ pub fn read_course(name: str, dir: str) -> Course needs { std.sys.Fs } fails { b
     for i in 0..n * n { kind.push(r.d[r.at + i]) }
     r.at += (n * n + 3) / 4 * 4
     let roads: Vec<Vec<Spot>> = []
-    for _ in 0..r.int() {
-        let one: Vec<Spot> = []
-        for _ in 0..r.int() { let at = r.vec(); let ahead = r.vec(); let right = r.vec(); let up = r.vec(); let half = r.num(); let surface = r.int(); let bridge = r.int() == 1; let wall = r.int(); one.push(Spot { at, ahead, right, up, half, surface, bridge, wall }) }
-        roads.push(move one)
-    }
+    for _ in 0..r.int() { roads.push(r.spots()) }
     let pools: Vec<Pool> = []; for _ in 0..r.int() { let x = r.num(); let z = r.num(); let q = r.num(); let y = r.num(); pools.push(Pool { x, z, r: q, y }) }
     let ice: Vec<Pool> = []; for _ in 0..r.int() { let x = r.num(); let z = r.num(); let q = r.num(); let s = r.int(); ice.push(Pool { x, z, r: q, y: s.to_f32() }) }
     let props: Vec<Placed> = []; for _ in 0..r.int() { let model = r.int(); let at = r.vec(); let yaw = r.num(); let scale = r.num(); props.push(Placed { model, at, yaw, scale }) }
     let boosts: Vec<Strip> = []; for _ in 0..r.int() { let s = r.num(); let x = r.num(); let half = r.num(); let long = r.num(); boosts.push(Strip { s, x, half, long }) }
     let ramps: Vec<Strip> = []; for _ in 0..r.int() { let s = r.num(); let x = r.num(); let half = r.num(); let long = r.num(); ramps.push(Strip { s, x, half, long }) }
-    Course { name: name.clone(), size, sea, void, mood: Mood { sun_dir: sun_dir.unit(), sun, ambient, fog, fog_far, exposure }, n, high, clear, kind, roads, pools, ice, props, boosts, ramps }
+    let ways: Vec<Way> = []; for _ in 0..r.int() { let flight = r.int() == 1; ways.push(Way { flight, spots: r.spots() }) }
+    let balls: Vec<Ball> = []; for _ in 0..r.int() { let at = r.vec(); let radius = r.num(); let up = r.vec(); let ahead = r.vec(); balls.push(Ball { at, radius, up, ahead, model: r.int() }) }
+    let things: Vec<Thing> = []; for _ in 0..r.int() { let kind = r.int(); let at = r.vec(); let ahead = r.vec(); let up = r.vec(); let half = r.num(); let long = r.num(); things.push(Thing { kind, at, ahead, up, half, long, model: r.int() }) }
+    Course { name: name.clone(), size, sea, void, mood: Mood { sun_dir: sun_dir.unit(), sun, ambient, fog, fog_far, exposure }, n, high, clear, kind, roads, pools, ice, props, boosts, ramps, ways: move ways, balls: move balls, things: move things }
 }
 fn Course.cell(c: Course, x: f32, z: f32) -> (u64, f32, f32) {
     let k = (c.n - 1).to_f32(); let u = std.f32.clamp((x / c.size + 0.5) * k, 0.0, k - 0.001); let w = std.f32.clamp((z / c.size + 0.5) * k, 0.0, k - 0.001)

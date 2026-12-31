@@ -77,14 +77,14 @@ export async function open(b, url, { size = 'wide', touch = false, scale = 1, lo
   return p
 }
 
-const names = ['screen', 'phase', 'place', 'lap', 'speed', 's', 'frame_ms', 'cpu_ms', 'draws', 'triangles', 'fixed', 'worst', 'x', 'y', 'z', 'yaw', 'me', 'racers', 'to_go', 'trip', 'eye_x', 'eye_y', 'eye_z', 'all_in', 'allocs', 'slowest', 'turn', 'turn_far', 'item', 'charge', 'boost', 'ahead', 'early', 'told', 'all_told']
+const names = ['screen', 'phase', 'place', 'lap', 'speed', 's', 'frame_ms', 'cpu_ms', 'draws', 'triangles', 'fixed', 'worst', 'x', 'y', 'z', 'yaw', 'me', 'racers', 'to_go', 'trip', 'eye_x', 'eye_y', 'eye_z', 'all_in', 'allocs', 'slowest', 'turn', 'turn_far', 'item', 'charge', 'boost', 'ahead', 'early', 'told', 'all_told', 'way', 'side', 'slip']
 export async function probe(p) {
   const v = await p.evaluate(() => {
     const { wasm, handle } = globalThis.game
-    const at = wasm.blood_alloc(140, 16) >>> 0
-    wasm.race_probe(handle, at, 35)
-    const out = [...new Float32Array(wasm.memory.buffer, at, 35)]
-    wasm.blood_free(at, 140)
+    const at = wasm.blood_alloc(152, 16) >>> 0
+    wasm.race_probe(handle, at, 38)
+    const out = [...new Float32Array(wasm.memory.buffer, at, 38)]
+    wasm.blood_free(at, 152)
     return out
   })
   return Object.fromEntries(names.map((n, i) => [n, v[i]]))

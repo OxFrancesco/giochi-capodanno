@@ -3,8 +3,8 @@
 namespace bloodshot.race
 
 pub const NONE: u32 = 0xffff_ffffu32
-/// Materials 10 to 15 in every pack, by `Finish`. Look is bits 8 to 15 of the flags: 1 two-sided, 2 blended, 8 no shadow.
-fn Finish.material(f: Finish) -> u32 { match f { .Plain => 10, .Glass => 11, .Leaves => 12, .Box => 13, .Boost => 14, .Sheet => 15 } }
+/// Materials 10 to 20 in every pack, by `Finish`. Look is bits 8 to 15 of the flags: 1 two-sided, 2 blended, 8 no shadow.
+fn Finish.material(f: Finish) -> u32 { match f { .Plain => 10, .Glass => 11, .Leaves => 12, .Box => 13, .Boost => 14, .Sheet => 15, .Ice => 16, .Planet => 17, .Smoke => 18, .Water => 19, .Shell => 20 } }
 
 fn put(mut b: std.bytes.Bytes, x: f32) { b.push_u32_le(x.to_bits()) }
 @overflow(wrap)
@@ -27,9 +27,11 @@ pub fn load_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Er
 }
 
 pub fn save_materials(dir: str) needs { std.sys.Fs } fails { bloodshot.Error } {
-    let white = v(1.0, 1.0, 1.0)
-    let table: [(u32, f32, f32, u32); 6] = [(10, 1.0, 0.6, 0), (11, 0.28, 0.06, 2 | 8 | (4 << 8)), (12, 1.0, 0.75, 1 | (5 << 8)), (13, 1.0, 0.2, 2 | 8 | (3 << 8)), (14, 1.0, 0.5, 8 | (2 << 8)), (15, 1.0, 0.7, 1)]
-    for t in table { let b = std.bytes.Bytes.new(); put_material(mut b, white, t.1, t.2, 0.0, 0.0, t.3); save(dir, 3, t.0, move b)? }
+    let white = v(1.0, 1.0, 1.0); let jet: u32 = 1 | 2 | 8 | (11 << 8)
+    // number, colour, alpha, roughness, flags: 1 two-sided, 2 blended, 8 no shadow, and the engine's look in bits 8 to 11
+    let table: [(u32, bloodshot.V3, f32, f32, u32); 11] = [(10, white, 1.0, 0.6, 0), (11, white, 0.28, 0.06, 2 | 8 | (4 << 8)), (12, white, 1.0, 0.75, 1 | (5 << 8)), (13, white, 1.0, 0.2, 2 | 8 | (3 << 8)), (14, white, 1.0, 0.5, 8 | (2 << 8)), (15, white, 1.0, 0.7, 1)
+        (16, white, 0.62, 0.08, 2 | 8 | (4 << 8)), (17, white, 1.0, 0.7, 8 | (8 << 8)), (18, v(0.34, 0.25, 0.23), 0.85, 0.9, jet), (19, v(0.35, 0.75, 0.82), 0.85, 0.2, jet), (20, white, 1.0, 0.7, 8 << 8)]
+    for t in table { let b = std.bytes.Bytes.new(); put_material(mut b, t.1, t.2, t.3, 0.0, 0.0, t.4); save(dir, 3, t.0, move b)? }
 }
 /// The number a picture has to be multiplied by, as the material with the picture's id.
 pub fn save_scale(dir: str, id: u32, k: bloodshot.V3) needs { std.sys.Fs } fails { bloodshot.Error } {
@@ -54,7 +56,7 @@ pub fn save_model(dir: str, m: Model) needs { std.sys.Fs } fails { bloodshot.Err
             // only the vertices that a triangle still uses, each once. The pictures of a face are the only thing that needs uv.
             let place: Vec<u32> = Vec.filled<u32>(s.mesh.positions.len(), NONE)
             let same: Map<u64, u32> = Map.new<u64, u32>()
-            let faced = m.finish[part] == .Box || m.finish[part] == .Boost
+            let faced = m.finish[part] == .Box || m.finish[part] == .Boost || m.finish[part] == .Smoke || m.finish[part] == .Water
             for i in s.mesh.indices {
                 let k = i.to_u64()
                 if place[k] == NONE {

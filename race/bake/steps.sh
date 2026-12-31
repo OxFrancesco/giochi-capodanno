@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # steps.sh OUT COURSES STEP...: runs bake steps on the machine that has the graphics card. Steps:
 #   common                  karts, drivers, items, boxes
-#   menu                    the four small pictures for the course menu, from OUT/pictures
+#   menu                    the small pictures for the course menu, from OUT/pictures
 #   details                 small repeating pictures of road, grass, sand, rock, snow, ice, lava, as a pack of their own
 #   scenery:COURSE sky:COURSE land:COURSE picture:COURSE     one part of a course's pack
 #   pack:NAME               puts OUT/NAME into OUT/NAME.pack
@@ -16,7 +16,7 @@ for step in "$@"; do
   c=${step#*:}; echo "== $step"
   case $step in
     common) rm -f "$out"/common/{1,4}-*.part; $race models "$out/common" 2>&1 | tail -2;;
-    scenery:*) rm -f "$out/$c"/{1,4}-*.part; $race scenery "$c" "$out/$c" 2>&1 | tail -1;;
+    scenery:*) rm -f "$out/$c"/{1,4}-*.part; $race scenery "$c" "$courses" "$out/$c" 2>&1 | grep -E "^2|road" || true;;
     sky:*)
       stills "$t/far-$c" --negative --size 1536x1536 --set view=far --set course="$c" --at f0,f1,f2,f3
       $race sky-finish "$c" "$t/far-$c" "$out/$c" "$t/sky.rgb"
@@ -28,7 +28,7 @@ for step in "$@"; do
     picture:*)
       BLOODSHOT_SPP=${PICTURE_SPP:-256} stills "$t/road-$c" --size 1920x1080 --set view=road --set course="$c" --at f0; mv "$t/road-$c/f0.png" "$out/pictures/$c.png";;
     menu)
-      i=201; for c in lagoon volcano glacier skyline; do
+      i=201; for c in lagoon volcano glacier skyline orbita; do
         ffmpeg -loglevel error -y -i "$out/pictures/$c.png" -vf scale=640:360:flags=lanczos -c:v libwebp -quality 82 -frames:v 1 -update 1 "$t/menu-$c.webp"; $race image "$out/common" $i 640 360 "$t/menu-$c.webp"; i=$((i + 1)); done;;
     details)
       $race details "$t" 512; i=1; for k in road grass sand rock snow ice lava; do

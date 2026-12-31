@@ -1,10 +1,12 @@
 /// `export FOLDER` writes one `<name>.course` for each course. All little-endian:
 ///
-///     "CRS1", f32 size sea, u32 void seed, f32 mood[14] (sun_dir sun ambient fog fog_far exposure)
+///     "CRS2", f32 size sea, u32 void seed, f32 mood[14] (sun_dir sun ambient fog fog_far exposure)
 ///     u32 n, then n x n points over the land, north row first: f32 height, f32 metres to the nearest road, then u8 surface for each, padded to 4
 ///     u32 roads, each: u32 count, then per spot f32 at[3] ahead[3] right[3] up[3] half, u32 surface bridge wall
 ///     u32 pools, each f32 x z radius y.   u32 patches, each f32 x z radius, u32 surface
 ///     u32 props, each u32 model, f32 at[3] yaw scale.   u32 boosts, each f32 s x half_wide long.   u32 ramps, the same
+///     u32 ways, each u32 flight, then its spots as for a road.   u32 planets, each f32 at[3] radius up[3] ahead[3], u32 model
+///     u32 movers, each u32 kind (0 tile, 1 roller, 2 tide, 3 geyser), f32 at[3] ahead[3] up[3] half long, u32 model
 namespace export
 
 const POINTS: u64 = 1025
@@ -32,12 +34,12 @@ pub fn main() fails { std.sys.IoError } {
         let dir = std.os.args()[0]
         std.sys.Fs.make_dir_all(dir)?
         // The files of the packs, in the order of the courses.
-        let names: [str; 4] = ["lagoon", "volcano", "glacier", "skyline"]; let k: u64 = 0
+        let names: [str; 5] = ["lagoon", "volcano", "glacier", "skyline", "orbita"]; let k: u64 = 0
         for p in move rules.plans() {
             let c = rules.Course.build(move p)
             let q = c.plan()
             let b = std.bytes.Bytes.with_capacity(POINTS * POINTS * 9 + 1000000)
-            b.push_str("CRS1"); put(mut b, q.size); put(mut b, q.sea); b.push_u32_le(if q.void { 1 } else { 0 }); b.push_u32_le(q.seed)
+            b.push_str("CRS2"); put(mut b, q.size); put(mut b, q.sea); b.push_u32_le(if q.void { 1 } else { 0 }); b.push_u32_le(q.seed)
             let m = q.mood
             put3(mut b, m.sun_dir.normalize_or_zero()); put3(mut b, m.sun); put3(mut b, m.ambient); put3(mut b, m.fog); put(mut b, m.fog_far); put(mut b, m.exposure)
             b.push_u32_le(POINTS.to_u32())
@@ -56,8 +58,17 @@ pub fn main() fails { std.sys.IoError } {
             b.push_u32_le(q.props.len().to_u32())
             for x in q.props { b.push_u32_le(x.model.to_u32()); put3(mut b, x.at); put(mut b, x.yaw); put(mut b, x.scale) }
             put_strips(mut b, q.boosts); put_strips(mut b, q.ramps)
+            b.push_u32_le(c.ways().to_u32())
+            for i in 0..c.ways() { let way = (i + 1).to_u8(); b.push_u32_le(if c.is_flight(way) { 1 } else { 0 }); put_road(mut b, c.way_spots(way)) }
+            b.push_u32_le(c.planets().len().to_u32())
+            for x in c.planets() { put3(mut b, x.at); put(mut b, x.radius); put3(mut b, x.up); put3(mut b, x.ahead); b.push_u32_le(x.model.to_u32()) }
+            b.push_u32_le(c.movers().len().to_u32())
+            for i in 0..c.movers().len() {
+                let m = c.movers()[i]; let at = c.mover_at(i, 0)
+                b.push_u32_le(match m.kind { .Tile => 0, .Roller => 1, .Tide => 2, .Geyser => 3 }); put3(mut b, at.at); put3(mut b, at.ahead); put3(mut b, at.up); put(mut b, m.half); put(mut b, m.long); b.push_u32_le(m.model.to_u32())
+            }
             let low = "$dir/${names[k]}.course"; k += 1
-            std.sys.Stdio.eprintln("$low: ${c.length().to_u64()} m of road, ${q.props.len()} props")
+            std.sys.Stdio.eprintln("$low: ${c.length().to_u64()} m of road, ${q.props.len()} props, ${c.ways()} ways, ${c.planets().len()} planets")
             std.sys.Fs.write(low, std.bytes.Bytes.into_vec(move b))?
         }
     }

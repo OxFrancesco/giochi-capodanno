@@ -23,6 +23,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.I
     let pack = std.sys.Fs.read(args[0])?
     // Each engine alone: standing, up through the gears, off the gas, and again with a boost.
     for motor in 0..3 {
+        let look: u8 = match motor { 0 => 7, 1 => 0, _ => 2 }
         let m = engine.Mixer.new(RATE)
         assert m.load(pack)
         let c = engine.Commands.new()
@@ -33,7 +34,7 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.I
             if b % 6 == 0 {
                 let speed = if t < 1.0 { 0.0 } else if t < 5.0 { (t - 1.0) / 4.0 } else if t < 7.0 { 1.0 - (t - 5.0) * 0.25 } else if t < 9.5 { 0.5 + (t - 7.0) * 0.28 } else { 1.2 - (t - 9.5) * 0.4 }
                 c.clear()
-                c.kart(0, engine.Hum { motor: motor.to_u8(), speed, gas: if (t > 1.0 && t < 5.0) || (t > 7.0 && t < 9.5) { 1.0 } else { 0.0 }, boost: if t > 8.0 && t < 9.5 { 1.0 } else { 0.0 } })
+                c.kart(0, engine.Hum { motor: look, speed, gas: if (t > 1.0 && t < 5.0) || (t > 7.0 && t < 9.5) { 1.0 } else { 0.0 }, boost: if t > 8.0 && t < 9.5 { 1.0 } else { 0.0 } })
                 let _ = m.command(c.view())
             }
             m.render(mut block)
@@ -52,11 +53,93 @@ pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.I
         tell("race on ${names[n]}", save("${args[1]}/race-${names[n]}.wav", whole.0)?)?
         std.sys.Stdio.write_out("    ${whole.1} us a block, worst ${whole.2}, limiter at most ${f(whole.3)} dB, stolen ${whole.4}\n")?
         if !tune.is_empty() { tell("    only music", save("${args[1]}/music-${names[n]}.wav", race(pack, n, tune, 1.0, 0.0).0)?)? }
-        tell("    only effects", audio.Buffer { sample_rate: 48000, samples: race(pack, n, tune, 0.0, 1.0).0 })?
+        tell("    only effects", save("${args[1]}/effects-${names[n]}.wav", race(pack, n, tune, 0.0, 1.0).0)?)?
     }
 }
 
-/// Forty seconds of a race: the lights, a drift through all three levels, others around, items, and the last lap.
+/// Something that goes on for a while.
+@derive(Copy, Eq)
+priv enum Doing { Drift, Boost, Fly, Loose, Well, Slow, Lift }
+
+@derive(Copy)
+priv struct Span { what: Doing, from: f32, to: f32 }
+
+/// A drift with everything that belongs to it: the hop, the slide, the levels it reaches and the boost at the end.
+priv fn drift(mut spans: Vec<Span>, mut cues: Vec<(f32, engine.Cue)>, at: f32, long: f32) {
+    cues.push((at, .Hop))
+    cues.push((at + 0.25, .Squeal))
+    spans.push(Span { what: .Drift, from: at + 0.25, to: at + long })
+    let level: u8 = if long > 3.1 { 3 } else if long > 2.1 { 2 } else if long > 1.1 { 1 } else { 0 }
+    for l in 1..=level { cues.push((at + 0.2 + l.to_f32(), engine.Cue.charged(l))) }
+    if level > 0 {
+        cues.push((at + long, engine.Cue.burst(level)))
+        spans.push(Span { what: .Boost, from: at + long, to: at + long + 0.4 + 0.4 * level.to_f32() })
+    }
+}
+
+priv fn item(mut cues: Vec<(f32, engine.Cue)>, at: f32) {
+    cues.push((at, .Box))
+    for k in 0..6 { cues.push((at + 0.35 + k.to_f32() * 0.12, .Roll)) }
+    cues.push((at + 1.15, .Got))
+}
+
+/// What happens on each map in forty seconds.
+priv fn story(map: u64, mut spans: Vec<Span>, mut cues: Vec<(f32, engine.Cue)>) {
+    for k in 1..4 { cues.push((k.to_f32() * 0.9, .Light)) }
+    cues.push((3.6, .Go))
+    match map {
+        1 => {
+            item(mut cues, 6.5)
+            cues.push((9.4, .UseSpill))
+            drift(mut spans, mut cues, 11.0, 2.6)
+            for x in [(16.0f32, engine.Cue.WallWood), (18.2, .Jump), (19.0, .Splash), (20.4, .Respawn), (24.0, .Bump), (25.0, .Bump), (28.0, .LastLap), (34.0, .Warning), (35.2, .HitCork)] { cues.push(x) }
+            spans.push(Span { what: .Slow, from: 19.0, to: 22.0 })
+            spans.push(Span { what: .Loose, from: 25.5, to: 27.5 })
+            drift(mut spans, mut cues, 36.2, 1.5)
+        },
+        2 => {
+            drift(mut spans, mut cues, 6.0, 3.6)
+            for x in [(12.0f32, engine.Cue.Charge), (13.4, .Launch), (14.3, .Trick), (15.6, .Land), (18.0, .WallStone), (24.5, .UseFizz), (27.0, .HitFizz), (30.0, .Lap), (33.0, .Pad), (36.0, .UseStorm), (37.5, .HitStorm)] { cues.push(x) }
+            spans.push(Span { what: .Fly, from: 13.4, to: 15.6 })
+            spans.push(Span { what: .Loose, from: 18.4, to: 21.0 })
+            spans.push(Span { what: .Lift, from: 18.0, to: 19.0 })
+            item(mut cues, 22.0)
+            spans.push(Span { what: .Boost, from: 24.5, to: 26.0 })
+            spans.push(Span { what: .Boost, from: 33.0, to: 34.2 })
+        },
+        3 => {
+            spans.push(Span { what: .Loose, from: 6.0, to: 9.0 })
+            for x in [(7.0f32, engine.Cue.Bump), (12.4, .UseBubble), (15.0, .HitBubble), (17.0, .Tile), (17.8, .Tile), (18.6, .Tile), (26.0, .LastLap), (33.0, .Wall), (39.0, .Won)] { cues.push(x) }
+            item(mut cues, 10.4)
+            drift(mut spans, mut cues, 20.0, 3.5)
+            spans.push(Span { what: .Loose, from: 27.5, to: 30.0 })
+            drift(mut spans, mut cues, 34.5, 2.4)
+        },
+        4 => {
+            cues.push((5.5, .Pad))
+            spans.push(Span { what: .Boost, from: 5.5, to: 6.7 })
+            drift(mut spans, mut cues, 8.0, 2.4)
+            drift(mut spans, mut cues, 12.0, 1.5)
+            item(mut cues, 15.5)
+            for x in [(18.0f32, engine.Cue.UseTriple), (20.0, .UseSeeker), (22.4, .Wall), (25.5, .Charge), (26.9, .Launch), (28.0, .Trick), (29.4, .Land), (32.0, .Warning), (33.4, .HitSeeker)] { cues.push(x) }
+            spans.push(Span { what: .Fly, from: 26.9, to: 29.4 })
+            spans.push(Span { what: .Slow, from: 33.4, to: 35.4 })
+            drift(mut spans, mut cues, 36.0, 2.3)
+        },
+        _ => {
+            for x in [(7.0f32, engine.Cue.Charge), (8.4, .Launch), (9.6, .Trick), (11.6, .Land), (16.5, .UseCork), (17.3, .HitCork), (19.0, .Charge), (20.4, .Launch), (23.4, .Land), (30.0, .LastLap), (36.5, .Tile), (37.3, .Tile)] { cues.push(x) }
+            spans.push(Span { what: .Fly, from: 8.4, to: 11.6 })
+            spans.push(Span { what: .Well, from: 9.4, to: 11.4 })
+            item(mut cues, 13.5)
+            spans.push(Span { what: .Fly, from: 20.4, to: 23.4 })
+            spans.push(Span { what: .Well, from: 21.0, to: 26.0 })
+            drift(mut spans, mut cues, 25.5, 2.5)
+            drift(mut spans, mut cues, 33.0, 2.3)
+        },
+    }
+}
+
+/// Forty seconds of a race, with the story of its map.
 priv fn race(pack: Vec<u8>, map: u64, tune: Vec<f32>, music: f32, effects: f32) -> (Vec<f32>, u64, u64, f32, u32) {
     let m = engine.Mixer.new(RATE)
     assert m.load(pack)
@@ -65,48 +148,49 @@ priv fn race(pack: Vec<u8>, map: u64, tune: Vec<f32>, music: f32, effects: f32) 
     c.song(engine.Song.of((map - 1).to_u8()))
     let _ = m.command(c.view())
     if !tune.is_empty() { m.music(map.to_u32(), (tune.len() / 2).to_u32(), tune) }
-    let ground: engine.Rolling = match map { 1 => .Sand, 2 => .Dirt, 3 => .Snow, 4 => .Road, _ => .Ice }
-    let plan: Vec<(f32, engine.Cue)> = [
-        (1.0, .Light), (2.0, .Light), (3.0, .Light), (4.0, .Go), (7.5, .Box), (8.0, .Roll), (8.12, .Roll), (8.24, .Roll), (8.36, .Roll), (8.5, .Roll), (8.7, .Got)
-        (9.6, .Hop), (9.9, .Squeal), (10.7, .Charged1), (11.7, .Charged2), (12.7, .Charged3), (13.3, .Burst3), (15.2, .Pad), (16.4, .UseCork), (17.2, .HitCork)
-        (18.0, .Hop), (18.3, .Squeal), (19.1, .Charged1), (19.6, .Burst1), (20.6, .Bump), (21.4, if map == 1 { .WallWood } else if map == 4 { .Wall } else { .WallStone })
-        (22.6, .Charge), (24.0, .Launch), (24.8, .Trick), (26.4, .Land), (27.4, .UseFizz), (28.6, if map == 1 { .Splash } else { .UseStorm }), (30.0, .Tile), (30.6, .Tile)
-        (32.0, .LastLap), (35.0, .Hop), (35.2, .Squeal), (36.0, .Charged1), (37.0, .Charged2), (37.4, .Burst2)
-    ]
+    let ground: engine.Rolling = match map { 1 => .Sand, 2 => .Dirt, 3 => .Snow, _ => .Grass }
+    let spans: Vec<Span> = []
+    let cues: Vec<(f32, engine.Cue)> = []
+    story(map, mut spans, mut cues)
+    cues.sort_by { a, b => (a.0 * 1000.0).to_u32().cmp((b.0 * 1000.0).to_u32()) }
     let samples: Vec<f32> = Vec.with_capacity(40 * 96000)
     let block: [f32; 256] = [0.0; 256]
     let next: u64 = 0
     let (total, worst): (u64, u64) = (0, 0)
     let down: f32 = 1.0
-    let hurried = false
+    let since: f32 = 0.0
     for b in 0..15000 {
         let t = b.to_f32() * 128.0 / RATE
         c.clear()
-        while next < plan.len() && plan[next].0 <= t {
-            c.cue(plan[next].1)
+        while next < cues.len() && cues[next].0 <= t {
+            c.cue(cues[next].1)
+            if cues[next].1 is .LastLap { c.hurry(true) }
             next += 1
         }
-        if t > 32.0 && !hurried {
-            hurried = true
-            c.hurry(true)
-        }
         if b % 6 == 0 {
-            let drift = (t > 9.9 && t < 13.3) || (t > 18.3 && t < 19.6) || (t > 35.2 && t < 37.4)
-            let since = if t < 14.0 { t - 9.9 } else if t < 20.0 { t - 18.3 } else { t - 35.2 }
-            let boost = (t > 13.3 && t < 15.0) || (t > 15.2 && t < 16.2) || (t > 19.6 && t < 20.2) || (t > 37.4 && t < 38.6)
-            let fly = t > 24.0 && t < 26.4
-            let off = t > 21.0 && t < 21.8
-            let speed = if t < 4.0 { 0.0 } else if t < 8.0 { (t - 4.0) / 4.0 } else if boost { 1.35 } else if t > 21.4 && t < 23.5 { 0.35 + (t - 21.4) * 0.3 } else { 1.0 }
+            let (sliding, boost, fly, loose, well, slow, lift): (bool, bool, bool, bool, bool, bool, bool) = (false, false, false, false, false, false, false)
+            for s in spans {
+                if t < s.from || t >= s.to { continue }
+                match s.what {
+                    .Drift => { sliding = true; since = t - s.from },
+                    .Boost => { boost = true },
+                    .Fly => { fly = true },
+                    .Loose => { loose = true },
+                    .Well => { well = true },
+                    .Slow => { slow = true },
+                    .Lift => { lift = true },
+                }
+            }
+            let speed = if t < 3.6 { 0.0 } else if t < 7.6 { (t - 3.6) / 4.0 } else if slow { 0.35 } else if boost { 1.35 } else { 0.95 }
             c.kart(0, engine.Hum {
-                speed, gas: if t < 3.0 || off { 0.0 } else { 1.0 }, boost: if boost { 1.0 } else { 0.0 }, skid: if drift { 0.85 } else { 0.0 }
-                charge: if drift { std.f32.min(since * 1.05, 3.0) } else { 0.0 }, air: fly || (t > 9.6 && t < 9.9), flight: if fly { 1.0 } else { 0.0 }
-                ground: if t > 28.6 && t < 31.0 { ground } else { .Road }, well: if map == 5 && t > 24.5 && t < 27.0 { 1.0 } else { 0.0 }
-                heard: engine.Heard { gain: 0.8 }
+                speed, gas: if t < 2.7 || lift { 0.0 } else { 1.0 }, boost: if boost { 1.0 } else { 0.0 }, skid: if sliding { 0.85 } else { 0.0 }
+                charge: if sliding { std.f32.min(since * 1.0, 3.0) } else { 0.0 }, air: fly, flight: if fly { 1.0 } else { 0.0 }
+                ground: if loose { ground } else { .Road }, well: if well { 1.0 } else { 0.0 }, heard: engine.Heard { gain: 0.8 }, motor: map.to_u8()
             })
             let ear = engine.Ear { at: math.Vec3.ZERO, right: math.Vec3.X, vel: math.Vec3.new(0.0, 0.0, -30.0) }
             for k in 1..4 {
-                let z = (t - 4.0 - k.to_f32() * 7.0) * 5.0
-                c.kart(k.to_u8(), engine.Hum { speed: if t < 4.0 { 0.0 } else { std.f32.min((t - 4.0) / 4.0, 0.95) }, gas: 1.0, motor: k.to_u8(), heard: ear.hear(math.Vec3.new(if k == 2 { 5.0 } else { -4.0 }, 0.0, z), math.Vec3.new(0.0, 0.0, -25.0)) })
+                let z = (t - 5.0 - k.to_f32() * (6.0 + map.to_f32())) * 5.0
+                c.kart(k.to_u8(), engine.Hum { speed: if t < 3.6 { 0.0 } else { std.f32.min((t - 3.6) / 4.0, 0.95) }, gas: 1.0, motor: ((map + k) % 8).to_u8(), heard: ear.hear(math.Vec3.new(if k == 2 { 5.0 } else { -4.0 }, 0.0, z), math.Vec3.new(0.0, 0.0, -25.0)) })
             }
         }
         if !c.is_empty() { let _ = m.command(c.view()) }

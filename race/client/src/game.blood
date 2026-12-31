@@ -32,6 +32,9 @@ pub struct Racer {
     pub glass_on: bool = false
 }
 
+@derive(Copy)
+pub struct Said { pub cue: engine.Cue, pub at: f32, pub gain: f32 }
+
 pub struct Game {
     pub r: engine.Renderer
     pub f: engine.Frame
@@ -111,6 +114,7 @@ pub struct Game {
     pub karts: Vec<rules.Kart>
     /// How each of them stands, and how it was drawn last.
     pub stands: Vec<Stand>
+    heads: Vec<math.Vec3>
     pub poses: Vec<engine.KartPose>
     pub racers: Vec<Racer>
     pub me: u64 = 0
@@ -122,6 +126,13 @@ pub struct Game {
     pub over: f32 = 0.0
     pub hud: Hud
     pub demo: bool = false
+    /// When each cue was played last, and how loud.
+    pub said: Vec<Said> = []
+    /// The song that should play, and whether the page has sound yet.
+    pub song: engine.Song = .Lobby
+    heard: bool = false
+    /// `drive=main`: the driver of the tests stays on the main road instead of taking shortcuts.
+    main_road: bool = false
     /// The panel with the way out and the switches is open.
     pub paused: bool = false
     pub music: bool = true
@@ -140,6 +151,9 @@ pub struct Game {
     /// Parts of the screen where the browser wants its call inside the tap itself, not a frame later.
     pub hot: Vec<Hot>
     pub slowest: f32 = 0.0
+    /// How many courses the rules have.
+    pub courses: u8 = 1
+    prepared: u8 = 255
 }
 
 @derive(Copy, Eq)
@@ -166,7 +180,7 @@ pub fn Game.new(w: f32, h: f32, dpr: f32) -> Game needs { engine.Host } {
         world: []
         was: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), wants: Vec.with_capacity<rules.Controls>(rules.MAX_RACERS)
         happened: Vec.with_capacity<(u8, rules.Happening)>(64), mine: Vec.with_capacity<rules.Happening>(32)
-        karts: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), stands: Vec.with_capacity<Stand>(rules.MAX_RACERS), poses: Vec.with_capacity<engine.KartPose>(rules.MAX_RACERS), racers: Vec.with_capacity<Racer>(rules.MAX_RACERS), hud: Hud {}, hot: Vec.with_capacity<Hot>(8), mouse: w >= 1000.0, light_work: std.f32.min(w, h) < 600.0
+        karts: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), stands: Vec.with_capacity<Stand>(rules.MAX_RACERS), heads: Vec.with_capacity<math.Vec3>(rules.MAX_RACERS), poses: Vec.with_capacity<engine.KartPose>(rules.MAX_RACERS), racers: Vec.with_capacity<Racer>(rules.MAX_RACERS), hud: Hud {}, hot: Vec.with_capacity<Hot>(8), mouse: w >= 1000.0, light_work: std.f32.min(w, h) < 600.0, courses: rules.plans().len().to_u8()
     }
     g.remember()
     engine.Host.host_fetch(1, "packs/common.pack")
@@ -187,7 +201,7 @@ priv fn Game.remember(mut g: Game) needs { engine.Host } {
     g.drifts = load("drifts") == "1"
     g.drifted = g.drifts
     g.volume()
-    g.ui.sound.song(.Lobby)
+    g.sing(.Lobby)
     let address = address_now()
     let lang = query(address, "lang") ?? ""
     let b: [u8; 16] = [0; 16]
@@ -195,11 +209,12 @@ priv fn Game.remember(mut g: Game) needs { engine.Host } {
     let italian = lang == "it" || lang != "en" && spoken >= 2 && b[0] == 'i' && b[1] == 't'
     g.lang = if italian { .It } else { .En }
     if query(address, "name") is .Some(n) { g.name = n }
-    if query(address, "course") is .Some(n) { g.settings.course = number(n, 3) }
+    if query(address, "course") is .Some(n) { g.settings.course = number(n, g.courses - 1) }
     if query(address, "laps") is .Some(n) { g.settings.laps = std.num.max(number(n, 9), 1) }
     if query(address, "bots") is .Some(n) { g.settings.bots = number(n, 11) }
     // The computer holds the wheel: for the tests.
     g.demo = query(address, "drive") is .Some(_)
+    g.main_road = (query(address, "drive") ?? "") == "main"
     if query(address, "r") is .Some(room) { g.code = room }
     g.token = load("token")
     // A page that was reloaded in the middle of a race goes straight back to its seat.
@@ -209,13 +224,19 @@ priv fn Game.remember(mut g: Game) needs { engine.Host } {
     }
 }
 
+pub fn Game.sing(mut g: Game, s: engine.Song) { g.song = s; g.ui.sound.song(s) }
+
 pub fn Game.volume(mut g: Game) { g.ui.sound.volume(if g.music { 1.0 } else { 0.0 }, if g.sounds { 1.0 } else { 0.0 }) }
 
 /// One raw event. What a browser only allows inside a tap is done here, before the next frame.
 pub fn Game.event(mut g: Game, data: [u8]) needs { engine.Host } {
     g.input.event(data)
     // A key or a finger: only then a browser lets the sound start.
-    if data.len() > 0 && (data[0] == 1 || data[0] == 3 && data.len() > 1 && data[1] != 1) { engine.Host.host_sound_start() }
+    if data.len() > 0 && (data[0] == 1 || data[0] == 3 && data.len() > 1 && data[1] != 1) {
+        engine.Host.host_sound_start()
+        // The page had no sound until now and dropped what was asked of it.
+        if !g.heard { g.heard = true; g.volume(); g.ui.sound.song(g.song); g.prepared = 255 }
+    }
     if data.len() >= 16 && data[0] == 3 {
         g.mouse = data[2] == 0
         // Fingers mean a phone or a tablet, and those get warm.
@@ -284,7 +305,7 @@ priv fn Game.build_if_needed(mut g: Game) -> bool needs { engine.Host } {
     g.veil = 1.0
     g.dressed = false
     g.waited = 0.0
-    let path = match index { 0 => "packs/lagoon.pack", 1 => "packs/volcano.pack", 2 => "packs/glacier.pack", _ => "packs/skyline.pack" }
+    let path = match index { 0 => "packs/lagoon.pack", 1 => "packs/volcano.pack", 2 => "packs/glacier.pack", 3 => "packs/skyline.pack", _ => "packs/orbita.pack" }
     engine.Host.host_fetch(10 + index.to_u32(), path)
     g.hold = 2
     if g.screen is .Race {
@@ -345,10 +366,17 @@ pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
         g.drifted = true
         save("drifts", "1")
     }
+    // The music of the course is fetched as soon as somebody chooses it, so it is there when the race begins.
+    if g.prepared != g.settings.course && !(g.screen is .Home) {
+        g.prepared = g.settings.course
+        g.ui.sound.prepare(engine.Song.of(g.settings.course))
+    }
     let built = g.build_if_needed()
     if g.stage.len() > 0 {
         let light = light_of(g.stage[0].course.plan().mood)
         g.f.light = light
+        // Orbita hangs in space.
+        if g.stage[0].index == 4 { g.f.light.space = 1.0 }
         g.f.time += g.dt
         if g.screen is .Race { g.race(real) } else { g.show_room() }
         g.sparks.step(g.dt)

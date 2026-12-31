@@ -39,7 +39,7 @@ for g,t in NAMES.items():
     r=[]
     for i,(name,gr,takes,alts) in SOUNDS.items():
         if gr!=g: continue
-        c=[(put(CUT+f'{i}-{"abcd"[k]}.wav',f'{i}-{"abcd"[k]}'),source(q[0])[0]+(' over '+source(q[3]['under'][0])[0] if 'under' in q[3] else '')) for k,q in enumerate([takes[0]]+alts+MORE.get(i,[]))]; r.append((name[0].upper()+name[1:],c,'ABCD'.index(CHOSEN.get(i,'A'))))
+        c=[(put(CUT+f'{i}-{"abcde"[k]}.wav',f'{i}-{"abcde"[k]}'),source(q[0])[0]+(' over '+source(q[3]['under'][0])[0] if 'under' in q[3] else '')) for k,q in enumerate([takes[0]]+alts+MORE.get(i,[]))]; r.append((name[0].upper()+name[1:],c,'ABCDE'.index(CHOSEN.get(i,'A'))))
     groups.append((t,r))
 groups.append(('Music',[(name.capitalize(),[(put(MUS+f'music-{n}-{k}.m4a',f'music-{n}-{"abc"[k]}'),source(t[0])[0].split(' (')[0]) for k,t in enumerate(c)],PICK[n]) for n,(name,c) in SONGS.items()]))
 e=html.escape; b=''
@@ -48,7 +48,7 @@ for t,r in groups:
     for name,c,now in r:
         b+=f'<div class="row"><h3>{e(name)}</h3><div class="picks">'
         for k,(u,ti) in enumerate(c):
-            if u: l='ABCD'[k] if now>=0 else ''; b+=f'<button type="button" data-u="{u}"{" class=now" if k==now and len(c)>1 else ""} aria-label="Play {e(name)} {l}: {e(ti)}"><b>{l or "Play"}</b><span>{e(ti)}</span><i></i></button>'
+            if u: l='ABCDE'[k] if now>=0 else ''; b+=f'<button type="button" data-u="{u}"{" class=now" if k==now and len(c)>1 else ""} aria-label="Play {e(name)} {l}: {e(ti)}"><b>{l or "Play"}</b><span>{e(ti)}</span><i></i></button>'
         b+='</div></div>'
     b+='</section>'
 open(OUT+'index.html','w').write('''<!doctype html>
@@ -60,7 +60,7 @@ open(OUT+'index.html','w').write('''<!doctype html>
 body{margin:0 auto;max-width:920px;padding:24px max(16px,env(safe-area-inset-right)) 64px max(16px,env(safe-area-inset-left));background:var(--bg);color:var(--fg);font:15px/1.45 Inter,system-ui,sans-serif}
 p{margin:0 0 8px;color:var(--quiet);max-width:60ch}h2{font-size:20px;letter-spacing:-.01em;margin:40px 0 4px}
 .row{display:grid;grid-template-columns:180px 1fr;gap:8px 16px;padding:12px 0;border-top:1px solid var(--line);align-items:center}h3{font-size:14px;font-weight:600;margin:0}
-.picks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.picks{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
 button{all:unset;box-sizing:border-box;position:relative;overflow:hidden;cursor:pointer;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);display:flex;gap:8px;align-items:baseline;transition:transform .16s cubic-bezier(.23,1,.32,1);-webkit-tap-highlight-color:transparent}
 button:active{transform:scale(.97)}button.now{background:var(--soft)}button:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
 button span{font-size:13px;color:var(--quiet);overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}

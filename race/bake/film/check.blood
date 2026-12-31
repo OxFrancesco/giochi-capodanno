@@ -1,0 +1,24 @@
+/// Does anything that is baked stand where karts drive? Tests the corners of every prop against every road, strand and flight.
+namespace bloodshot.race
+
+pub fn check_course(name: str, dir: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    let c = read_course(name, dir)?; let lanes: Vec<Lane> = []
+    let ways: Vec<(bool, bool, Vec<Spot>)> = []; for r in c.roads { ways.push((false, false, r.clone())) }; for w in c.ways { ways.push((true, w.flight, w.spots.clone())) }
+    for w in ways { for s in w.2 { if s.surface == 9 && !w.1 { continue }; lanes.push(Lane { at: s.at, ahead: s.ahead, right: s.right, up: s.up, half: s.half + (if w.1 { -1.5 } else { 0.0 }), k: 1.0 }) } }
+    let models: Vec<Model> = []; let bad: Vec<(u32, u64, bloodshot.V3, f32)> = []
+    for p in c.props {
+        let which: u64 = 9999; for i in 0..models.len() { if models[i].id == p.model { which = i } }
+        if which == 9999 { which = models.len(); models.push(model_for(p.model, c)?) }
+        let (lo, hi) = models[which].bounds(); let far = hi.sub(lo).length() * p.scale + 14.0; let near: Vec<Lane> = []; for l in lanes { if l.at.sub(p.at).length() < far { near.push(l) } }
+        if near.len() == 0 { continue }
+        let pose = bloodshot.Transform3D.at(p.at).yaw(p.yaw).scaled(p.scale, p.scale, p.scale); let worst: f32 = 0.0; let where_ = p.at
+        for s in models[which].solids { for i in 0..s.mesh.positions.len() / 2 { let q = pose.point(s.mesh.positions[i * 2]); let f = free_of(near.view_of(), q, -0.25); if f < worst { worst = f; where_ = q } } }
+        if worst < -0.25 { let known = false; for b in mut bad { if b.0 == p.model { known = true; b.1 += 1; if worst < b.3 { b.2 = where_; b.3 = worst } } }; if !known { bad.push((p.model, 1, where_, worst)) } }
+    }
+    // the wave is put there by the client, so it is not in the list of props
+    for q in wonders(c) { if q.0 != 230 { continue }; let m = scenery(230)?; let worst: f32 = 99.0
+        for s in m.solids { for p in s.mesh.positions { let w = q.1.point(p); worst = least(worst, free_of(lanes.view_of(), w, -0.25)) } }
+        std.sys.Stdio.eprintln("$name: the wave stays $worst m away from the road and the five metres above it") }
+    for b in bad { std.sys.Stdio.eprintln("$name: ${b.1} of model ${b.0} stand in a road, the worst by ${-b.3} m at ${b.2.x} ${b.2.y} ${b.2.z}") }
+    if bad.len() == 0 { std.sys.Stdio.eprintln("$name: every road is free") }
+}

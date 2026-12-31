@@ -34,7 +34,7 @@ pub struct Solid {
 
 /// How the engine draws a part, `Material.flags` in the pack.
 @derive(Copy, Eq)
-pub enum Finish { Plain, Glass, Leaves, Box, Boost, Sheet }
+pub enum Finish { Plain, Glass, Leaves, Box, Boost, Sheet, Ice, Planet, Smoke, Water, Shell }
 
 pub struct Model {
     pub id: u32
@@ -142,16 +142,17 @@ pub fn at(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform
 // ---- how much sky each vertex sees ----
 
 struct Node { lo: bloodshot.V3, hi: bloodshot.V3, left: u32, count: u32 }
-struct Trees { a: Vec<bloodshot.V3>, e1: Vec<bloodshot.V3>, e2: Vec<bloodshot.V3>, order: Vec<u32>, nodes: Vec<Node> }
+struct Trees { shine: Vec<bloodshot.V3>, a: Vec<bloodshot.V3>, e1: Vec<bloodshot.V3>, e2: Vec<bloodshot.V3>, order: Vec<u32>, nodes: Vec<Node> }
 
 fn Trees.build(m: Model, extra: [bloodshot.Mesh3D]) -> Trees {
-    let t = Trees { a: [], e1: [], e2: [], order: [], nodes: [] }
+    let t = Trees { shine: [], a: [], e1: [], e2: [], order: [], nodes: [] }
     for s in m.solids {
         // leaves and glass let light through
-        if m.finish[s.part.to_u64()] == .Glass { continue }
+        if m.finish[s.part.to_u64()] == .Glass || m.finish[s.part.to_u64()] == .Ice || m.finish[s.part.to_u64()] == .Smoke || m.finish[s.part.to_u64()] == .Water { continue }
         t.take(s.mesh)
+        for i in 0..s.mesh.indices.len() / 3 { let c = s.coat[s.mesh.indices[i * 3].to_u64()]; t.shine.push(c.color.mul(c.glow * 10.0)) }
     }
-    for e in extra { t.take(e) }
+    for e in extra { t.take(e); for _ in 0..e.indices.len() / 3 { t.shine.push(v(0.0, 0.0, 0.0)) } }
     for i in 0..t.a.len() { t.order.push(i.to_u32()) }
     t.nodes.push(Node { lo: v(0.0, 0.0, 0.0), hi: v(0.0, 0.0, 0.0), left: 0, count: 0 })
     if t.a.len() > 0 { t.split(0, 0, t.a.len()) }
@@ -190,13 +191,14 @@ fn Trees.split(mut t: Trees, node: u64, from: u64, count: u64) {
     t.split(left + 1, i, from + count - i)
 }
 /// Distance to the nearest hit, and whether it was the back of a triangle.
-fn Trees.shoot(t: Trees, o: bloodshot.V3, d: bloodshot.V3, far: f32) -> (f32, bool) {
-    let best = far; let back = false
+fn Trees.shoot(t: Trees, o: bloodshot.V3, d: bloodshot.V3, far: f32) -> (f32, bool) { let q = t.hit(o, d, far); (q.0, q.1) }
+fn Trees.hit(t: Trees, o: bloodshot.V3, d: bloodshot.V3, far: f32) -> (f32, bool, u64) {
+    let best = far; let back = false; let which: u64 = 0
     let stack: [u32; 64] = [0u32; 64]; let top: u64 = 1
     let inv = v(1.0 / (if std.f32.abs(d.x) < 1.0e-9 { 1.0e-9 } else { d.x }), 1.0 / (if std.f32.abs(d.y) < 1.0e-9 { 1.0e-9 } else { d.y }), 1.0 / (if std.f32.abs(d.z) < 1.0e-9 { 1.0e-9 } else { d.z }))
     while top > 0 {
         top -= 1
-        let n = t.nodes.get_view(stack[top].to_u64()) ?? return (best, back)
+        let n = t.nodes.get_view(stack[top].to_u64()) ?? return (best, back, which)
         let x0 = (n.lo.x - o.x) * inv.x; let x1 = (n.hi.x - o.x) * inv.x
         let y0 = (n.lo.y - o.y) * inv.y; let y1 = (n.hi.y - o.y) * inv.y
         let z0 = (n.lo.z - o.z) * inv.z; let z1 = (n.hi.z - o.z) * inv.z
@@ -214,10 +216,10 @@ fn Trees.shoot(t: Trees, o: bloodshot.V3, d: bloodshot.V3, far: f32) -> (f32, bo
             let q = s.cross(e1); let w = d.dot(q) / det
             if w < 0.0 || u + w > 1.0 { continue }
             let h = e2.dot(q) / det
-            if h > 1.0e-4 && h < best { best = h; back = det < 0.0 }
+            if h > 1.0e-4 && h < best { best = h; back = det < 0.0; which = k }
         }
     }
-    (best, back)
+    (best, back, which)
 }
 
 pub struct Shade {
@@ -227,6 +229,8 @@ pub struct Shade {
     pub floor: Option<f32> = .None
     /// The darkest it gets.
     pub dark: f32 = 0.12
+    /// Let what glows light what is near it, as far as `reach`. Stored as a weak glow of the lit surface.
+    pub lights: bool = false
 }
 
 /// Traces rays from every vertex. Triangles that lie wholly inside other solids are thrown away.
@@ -240,12 +244,12 @@ pub fn Model.settle(mut m: Model, how: Shade, extra: [bloodshot.Mesh3D]) {
             let nrm = m.solids[k].mesh.normals[i]
             let p = m.solids[k].mesh.positions[i].add(nrm.mul(0.003))
             let frame = bloodshot.Transform3D.align_y(p, nrm)
-            let light: f32 = 0.0; let inside: u64 = 0
+            let light: f32 = 0.0; let inside: u64 = 0; let shine = v(0.0, 0.0, 0.0)
             for r in 0..how.rays {
                 let u = (r.to_f32() + 0.5) / how.rays.to_f32(); let a = r.to_f32() * 2.3999632 + i.to_f32() * 1.7
                 let s = u.sqrt()
                 let d = frame.vector(v(s * cos(a), (1.0 - u).sqrt(), s * sin(a)))
-                let (h, back) = t.shoot(p, d, how.reach)
+                let (h, back, which) = t.hit(p, d, how.reach); if how.lights && h < how.reach && !back { shine = shine.add(t.shine[which].mul(1.0 / how.rays.to_f32())) }
                 let open = if h >= how.reach { 1.0 } else { if back && !leafy { inside += 1 }; 0.75 * (h / how.reach).sqrt() }
                 if how.floor is .Some(y) && d.y < 0.0 {
                     let f = (p.y - y) / -d.y
@@ -254,6 +258,12 @@ pub fn Model.settle(mut m: Model, how: Shade, extra: [bloodshot.Mesh3D]) {
                 light += open
             }
             m.solids[k].open[i] = if inside * 2 > how.rays { -1.0 } else { mix(how.dark, 1.0, light / how.rays.to_f32()) }
+            let c = m.solids[k].coat[i]; let lum = shine.x * 0.35 + shine.y * 0.5 + shine.z * 0.15
+            if how.lights && c.glow <= 0.0 && lum > 0.004 {
+                // albedo times light, as one colour and one strength
+                let lit = v(c.color.x * shine.x, c.color.y * shine.y, c.color.z * shine.z); let top = most(lit.x, most(lit.y, lit.z)); let share = unit01(lum / (lum + 0.6))
+                let mixed = c.color.lerp(lit.mul(most(c.color.x, most(c.color.y, c.color.z)) / most(top, 0.0001)), share * 0.7); m.solids[k].coat[i] = Stuff { color: mixed, glow: unit01(top / most(most(mixed.x, most(mixed.y, mixed.z)), 0.02) / 10.0), ..c }
+            }
         }
         if !leafy { m.solids[k].drop_buried(t, how.reach) }
     }
@@ -288,6 +298,18 @@ fn Solid.drop_buried(mut s: Solid, t: Trees, reach: f32) {
     for i in 0..s.open.len() { if s.open[i] < 0.0 { s.open[i] = if num[i] > 0.0 { sum[i] / num[i] * 0.85 } else { 0.4 } } }
 }
 
+/// Takes out triangles that nobody would miss: where a surface of one colour moves by less than `off` metres.
+pub fn Model.slim(mut m: Model, off: f32) {
+    for k in 0..m.solids.len() {
+        if m.finish[m.solids[k].part.to_u64()] == .Box || m.finish[m.solids[k].part.to_u64()] == .Boost || m.solids[k].mesh.indices.len() < 150 { continue }
+        let first = m.solids[k].coat[0]; let even_ = true; for c in m.solids[k].coat { if c.color.distance_sq(first.color) > 0.00001 || c.glow != first.glow || c.rough != first.rough || c.tint != first.tint || c.metal != first.metal { even_ = false } }
+        if !even_ { continue }
+        let thin = m.solids[k].mesh.welded(0.0002).decimated(bloodshot.DecimateSpec { target_tris: 8u32, crease_deg: 42.0, max_error: .Some(off * off) })
+        if thin.indices.len() < 12 || thin.indices.len() > m.solids[k].mesh.indices.len() * 9 / 10 { continue }
+        let n = thin.positions.len(); m.solids[k].mesh = move thin; m.solids[k].coat = Vec.filled<Stuff>(n, first); m.solids[k].open = Vec.filled<f32>(n, 1.0)
+    }
+}
+
 /// The same model for far away, with about `share` of the triangles. Solids smaller than `tiny` go.
 pub fn Model.lower(m: Model, share: f32, tiny: f32) -> Model {
     let out = Model { id: m.id + 1000, name: m.name.clone(), finish: m.finish.clone() }
@@ -295,7 +317,7 @@ pub fn Model.lower(m: Model, share: f32, tiny: f32) -> Model {
         let (lo, hi) = bloodshot.mesh_bounds(s.mesh)
         if hi.sub(lo).length() < tiny { continue }
         let want = std.num.max<u32>((s.mesh.indices.len().to_f32() / 3.0 * share).to_u32(), 12u32)
-        let thin = s.mesh.welded(0.0005).decimated(bloodshot.DecimateSpec { target_tris: want, crease_deg: 50.0, border_weight: 3.0 })
+        let thin = s.mesh.welded(0.0005).decimated(bloodshot.DecimateSpec { target_tris: want, crease_deg: if m.id >= 200 && m.id < 210 { 89.0 } else if m.id < 32 { 75.0 } else { 50.0 }, border_weight: 3.0, preserve_border: m.id != 205 })
         let coat: Vec<Stuff> = []; let open: Vec<f32> = []
         for i in 0..thin.positions.len() {
             let p = thin.positions[i]; let best: f32 = 1.0e9; let at: u64 = 0
@@ -320,12 +342,11 @@ pub fn tile(line: [(f32, f32)], high: f32, inset: f32) -> bloodshot.Mesh3D {
     for p in face { m.vertex(p, v(0.0, 0.0, 1.0), p.x, p.y) }
     m.vertex(v(cx, cy, high), v(0.0, 0.0, 1.0), cx, cy)
     for i in 0..n { m.triangle(n, i, (i + 1) % n) }
-    for i in 0..n {
-        let j = (i + 1) % n; let a = v(line[i].0, line[i].1, 0.0); let b = v(line[j].0, line[j].1, 0.0)
-        let o = m.positions.len(); let nrm = b.sub(a).cross(face[j].sub(a)).unit()
-        m.vertex(a, nrm, 0.0, 0.0); m.vertex(b, nrm, 1.0, 0.0); m.vertex(face[j], nrm, 1.0, 1.0); m.vertex(face[i], nrm, 0.0, 1.0)
-        m.triangle(o, o + 1, o + 2); m.triangle(o, o + 2, o + 3)
-    }
+    // the sides share their corners, so the edge looks rounded and a tile stays small in the file
+    let o = m.positions.len()
+    for i in 0..n { let a = v(line[i].0, line[i].1, 0.0); let out = v(line[i].0 - cx, line[i].1 - cy, 0.0).unit(); m.vertex(a, out.add(v(0.0, 0.0, 0.35)).unit(), 0.0, 0.0) }
+    for i in 0..n { let out = v(line[i].0 - cx, line[i].1 - cy, 0.0).unit(); m.vertex(face[i], out.add(v(0.0, 0.0, 0.9)).unit(), 0.0, 1.0) }
+    for i in 0..n { let j = (i + 1) % n; m.triangle(o + i, o + j, o + n + j); m.triangle(o + i, o + n + j, o + n + i) }
     m
 }
 /// A ring's outline or a circle, counter-clockwise.

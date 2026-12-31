@@ -6,7 +6,31 @@ namespace client
 pub struct Stand { pub ahead: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, pub up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
 
 /// How a kart stands in the world. The only place that asks the rules about it.
-pub fn stand_of(c: rules.Course, k: rules.Kart) -> Stand { Stand.made(ahead(k.yaw), k.up) }
+pub fn stand_of(c: rules.Course, k: rules.Kart) -> Stand {
+    let (go, up) = k.stand(c)
+    Stand.made(go, up)
+}
+
+/// The road at a place on the lap: the main one, or the strand or flight that takes its place there.
+pub fn road_at(c: rules.Course, s: f32) -> rules.Spot {
+    let (way, u) = c.way_at(s)
+    if way > 0 { c.on_way(way, u) } else { c.spot(s) }
+}
+
+/// How much the road at `s` bends to its own left, in radians a metre. A loop that curls up does not bend.
+pub fn bend_at(c: rules.Course, s: f32) -> f32 {
+    if c.way_at(s).0 == 0 { return c.bend(s) }
+    let a = road_at(c, c.further(s, 0.5))
+    let b = road_at(c, c.further(s, 6.5))
+    -b.ahead.sub(a.ahead).dot(a.right) / 6.0
+}
+
+/// Metres a kart is to the right of the middle of its road, and over it.
+pub fn beside(c: rules.Course, k: rules.Kart) -> (f32, f32) {
+    let r = road_at(c, k.s)
+    let off = k.at.sub(r.at)
+    (off.dot(r.right), off.dot(r.up))
+}
 
 /// A stand from any two directions. `up` counts, `ahead` is bent to fit it.
 pub fn Stand.made(ahead: math.Vec3, up: math.Vec3) -> Stand {

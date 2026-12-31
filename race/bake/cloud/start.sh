@@ -21,6 +21,7 @@ Host colab
   ControlPersist 4h
   ServerAliveInterval 20
 X
+rm -f "$work/known_hosts" # every new machine has a new key
 ssh="ssh -F $work/ssh_config"
 $ssh colab 'mkdir -p /content/bake'; rsync -a -e "$ssh" "$here/../" colab:/content/bake/
 $ssh colab 'bash /content/bake/cloud/setup.sh > /content/setup.log 2>&1; tail -3 /content/setup.log'

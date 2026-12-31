@@ -1,0 +1,248 @@
+/// Small planets from the fruit bowl. Each belongs to one place of one course: the ground is cut where a road runs over it or through it.
+/// Radius 10, up is the axis across the road, -Z points to where the road first touches.
+namespace bloodshot.race
+
+/// Where karts drive, seen from a planet: boxes that follow the strands.
+@derive(Copy)
+struct Lane { at: bloodshot.V3, ahead: bloodshot.V3, right: bloodshot.V3, up: bloodshot.V3, half: f32, k: f32, clear: bool = false }
+pub fn lanes_at(c: Course, model: u32) -> Vec<Lane> {
+    let out: Vec<Lane> = []
+    for b in c.balls {
+        if b.model != model { continue }
+        let y = b.up.unit(); let z = b.ahead.mul(-1.0).unit(); let x = y.cross(z).unit(); let k = 10.0 / b.radius
+        for w in c.ways { for i in 0..w.spots.len() {
+            let s = w.spots[i]; let d = s.at.sub(b.at); if d.length() > b.radius * 1.5 + 12.0 { continue }
+            // where the road does not lie on the ground but goes in, out or through, everything keeps two metres away
+            let clear = w.flight || s.up.dot(d.unit()).abs() < 0.86
+            out.push(Lane { at: v(d.dot(x), d.dot(y), d.dot(z)).mul(k), ahead: v(s.ahead.dot(x), s.ahead.dot(y), s.ahead.dot(z)), right: v(s.right.dot(x), s.right.dot(y), s.right.dot(z)), up: v(s.up.dot(x), s.up.dot(y), s.up.dot(z)), half: (s.half + (if w.flight { 2.2 } else if clear { 2.2 } else { 0.9 })) * k, k, clear })
+        } }
+    }
+    out
+}
+/// How far a place is outside of every lane. Below 0 it would stand in the way. `deep` metres under the deck stay free too, and five above.
+fn free_of(lanes: [Lane], p: bloodshot.V3, deep: f32) -> f32 {
+    let best: f32 = 99.0
+    for s in lanes {
+        let d = p.sub(s.at); let r = 9.0 * s.k + s.half; if d.dot(d) > r * r * 1.2 { continue }
+        let a = d.dot(s.ahead).abs() - 0.9 * s.k; let w = d.dot(s.right).abs() - s.half; let h = d.dot(s.up); let y = if s.clear && deep > 0.5 { most(-2.2 * s.k - h, h - 7.2 * s.k) } else { most(-deep * s.k - h, h - 5.2 * s.k) }
+        best = least(best, most(a, most(w, y)))
+    }
+    best
+}
+
+/// What the ground is before the roads are cut in.
+@derive(Copy, Eq)
+enum Fruit { Orange, Plum, Melon, Pomegranate, Lemon, Lava, Ice }
+struct Ground2 { kind: Fruit, noise: Puffs, lanes: Vec<Lane>, pits: Vec<(bloodshot.V3, f32)> }
+fn Ground2.n(g: Ground2, p: bloodshot.V3, wide: f32) -> f32 { in_cube(g.noise.shape.view_of(), p.x / wide + 0.31, p.y / wide + 0.77, p.z / wide + 0.13) }
+fn Ground2.e(g: Ground2, p: bloodshot.V3, wide: f32) -> f32 { in_cube(g.noise.crumbs.view_of(), p.x / wide + 0.31, p.y / wide + 0.77, p.z / wide + 0.13) }
+/// How high the ground is in a direction.
+fn Ground2.high(g: Ground2, w: bloodshot.V3) -> f32 {
+    let p = w.mul(10.0)
+    match g.kind {
+        .Orange => 10.0 - 0.10 * g.e(p, 9.0) - 0.55 * step01(0.80, 1.0, w.y) - 0.9 * step01(-0.70, -0.76, w.y)
+        .Plum => {
+            let h = 10.0 + 0.45 * (g.n(p, 34.0) - 0.5) - 0.75 * std.f32.exp(-w.x * w.x * 90.0) * step01(-0.9, 0.2, w.z + 0.4) - 1.1 * step01(0.86, 1.0, w.y)
+            for q in g.pits { let d = w.sub(q.0).length() / q.1; if d < 1.6 { h += (if d < 1.0 { -0.95 * (1.0 - d * d) } else { 0.0 }) * q.1 * 3.0 + 0.55 * q.1 * 3.0 * std.f32.exp(-(d - 1.06) * (d - 1.06) * 26.0) } }
+            h
+        }
+        .Lemon => { let q = w.y.abs(); 9.75 + 0.9 * (g.n(p, 21.0) - 0.45) + 0.28 * g.e(p, 9.0) + 2.6 * std.f32.pow(step01(0.80, 1.0, q), 1.6) }
+        .Lava => 9.6 + 1.9 * (g.n(p, 26.0) - 0.55) + 0.9 * (g.e(p, 15.0) - 0.5)
+        .Ice => 10.0 + 0.30 * (g.n(p, 24.0) - 0.5)
+        _ => 10.0
+    }
+}
+impl bloodshot.SdfField for Ground2 {
+    fn dist(g: Ground2, p: bloodshot.V3) -> f32 {
+        let r = most(p.length(), 0.001); let w = p.mul(1.0 / r); let d = r - 10.0
+        match g.kind {
+            .Melon => {
+                d = bloodshot.sdf_smax_quad(r - 10.8, 10.0 - r, 0.12)
+                // the mouth where the road goes in and out, 1.08 radians around -Z
+                d = bloodshot.sdf_smax_quad(d, (-w.z - 0.4713) * 9.5, 0.30)
+            }
+            .Pomegranate => {
+                d = r - 10.0 - 0.25 * (g.n(p, 30.0) - 0.5); let side = 2.5 - p.x.abs(); d = bloodshot.sdf_smax_quad(d, side, 0.40)
+                // hollows in the cut faces where the seeds sit, between thin white walls
+                let a = std.f32.atan2(p.y, p.z); let sector = (std.f32.fract(a / TAU * 6.0 + 0.5) - 0.5).abs() * 2.0; let flat = (p.y * p.y + p.z * p.z).sqrt()
+                let bowl = most(most(flat - 8.5, 1.6 - flat), most((sector - 0.80) * flat * 0.5, p.x.abs() - 4.1)); d = bloodshot.sdf_smax_quad(d, -bowl, 0.35)
+            }
+            _ => { d = r - g.high(w) }
+        }
+        let open = free_of(g.lanes.view_of(), p, 0.75); let k: f32 = if g.lanes.len() > 0 { 0.8 * g.lanes[0].k } else { 0.1 }
+        if open < 9.0 { d = bloodshot.sdf_smax_quad(d, -open, k) }
+        d * 0.8
+    }
+}
+fn Ground2.mesh(g: Ground2, cell: f32, tris: u32) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    let r: f32 = 13.4; let n = (r * 2.0 / cell).to_u32()
+    let made = bloodshot.sdf_mesh_field(g, bloodshot.SdfGrid { min: v(-r, -r, -r), max: v(r, r, r), nx: n, ny: n, nz: n, lipschitz: 1.4 })?
+    let thin = made.mesh.decimated(bloodshot.DecimateSpec { target_tris: tris, crease_deg: 80.0 }); bloodshot.sdf_recompute_normals(mut thin, g, cell * 0.8)
+    // thinning can fold a triangle over at a sharp rim
+    let keep: Vec<u32> = []
+    for i in 0..thin.indices.len() / 3 { let a = thin.indices[i * 3].to_u64(); let b = thin.indices[i * 3 + 1].to_u64(); let c = thin.indices[i * 3 + 2].to_u64(); let f = thin.positions[b].sub(thin.positions[a]).cross(thin.positions[c].sub(thin.positions[a])).unit(); if f.dot(thin.normals[a].add(thin.normals[b]).add(thin.normals[c])) > -0.3 { for k in [a, b, c] { keep.push(k.to_u32()) } } }
+    thin.indices = move keep; thin
+}
+/// How much of the engine's own noise a surface shows, in the byte that is the driver's colour elsewhere.
+fn grain(hex: u32, rough: f32, much: f32) -> Stuff { Stuff { color: hue(hex), rough, tint: much } }
+/// The highest ground in a direction, with the roads cut in.
+fn Ground2.stand(g: Ground2, w: bloodshot.V3) -> bloodshot.V3 { let r: f32 = 13.0; for _ in 0..90u64 { let d = bloodshot.SdfField.dist(g, w.mul(r)); if d < 0.01 { break }; r -= d }; w.mul(r) }
+fn pose_on(p: bloodshot.V3, turn: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.align_y(p, p).rotated_about(p.unit(), turn) }
+/// A direction that spreads evenly: the i-th of n.
+fn even(i: u64, n: u64) -> bloodshot.V3 { let y = 1.0 - (i.to_f32() + 0.5) * 2.0 / n.to_f32(); let a = i.to_f32() * 2.3999632; let q = (1.0 - y * y).sqrt(); v(cos(a) * q, y, sin(a) * q) }
+
+fn orange_planet(mut m: Model, g: Ground2) fails { bloodshot.Error } {
+    m.finish = [.Planet, .Plain, .Leaves]
+    m.add(g.mesh(0.26, 6000)?, grain(0xf5821f, 0.45, 0.35))
+    m.repaint { p, n, s => {
+        let w = p.unit(); let pore = g.e(p, 2.6); let c = hue(0xf07a14).lerp(hue(0xff9a2c), g.n(p, 13.0)).mul(0.80 + 0.32 * pore)
+        if w.y < -0.735 {
+            // where the peel is gone: white, and ten pieces
+            let a = std.f32.fract(std.f32.atan2(p.z, p.x) / TAU * 10.0 + 10.0); let edge = (a - 0.5).abs() * 2.0; let far = (p.x * p.x + p.z * p.z).sqrt()
+            return if edge > 0.86 || far < 0.8 || far > 6.35 { Stuff { color: hue(0xffeccb), rough: 0.7, tint: 0.2 } } else { Stuff { color: hue(0xff8f22).mul(0.85 + 0.3 * pore), rough: 0.2, tint: 0.15 } }
+        }
+        Stuff { color: c.lerp(hue(0x7fae3a), step01(0.93, 1.0, w.y) * 0.8), ..s }
+    } }
+    m.part = 1
+    // the peel, rolled back in tongues around the bare end
+    for i in 0..7u64 { let a = TAU * i.to_f32() / 7.0 + 0.2; let d = v(cos(a), 0.0, sin(a)); let side_ = v(-sin(a), 0.0, cos(a)); let o = bloodshot.Mesh3D {}; let n: u64 = 7
+        let line: Vec<(bloodshot.V3, f32)> = []; for j in 0..n + 1 { let t = j.to_f32() / n.to_f32(); let b = t * 2.9; let r = 1.35 - 0.35 * t; line.push((d.mul(7.0 + r * sin(b) * 0.85).add(v(0.0, -6.95 - r * (1.0 - cos(b)) * 0.95, 0.0)), (1.0 - t * t * 0.85) * 2.35)) }
+        for j in 0..n { let (p0, w0) = line[j]; let (p1, w1) = line[j + 1]; face(mut o, p0.add(side_.mul(w0)), p0.sub(side_.mul(w0)), p1.sub(side_.mul(w1)), p1.add(side_.mul(w1))); face(mut o, p0.sub(side_.mul(w0)).mul(0.985), p0.add(side_.mul(w0)).mul(0.985), p1.add(side_.mul(w1)).mul(0.985), p1.sub(side_.mul(w1)).mul(0.985)) }
+        m.add(o.welded(0.002).creased_normals(70.0), Stuff { color: hue(0xf5821f), rough: 0.5 }); m.repaint { p, nn, s => if p.sub(d.mul(6.75)).dot(nn) < 0.0 && nn.y < 0.4 { Stuff { color: hue(0xffeccb), rough: 0.8 } } else { s } } }
+    // a small tree on the other end
+    m.add(pipe([v(0.0, 9.0, 0.0), v(0.10, 10.3, 0.05), v(-0.05, 11.6, 0.0)], 0.30, 0.17, 7, 3), matt(0x7a5232)); m.part = 2
+    crown(mut m, [(v(0.0, 12.6, 0.0), v(1.45, 1.05, 1.45)), (v(0.85, 12.1, 0.35), v(0.9, 0.7, 0.9)), (v(-0.8, 12.2, -0.3), v(0.9, 0.7, 0.9))], 9, 6, 34, 0.55, 0x2f7a2c, 0x9acb48, 71)
+    leaf(mut m, v(0.4, 9.5, 0.2), v(4.6, 10.9, 1.7), 1.05, 0.7, Stuff { color: hue(0x4d9a35), rough: 0.4 })
+    for i in 0..26u64 { let a = dice(i * 3 + 900) * TAU; let r = 1.0 + 2.3 * dice(i * 3 + 901); let q = g.stand(v(cos(a) * r, 9.6, sin(a) * r).unit()); let t = bloodshot.Mesh3D {}; let f = pose_on(q, a); for k in 0..3u64 { let b = TAU * k.to_f32() / 3.0; spike(mut t, f.point(v(cos(b) * 0.09, -0.05, sin(b) * 0.09)), f.point(v(-cos(b) * 0.09, -0.05, -sin(b) * 0.09)), f.point(v(cos(b + 1.0) * 0.24, 0.62, sin(b + 1.0) * 0.24))) }; m.add(move t, matt(0x5fa63a)) }
+}
+fn plum_planet(mut m: Model, g: Ground2) fails { bloodshot.Error } {
+    m.finish = [.Planet, .Plain]
+    m.add(g.mesh(0.26, 7600)?, grain(0x4a1f63, 0.38, 0.55))
+    m.repaint { p, n, s => {
+        let w = p.unit(); let frost = step01(0.40, 1.0, g.n(p, 44.0) * 0.72 + g.n(p, 23.0) * 0.22 + w.y.abs() * 0.18); let c = hue(0x3a1350).lerp(hue(0x7a2c78), g.n(p, 27.0)).lerp(hue(0xb06ac8), 0.25 * g.e(p, 4.0))
+        let pit: f32 = 0.0; for q in g.pits { let d = w.sub(q.0).length() / q.1; pit = most(pit, 1.0 - step01(0.55, 1.05, d)) }
+        Stuff { color: c.lerp(hue(0xc9c4ee), frost * 0.72).lerp(hue(0xf0a24a), pit * 0.75), rough: mix(0.30, 0.75, frost), ..s }
+    } }
+    m.part = 1; m.add(pipe([v(0.0, 8.2, 0.0), v(0.25, 10.2, 0.1), v(1.1, 12.2, 0.5)], 0.42, 0.26, 8, 4), matt(0x6b4a2c)); m.add(orb(v(1.15, 12.3, 0.52), v(0.42, 0.30, 0.42), 8, 5), matt(0x8a6238))
+    // sugar crystals that grow in the craters
+    for i in 0..g.pits.len() { let q = g.pits[i]; if q.1 < 0.20 { continue }; for k in 0..4u64 { let a = TAU * (k.to_f32() + dice(i * 7 + k)) / 4.0; let foot = pose_on(g.stand(q.0), 0.0); let f = foot.point(v(cos(a) * q.1 * 3.2, -0.2, sin(a) * q.1 * 3.2)); let up = foot.point(v(cos(a) * q.1 * 5.0, 1.0 + 1.3 * dice(i + k * 5), sin(a) * q.1 * 5.0)); m.add(crystal(f, up, 0.24, 5, i * 11 + k), Stuff { color: hue(0xffe0a8), rough: 0.08, glow: 0.10 }) } }
+}
+fn melon_planet(mut m: Model, g: Ground2) fails { bloodshot.Error } {
+    m.finish = [.Shell, .Plain]
+    m.add(g.mesh(0.22, 7000)?, grain(0x2f7a34, 0.4, 0.4))
+    m.repaint { p, n, s => {
+        let r = p.length(); let w = p.unit(); let a = std.f32.atan2(p.z, p.x) / TAU; let wob = (g.n(p, 15.0) - 0.5) * 0.30 + (g.e(p, 7.0) - 0.5) * 0.10; let stripe = (std.f32.fract(a * 11.0 + wob + 20.0) - 0.5).abs() * 2.0
+        if r > 10.62 { return Stuff { color: hue(0x8fc25a).lerp(hue(0x174a22), step01(0.38, 0.55, stripe)).mul(0.85 + 0.25 * g.e(p, 4.0)), rough: 0.35, tint: 0.35 } }
+        if r > 10.34 { return Stuff { color: hue(0xe9f3c4), rough: 0.6, tint: 0.2 } }
+        Stuff { color: hue(0xf0304a).lerp(hue(0xff6a5c), g.n(p, 11.0)).mul(0.82 + 0.28 * g.e(p, 3.6)).lerp(hue(0xffd0c0), step01(10.10, 10.34, r)), rough: 0.35, tint: 0.35 }
+    } }
+    m.part = 1
+    // seeds shine on the inside, off the road
+    for i in 0..120u64 { let w = even(i, 120); let p = w.mul(9.98); if bloodshot.SdfField.dist(g, w.mul(10.2)) > -0.05 || free_of(g.lanes.view_of(), p.mul(0.965), 1.0) < 0.8 { continue }
+        let f = bloodshot.Transform3D.align_y(p, w.mul(-1.0)).rotated_about(w, dice(i) * TAU); m.add_at(orb(v(0.0, 0.0, 0.0), v(0.19, 0.11, 0.33), 6, 3), f, Stuff { color: hue(if i % 3 == 0 { 0xffc46a } else { 0xffe9b0 }), rough: 0.3, glow: 0.55 }) }
+}
+fn pomegranate_planet(mut m: Model, g: Ground2) fails { bloodshot.Error } {
+    m.finish = [.Shell, .Plain]
+    m.add(g.mesh(0.24, 5800)?, grain(0xb3202e, 0.4, 0.4))
+    m.repaint { p, n, s => {
+        let flat = (p.y * p.y + p.z * p.z).sqrt(); let r = p.length()
+        if r > 9.35 && n.dot(p.unit()) > 0.25 { return Stuff { color: hue(0xa81428).lerp(hue(0xe8683c), step01(0.45, 0.95, g.n(p, 25.0))).mul(0.80 + 0.35 * g.e(p, 5.0)), rough: 0.32, tint: 0.4 } }
+        if p.x.abs() > 2.75 && flat < 8.8 { Stuff { color: hue(0xc93046), rough: 0.35, tint: 0.2 } } else { Stuff { color: hue(0xffe2b8).mul(0.88 + 0.2 * g.e(p, 4.0)), rough: 0.6, tint: 0.3 } }
+    } }
+    m.part = 1
+    // rubies in both faces
+    let count: u64 = 0
+    for side_ in [-1.0f32, 1.0] { for i in 0..120u64 {
+        let r = 1.9 + 6.4 * ((i.to_f32() + 0.5) / 120.0).sqrt(); let a = i.to_f32() * 2.3999632; let sector = (std.f32.fract(a / TAU * 6.0 + 100.5) - 0.5).abs() * 2.0; if sector > 0.70 - 0.5 / r { continue }
+        let p = v(side_ * (3.35 + 0.35 * dice(i)), sin(a) * r, cos(a) * r); if free_of(g.lanes.view_of(), p.sub(v(side_ * 0.7, 0.0, 0.0)), 0.6) < 0.75 { continue }
+        m.add(orb(p, v(0.42, 0.50, 0.44).mul(0.85 + 0.3 * dice(i + 7)), 6, 4), Stuff { color: hue(if i % 4 == 0 { 0xff5a6e } else { 0xf0203c }), rough: 0.08, glow: 0.16 }); count += 1
+    } }
+    let _ = count
+    // the crown of the fruit, cut in two as well
+    for i in 0..8u64 { let a = TAU * (i.to_f32() + 0.5) / 8.0; let d = v(cos(a), 0.0, sin(a)); if d.x.abs() < 0.3 { continue }; let foot = v(d.x * 1.7 + (if d.x > 0.0 { 2.2 } else { -2.2 }), 8.9, d.z * 1.9); if free_of(g.lanes.view_of(), foot.add(v(0.0, 2.0, 0.0)), 1.0) < 0.6 { continue }; m.add(bar(foot, foot.add(d.mul(0.9)).add(v(0.0, 3.0, 0.0)), 0.75, 0.05, 4), matt(0xc23a34)) }
+}
+fn lemon_planet(mut m: Model, g: Ground2) fails { bloodshot.Error } {
+    m.finish = [.Planet, .Plain]
+    m.add(g.mesh(0.26, 6200)?, grain(0xf7d23a, 0.4, 0.45))
+    m.repaint { p, n, s => { let h = p.length(); let pore = g.e(p, 2.8); let c = hue(0xf4ae0c).lerp(hue(0xffe23c), step01(9.4, 10.5, h)).mul(0.80 + 0.30 * pore); Stuff { color: c.lerp(hue(0x9ec23a), step01(0.70, 1.0, g.n(p, 31.0)) * 0.40), ..s } } }
+    m.part = 1
+    for side_ in [1.0f32, -1.0] {
+        let f = bloodshot.Transform3D.align_y(v(0.0, side_ * 11.6, 0.0), v(0.22, side_, 0.12)); m.add(bar(f.point(v(0.0, -0.8, 0.0)), f.point(v(0.0, 4.4, 0.0)), 0.11, 0.09, 7), matt(0xe2bf83)); let sides: u64 = 14
+        for i in 0..sides { let a = TAU * i.to_f32() / sides.to_f32(); let b = TAU * (i + 1).to_f32() / sides.to_f32(); let o = bloodshot.Mesh3D {}; let top = v(0.0, 4.35, 0.0); let p = v(cos(a) * 3.3, 3.0, sin(a) * 3.3); let q = v(cos(b) * 3.3, 3.0, sin(b) * 3.3); let k = v(cos((a + b) * 0.5) * 3.05, 3.22, sin((a + b) * 0.5) * 3.05); spike(mut o, top, k, p); spike(mut o, top, q, k); spike(mut o, top, p, k); spike(mut o, top, k, q); m.add_at(o, f, matt(if i % 2 == 0 { if side_ > 0.0 { 0xe83a6a } else { 0x2f9fd0 } } else { 0xfff4dc })) }
+        m.add_at(orb(v(0.0, 4.45, 0.0), v(0.2, 0.25, 0.2), 7, 5), f, gloss(0xd8321f))
+    }
+    // trees as small as mint
+    for i in 0..60u64 { let w = even(i, 60); let p = g.stand(w); if free_of(g.lanes.view_of(), p.mul(1.08), 1.5) < 0.35 || p.length() < 9.2 { continue }; let f = pose_on(p.mul(0.99), dice(i) * TAU); m.add_at(bar(v(0.0, 0.0, 0.0), v(0.0, 0.45, 0.0), 0.07, 0.05, 4), f, matt(0x7a5232)); m.add_at(orb(v(0.0, 0.80, 0.0), v(0.36, 0.44, 0.36).mul(0.8 + 0.5 * dice(i + 3)), 6, 4), f, matt(if i % 3 == 0 { 0x6fbf4a } else { 0x4c9f42 })) }
+}
+/// `level` 0 is the finest.
+pub fn whirl(mut m: Model, level: u64) {
+    m.finish = [.Plain]
+    // coffee and cream on their way down, seen from both sides
+    for under in [false, true] { let o = bloodshot.Mesh3D {}; let n: u64 = [84u64, 42, 27][level]; let rows: u64 = [13u64, 6, 3][level]
+        for j in 0..rows + 1 { for i in 0..n { let t = j.to_f32() / rows.to_f32(); let r = mix(1.9, 10.0, t); let a = TAU * i.to_f32() / n.to_f32() + 5.2 * std.f32.ln(r); let sink = -2.4 * std.f32.exp(-(r - 1.9) * 0.55); let wave = 0.30 * sin((i.to_f32() / n.to_f32()) * TAU * 3.0) * step01(0.0, 0.3, t) * (1.0 - t * 0.5)
+            let y = sink + wave; o.vertex(v(cos(a) * r, if under { y - 0.35 * (1.0 - t) - 0.05 } else { y }, -sin(a) * r), v(0.0, 1.0, 0.0), i.to_f32() / n.to_f32(), t) } }
+        for j in 0..rows { for i in 0..n { let k = (i + 1) % n; let a = j * n; if under { o.triangle(a + i, a + n + k, a + k); o.triangle(a + i, a + n + i, a + n + k) } else { o.triangle(a + i, a + k, a + n + k); o.triangle(a + i, a + n + k, a + n + i) } } }
+        bloodshot.mesh_recompute_normals(mut o)
+        let flip = (o.normals[n * 2].y > 0.0) == under; if flip { bloodshot.mesh_flip_winding(mut o); bloodshot.mesh_recompute_normals(mut o) }
+        m.add(move o, Stuff { color: hue(0x4a2714), rough: 0.22 })
+    }
+    for k in 0..2u64 { let last = m.solids.len() - 1 - k; for i in 0..m.solids[last].coat.len() {
+        let uv = m.solids[last].mesh.uvs[i]; let arm = (std.f32.fract(uv.u * 3.0 + 0.10 * sin(uv.v * 17.0)) - 0.5).abs() * 2.0; let thin = (std.f32.fract(uv.u * 9.0 + uv.v * 0.8) - 0.5).abs() * 2.0; let cream = unib(step01(0.42, 0.72, arm) + 0.35 * step01(0.7, 0.95, thin)); let c = hue(0x2c1409).lerp(hue(0x7a4522), uv.v * 0.8).lerp(hue(0xffe9c8), cream * 0.95)
+        let rim = step01(0.90, 1.0, uv.v); let core = 1.0 - step01(0.0, 0.14, uv.v); let hot = most(rim, core); m.solids[last].coat[i] = Stuff { color: c.lerp(hue(0xffa24a), hot), rough: 0.25, glow: 0.05 * cream + 0.42 * hot } } }
+    m.add(orb(v(0.0, -2.0, 0.0), v(2.0, 2.0, 2.0), 24 / (level + 1), 14 / (level + 1)), Stuff { color: v(0.0, 0.0, 0.0), rough: 1.0 })
+    m.add_at(bloodshot.mesh_torus(2.12, 0.10, 44 / (level + 1), 4), at(0.0, -1.9, 0.0), lamp(0xffd08a, 0.95))
+    // beans on the way in
+    for i in 0..(if level == 0 { 26u64 } else { 0 }) { let a = dice(i * 5 + 3) * TAU; let r = 3.4 + 6.2 * dice(i * 5 + 4); let p = v(cos(a) * r, 0.35 - 2.4 * std.f32.exp(-(r - 1.9) * 0.55), sin(a) * r); let f = bloodshot.Transform3D.at(p).rotated_about(v(dice(i), 0.4, dice(i + 9)).unit(), dice(i + 2) * 6.0); m.add_at(orb(v(0.0, 0.0, 0.0), v(0.24, 0.16, 0.34), 8, 5), f, Stuff { color: hue(0x5a2f18), rough: 0.35 }) }
+}
+fn unib(x: f32) -> f32 { unit01(x) }
+fn lava_planet(mut m: Model, g: Ground2) fails { bloodshot.Error } {
+    m.finish = [.Planet, .Plain]
+    let hull = g.mesh(0.27, 6400)?.creased_normals(24.0); let coarse = g.mesh(0.55, 620)?
+    m.add(move hull, grain(0x3a3130, 0.85, 0.75))
+    m.repaint { p, n, s => { let up = unit01(n.dot(p.unit())); Stuff { color: hue(0x2a2322).lerp(hue(0x6a4a3e), step01(0.4, 0.95, g.n(p, 17.0)) * up).mul(0.75 + 0.5 * g.e(p, 5.0)), ..s } } }
+    m.part = 1
+    // fire in the cracks, only where nobody drives
+    let veins = cracks(coarse, 26, 6, 0.13, 40); let keep: Vec<u32> = []
+    for i in 0..veins.indices.len() / 3 { let p = veins.positions[veins.indices[i * 3].to_u64()]; if free_of(g.lanes.view_of(), p, 0.2) > 0.1 { for j in 0..3u64 { keep.push(veins.indices[i * 3 + j]) } } }
+    veins.indices = move keep; for i in 0..veins.positions.len() { let q = g.stand(veins.positions[i].unit()); veins.positions[i] = q.add(veins.normals[i].mul(0.10)) }; m.add(move veins, lamp(0xff5310, 0.70))
+    // drips that froze at both ends
+    for i in 0..18u64 { let s: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }; let a = i.to_f32() * 2.4; let r = 0.8 + 4.6 * dice(i + 200); let p = g.stand(v(cos(a) * r, s * 8.0, sin(a) * r).unit()); let long = 1.4 + 2.6 * dice(i + 30); m.add(bar(p.mul(0.96), p.add(v(0.0, s * long, 0.0)), 0.55, 0.05, 6), matt(0x2f2726)); if i % 3 == 0 { m.add(orb(p.add(v(0.0, s * (long + 0.1), 0.0)), v(0.20, 0.34, 0.20), 7, 5), lamp(0xff7a1c, 0.8)) } }
+}
+fn ice_planet(mut m: Model, g: Ground2) fails { bloodshot.Error } {
+    m.finish = [.Planet, .Leaves, .Ice]
+    // the snow at both ends and the core are solid, the ice around them is clear
+    let ball_ = g.mesh(0.28, 6200)?
+    let core = bloodshot.Mesh3D {}; core.push_mesh(stone(v(4.6, 5.2, 4.6), 2u32, 0.35, 77, 26.0), at(0.0, -1.2, 0.0)); m.add(move core, grain(0x3f93d6, 0.12, 0.3)); paint_ice(mut m, -6.0, 5.0, 0.05)
+    for side_ in [1.0f32, -1.0] { let cap = bloodshot.Mesh3D {}; let n: u64 = 36; let rows: u64 = 7
+        for j in 0..rows + 1 { for i in 0..n { let a = TAU * i.to_f32() / n.to_f32(); let t = j.to_f32() / rows.to_f32(); let b = t * (0.62 + 0.10 * sin(a * 5.0) + 0.06 * sin(a * 11.0)); let w = v(sin(b) * cos(a), side_ * cos(b), sin(b) * sin(a)); let p = g.stand(w); cap.vertex(p.add(w.mul(0.30 * (1.0 - t * t))), w, 0.0, 0.0) } }
+        for j in 0..rows { for i in 0..n { let k = (i + 1) % n; let a = j * n; if side_ > 0.0 { cap.triangle(a + i, a + n + k, a + n + i); cap.triangle(a + i, a + k, a + n + k) } else { cap.triangle(a + i, a + n + i, a + n + k); cap.triangle(a + i, a + n + k, a + k) } } }
+        bloodshot.mesh_recompute_normals(mut cap); m.add(move cap, grain(0xf3f8ff, 0.75, 0.4)) }
+    m.part = 1; let tree = Model.new(0, "fir"); fir(mut tree, 11.0, 6.2, 6, 4); for s in tree.solids { let last = m.solids.len(); m.add_at(s.mesh, at(0.0, -2.4, 0.0), s.coat[0]); if m.solids.len() > last { for k in 0..s.coat.len() { m.solids[last].coat[k] = s.coat[k] } } }
+    m.part = 2; m.add(move ball_, Stuff { color: hue(0x9fdcf7), rough: 0.05 })
+    m.repaint { p, n, s => { let w1 = (g.n(p, 13.0) - 0.5).abs(); let w2 = (g.n(p, 7.0) - 0.5).abs(); let crack = most(1.0 - step01(0.01, 0.06, w1), (1.0 - step01(0.01, 0.05, w2)) * 0.7); Stuff { color: hue(0x74c4ee).lerp(hue(0xffffff), crack), ..s } } }
+}
+
+pub fn planet(id: u32, c: Course) -> Model needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let names: [str; 8] = ["orange planet", "plum planet", "hollow melon", "split pomegranate", "lemon planet", "the whirl", "lava rock", "ice planet"]; let m = Model.new(id, names[(id - 200).to_u64()])
+    let kind: Fruit = match id { 200 => .Orange, 201 => .Plum, 202 => .Melon, 203 => .Pomegranate, 204 => .Lemon, 206 => .Lava, _ => .Ice }
+    let pits: Vec<(bloodshot.V3, f32)> = []; if id == 201 { for i in 0..17u64 { pits.push((even((i * 7) % 17, 17), 0.11 + 0.21 * dice(i + 12) * dice(i + 13) * 1.6)) } }
+    let g = Ground2 { kind, noise: puffs(), lanes: lanes_at(c, id), pits: move pits }
+    match id { 200 => orange_planet(mut m, g)?, 201 => plum_planet(mut m, g)?, 202 => melon_planet(mut m, g)?, 203 => pomegranate_planet(mut m, g)?, 204 => lemon_planet(mut m, g)?, 205 => whirl(mut m, 0), 206 => lava_planet(mut m, g)?, _ => ice_planet(mut m, g)? }
+    m.settle(Shade { reach: 4.0, rays: 72, dark: 0.25, lights: true }, [])
+    m
+}
+/// Corners of a model that stand where karts drive on this planet, as text. Empty when the road is free.
+pub fn in_the_way(m: Model, c: Course, id: u32) -> str {
+    let lanes = lanes_at(c, id); let n: u64 = 0; let out = ""
+    for s in m.solids { for i in s.mesh.indices { let p = s.mesh.positions[i.to_u64()]; let f = free_of(lanes.view_of(), p, 0.15); if f < -0.06 { n += 1; if n < 4 { out.push(" part ${s.part} at ${p.x} ${p.y} ${p.z} by $f") } } } }
+    if n > 0 { ", $n corners stand in the road:$out" } else { "" }
+}
+/// The smallest distance, in metres, between a model and the road where it goes in, out or through, and the five metres above it. Only corners of triangles in use count.
+pub fn nearest_edge(m: Model, lanes: [Lane]) -> f32 {
+    let best: f32 = 99.0
+    for s in m.solids { for i in s.mesh.indices { let p = s.mesh.positions[i.to_u64()]
+        for l in lanes { if !l.clear { continue }
+            let d = p.sub(l.at); let k = l.k; let side_ = most(d.dot(l.right).abs() - (l.half - 2.2 * k), 0.0); let h = d.dot(l.up); if h < -0.4 * k { continue }; let y = most(h - 5.0 * k, 0.0); let a = most(d.dot(l.ahead).abs() - 0.5 * k, 0.0); best = least(best, v(side_, y, a).length() / k) }
+    } }
+    best
+}

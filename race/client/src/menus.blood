@@ -1,11 +1,9 @@
 /// The screens around a race: who you are, how to play together, and the room.
 namespace client
 
-const COURSES: u8 = 4
-
 pub fn course_name(l: Lang, course: u8) -> str {
-    if l is .It { match course { 0 => "Laguna", 1 => "Vulcano", 2 => "Ghiacciaio", _ => "Skyline" } }
-    else { match course { 0 => "Lagoon", 1 => "Volcano", 2 => "Glacier", _ => "Skyline" } }
+    if l is .It { match course { 0 => "Laguna", 1 => "Vulcano", 2 => "Ghiacciaio", 3 => "Skyline", _ => "Orbita" } }
+    else { match course { 0 => "Lagoon", 1 => "Volcano", 2 => "Glacier", 3 => "Skyline", _ => "Orbita" } }
 }
 
 /// Everybody who is here stands on the grid, with the camera in front of them.
@@ -26,6 +24,7 @@ pub fn Game.show_room(mut g: Game) {
         r.body.watch(k, on, .Some(g.eye.at), g.dt)
         if g.racers.len() == 0 { g.racers.push(r) } else { g.racers[0] = r }
         g.r.kart(mut g.f, r.body.pose(k, on, g.look))
+        let _ = g.stage[0].space(g.r, mut g.f, [], k.at, g.eye.at, g.dt)
         let near: f32 = if up { 5.4 } else { 4.6 }
         let at = front.at.add(go.scale(near)).add(math.Vec3.new(0.0, 1.7, 0.0))
         let look = front.at.add(math.Vec3.new(0.0, if up { -0.15 } else { 0.55 }, 0.0))
@@ -263,7 +262,8 @@ priv fn Game.setup(mut g: Game) needs { engine.Host } {
     let s = g.settings
     let set = s
     let c = g.step_row(20, box.row(0, row, 0.0), say(g.lang, .Course), course_name(g.lang, s.course), true, true, mine)
-    set.course = ((s.course.to_i32() + c + COURSES.to_i32()) % COURSES.to_i32()).to_u8()
+    let all = g.courses.to_i32()
+    set.course = ((s.course.to_i32() + c + all) % all).to_u8()
     set.laps = (s.laps.to_i32() + g.step_row(22, box.row(1, row, 0.0), say(g.lang, .Laps), digits(s.laps), s.laps > 1, s.laps < 9, mine)).to_u8()
     let people: u8 = 0
     for p in g.players { if !p.bot { people += 1 } }

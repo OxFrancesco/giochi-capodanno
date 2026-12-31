@@ -27,10 +27,35 @@ def noise_loop(x,fade,want):
     F=int(fade*SR); L=min(len(x)-F,int(want*SR)) if want else len(x)-F
     w=int(.3*SR); e=np.sqrt(np.maximum(smooth(x*x,w),1e-12)); x=x*np.median(e)/np.maximum(e,np.median(e)*.25)
     z=x[F:F+L].copy(); t=np.linspace(0,np.pi/2,F); z[-F:]=z[-F:]*np.cos(t)+x[:F]*np.sin(t); return z
+def present(x):
+    """what a phone can play of an engine: a broad lift around 800 Hz, wide enough not to whistle"""
+    X=np.fft.rfft(x); f=np.fft.rfftfreq(len(x),1/SR)+1e-6; return np.fft.irfft(X*10**(8/20*np.exp(-(np.log2(f/800)/1.1)**2)),len(x))
+def even(x):
+    """a noise without pulse: in every band the loudness stays where it is on average"""
+    n=1024; h=256; w=np.hanning(n+1)[:n]; p=np.pad(x,n,'reflect'); k=(len(p)-n)//h+1; F=np.array([np.fft.rfft(p[i*h:i*h+n]*w) for i in range(k)]); e=np.geomspace(2,n//2+1,15).astype(int); e[0]=0; G=np.ones(F.shape)
+    c=(e[1:]+e[:-1])/2; L=np.array([np.sqrt((np.abs(F[:,a:b])**2).mean(1))+1e-9 for a,b in zip(e,e[1:])]); S=np.array([np.exp(np.convolve(np.pad(np.log(v),4,'edge'),np.ones(9)/9,'valid')) for v in L]); g=np.clip(np.median(S,1,keepdims=True)/S,.12,6)
+    for i in range(k): G[i]=np.interp(np.arange(F.shape[1]),c,g[:,i])
+    y=np.zeros(len(p)); z=np.zeros(len(p))
+    for i,v in enumerate(np.fft.irfft(F*G,n)): y[i*h:i*h+n]+=v*w; z[i*h:i*h+n]+=w*w
+    return (y/np.maximum(z,1e-3))[n:n+len(x)]
+def played(x,r,sec=6):
+    """a running noise as motor.blood plays it: every second or two it goes on somewhere else, with a soft change"""
+    g=np.random.default_rng(5); L=len(x); W=int(.4*SR); N=int(sec*SR); y=np.zeros(N); at=0; old=0; left=0; t=np.arange(N); i=0; until=int(1.6*SR)
+    while i<N:
+        m=min(until,N-i); y[i:i+m]+=np.take(x,at+np.arange(m),mode='wrap')*(np.sqrt(np.clip(np.arange(m)/W,0,1)) if i else 1)
+        if i+m<N: q=min(W,N-i-m); y[i+m:i+m+q]+=np.take(x,at+m+np.arange(q),mode='wrap')*np.sqrt(1-np.arange(q)/W)
+        i+=m; at=int((at+m+L*(.5+.3*g.uniform(-1,1)))%L); until=int(SR*(1.6+.6*g.uniform(-1,1)))
+    return y
+def pulse(x):
+    """decibels of slow up and down that is left, slower than four a second"""
+    h=2205; e=20*np.log10(np.sqrt((cutoff(x,300)[:len(x)//h*h].reshape(-1,h)**2).mean(1))+1e-6); e=np.convolve(e,np.ones(3)/3,'valid'); return e[2:-2].std()
 def take(t):
     p,a,n,o=t; sp=o.get('sp',1); x=load(find(p),SR,ss=a,t=n); x=x-x.mean()
     if sp!=1: x=np.interp(np.arange(0,len(x)-1,sp),np.arange(len(x)),x)
     x=cutoff(x,o.get('hp',35),o.get('lp',0),o.get('dip',0))
+    for q,b,m in o.get('then',[]):
+        u=load(find(q),SR,ss=b,t=m); u=cutoff(u-u.mean(),o.get('hp',35),o.get('lp',0),o.get('dip',0)); u*=x.std()/u.std(); F=int(.35*SR); k=np.linspace(0,np.pi/2,F); x=np.concatenate([x[:-F],x[-F:]*np.cos(k)+u[:F]*np.sin(k),u[F:]])
+    if 'even' in o: x=even(even(x))
     if 'loop' in o:
         x=noise_loop(x,o['loop'],o.get('len'))
         if 'under' in o:
@@ -80,7 +105,7 @@ def adpcm(x):
     s=np.clip(np.round(x*32767),-32768,32767).astype(np.int64); c,err=beam(s,STEPS,IDXS,24)
     if len(c)%2: c=np.append(c,0).astype(np.uint8)
     return (c[::2]|c[1::2]<<4).astype(np.uint8).tobytes(),10*np.log10(float((s.astype(float)**2).sum())/max(err,1))
-entries=[]; used=[]; report=[]
+entries=[]; used=[]; report=[]; pulses=[]
 def put(i,x,rate,loop,hz=0.,raw=False):
     y=resample(x,rate,loop)
     if loop: y=np.concatenate([y,y[:8]])  # the encoder settles before the end
@@ -89,20 +114,21 @@ def wav(name,x):
     if AUD: os.makedirs(AUD,exist_ok=True); save(f'{AUD}/{name}.wav',x)
 for name,ls in ENGINES.items():
     for i,p,a,n,g in ls:
-        x=load(find(p),SR,ss=a,t=n); x=cutoff(x-x.mean(),lo=30); x=cutoff(cutoff(x,dip=12,hi=3500),dip=6) if name=='scooter' else x; y,hz,s=flat(x,g); z,hz,c=loop(y,hz,min(1.3,(n-.35)*.8)); z*=min(10**((-17-loud(z))/20),.96/np.abs(z).max())
+        x=load(find(p),SR,ss=a,t=n); x=cutoff(x-x.mean(),lo=30); x=cutoff(cutoff(x,dip=12,hi=3500),dip=6) if name=='scooter' else present(x); y,hz,s=flat(x,g); z,hz,c=loop(y,hz,min(1.3,(n-.35)*.8)); z*=min(10**((-17-loud(z))/20),.96/np.abs(z).max())
         r=put(i,z,44100 if i<4 else 32000,True,hz); used.append((p,a,n,f'engine {name}')); report.append(f'{i} {name} {hz:.1f} Hz {len(z)/SR:.2f}s seam {c:.2f} adpcm {r[0]:.0f} dB {r[1]//1024}K'); wav(f'engine-{name}-{i}',np.tile(z,4))
 for i,(name,group,takes,alts) in SOUNDS.items():
     letters=[takes[0]]+alts+MORE.get(i,[])
-    for k,t in enumerate(letters): x=take(t); wav(f'{i}-{"abcd"[k]}',np.tile(x,3) if 'loop' in t[3] else x)
+    for k,t in enumerate(letters): x=take(t); wav(f'{i}-{"abcde"[k]}',played(x,0) if 'loop' in t[3] else x); pulses.append((name,'ABCDE'[k],pulse(played(x,0,12)))) if 'loop' in t[3] else None
     pick=CHOSEN.get(i,'A')
-    for k,t in enumerate(takes if pick=='A' else [letters['ABCD'.index(pick)]]):
+    for k,t in enumerate(takes if pick=='A' else [letters['ABCDE'.index(pick)]]):
         x=take(t); r=put(i*10+k,x,t[3].get('rate',44100),'loop' in t[3],raw='raw' in t[3]); used.append((t[0],t[1],t[2],name)); b=bands(x,SR)
         report.append(f'{i*10+k} {name} {len(x)/SR:.2f}s loud {loud(x):.0f} peak {np.abs(x).max():.2f} 2-5k {b[3]:.0f} adpcm {r[0]:.0f} dB {r[1]//1024}K')
+        used+=[(*q,name) for q in t[3].get('then',[])]
         if 'under' in t[3]: used.append((*t[3]['under'][:3],name))
 if os.path.exists(H+'/music.json'):
     for m in json.load(open(H+'/music.json')): entries.append((7,m['song'],struct.pack('<4f',m['from'],m['long'],m['gain'],m['bpm'])))
 at=(8+16*len(entries)+15)//16*16; head=b'TSP1'+struct.pack('<I',len(entries)); body=b''
 for k,i,b in entries: head+=struct.pack('<4I',k,i,at+len(body),len(b)); body+=b+b'\0'*(-len(b)%16)
 out=os.path.join(H,'../../web/packs/sounds.pack'); open(out,'wb').write(head+b'\0'*(at-len(head))+body)
-open(H+'/report.txt','w').write('\n'.join(report)+'\n'); json.dump(used,open(H+'/used.json','w'))
+print('pulse left, dB:',' '.join(f'{a} {b} {c:.1f}' for a,b,c in pulses)); open(H+'/report.txt','w').write('\n'.join(report)+'\n'); json.dump(used,open(H+'/used.json','w'))
 print(len(entries),'entries',os.path.getsize(out),'bytes')

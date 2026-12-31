@@ -12,21 +12,22 @@ try {
       on ? down.add(code) : down.delete(code)
       dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code, bubbles: true }))
     }
-    const { wasm, handle } = globalThis.game, at = wasm.blood_alloc(124, 16) >>> 0
-    const log = globalThis.log = { drifts: 0, boosts: 0, items: 0, levels: [0, 0, 0, 0] }
+    const { wasm, handle } = globalThis.game, at = wasm.blood_alloc(152, 16) >>> 0
+    const log = globalThis.log = { slip: [], drifts: 0, boosts: 0, items: 0, levels: [0, 0, 0, 0] }
     let side = 0, was = [], held = 0
     const play = () => {
       requestAnimationFrame(play)
-      wasm.race_probe(handle, at, 31)
-      const v = [...new Float32Array(wasm.memory.buffer, at, 31)], [turn, far, item, charge, boost] = v.slice(26), speed = v[4]
+      wasm.race_probe(handle, at, 38)
+      const v = [...new Float32Array(wasm.memory.buffer, at, 38)], [turn, far, item, charge, boost] = v.slice(26), speed = v[4]
       key('ArrowUp', true)
-      if (!side && Math.abs(far) > 0.42 && speed > 20) { side = Math.sign(far); log.drifts++; held = 0 }
+      // `far` is how much the road turns in the next 30 m. Hold the button and steer in, then wider or tighter as the road asks.
+      if (!side && Math.abs(far) > 0.36 && turn * far > 0 && speed > 20 && v[35] >= 0) { side = Math.sign(far); log.drifts++; held = 0 }
       if (side) {
         held++
-        // Into the bend to begin, then lighter or tighter as the road asks.
-        const to = held < 12 ? side : turn * side > 0.1 ? side : turn * side < -0.06 ? -side : 0
+        const to = held < 14 ? side : turn > 0.08 ? 1 : turn < -0.08 ? -1 : 0
         key('ArrowLeft', to > 0); key('ArrowRight', to < 0); key('Space', true)
-        if (charge >= 2 && turn * side < 0.16 || held > 20 && turn * side < -0.22 || speed < 12) { log.levels[charge]++; side = 0; key('Space', false) }
+        if (v[36] && held > 20) log.slip.push(Math.abs(v[37]) * 57.3)
+        if (charge >= 3 || far * side < 0.12 || held > 24 && !v[36]) { log.levels[charge]++; side = 0; key('Space', false) }
       } else { key('ArrowLeft', turn > 0.05); key('ArrowRight', turn < -0.05) }
       key('KeyE', item > 0 && Math.random() < 0.02)
       if (boost > 0 && !(was[4] > 0)) log.boosts++
@@ -44,5 +45,5 @@ try {
   }
   const x = await probe(p)
   await shot(p, `keys-${course}-end`)
-  console.log(`course ${course}: place ${x.place}, lap ${x.lap}, average ${(sum / n).toFixed(1)} m/s, slowest ${low.toFixed(1)}, slowest frame ${x.slowest.toFixed(0)} ms, allocs ${x.allocs}`, JSON.stringify(await p.evaluate(() => globalThis.log)))
+  console.log(`course ${course}: place ${x.place}, lap ${x.lap}, average ${(sum / n).toFixed(1)} m/s, slowest ${low.toFixed(1)}, slowest frame ${x.slowest.toFixed(0)} ms, allocs ${x.allocs}`, JSON.stringify(await p.evaluate(() => { const l = globalThis.log, w = l.slip.sort((a, b) => a - b); return { ...l, slip: w.length ? [0.1, 0.5, 0.9].map(q => Math.round(w[Math.floor(w.length * q)])) : [] } })))
 } finally { await b.close(); s.stop() }

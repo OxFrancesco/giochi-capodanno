@@ -1,0 +1,67 @@
+1 scooter 54.1 Hz 1.30s seam 0.44 adpcm 40 dB 27K
+2 scooter 68.0 Hz 1.29s seam 0.96 adpcm 39 dB 27K
+3 scooter 74.8 Hz 1.07s seam 0.79 adpcm 42 dB 23K
+4 roadster 27.2 Hz 1.32s seam 0.73 adpcm 29 dB 20K
+5 roadster 43.0 Hz 1.30s seam 0.42 adpcm 31 dB 20K
+6 roadster 56.7 Hz 1.31s seam 0.71 adpcm 30 dB 20K
+7 dirtbike 26.5 Hz 1.28s seam 0.72 adpcm 30 dB 20K
+8 dirtbike 58.5 Hz 1.16s seam 0.79 adpcm 40 dB 18K
+9 dirtbike 97.3 Hz 0.68s seam 0.22 adpcm 38 dB 10K
+100 skid 4.95s loud -15 peak 0.54 2-5k -15 adpcm 31 dB 53K
+110 gravel 2.20s loud -20 peak 0.96 2-5k -8 adpcm 19 dB 34K
+120 grass 4.00s loud -17 peak 0.96 2-5k -3 adpcm 20 dB 43K
+130 snow 4.00s loud -15 peak 0.81 2-5k -14 adpcm 32 dB 43K
+140 ice 4.00s loud -15 peak 0.76 2-5k -10 adpcm 28 dB 43K
+150 wind 5.00s loud -15 peak 0.66 2-5k -15 adpcm 30 dB 39K
+160 flame 4.00s loud -17 peak 0.96 2-5k -29 adpcm 34 dB 31K
+170 sparks 3.00s loud -15 peak 0.59 2-5k -5 adpcm 18 dB 32K
+180 well 4.00s loud -15 peak 0.48 2-5k -38 adpcm 32 dB 31K
+200 squeal 0.70s loud -15 peak 0.61 2-5k -8 adpcm 34 dB 15K
+210 hop 0.40s loud -15 peak 0.96 2-5k -18 adpcm 34 dB 8K
+220 whoosh small 0.70s loud -15 peak 0.56 2-5k -32 adpcm 47 dB 15K
+230 whoosh big 0.65s loud -15 peak 0.67 2-5k -32 adpcm 48 dB 13K
+240 fire burst 0.95s loud -15 peak 0.74 2-5k -22 adpcm 30 dB 20K
+250 accent 0.50s loud -15 peak 0.56 2-5k -11 adpcm 96 dB 31K
+300 landing 0.30s loud -17 peak 0.96 2-5k -31 adpcm 43 dB 6K
+301 landing 0.28s loud -17 peak 0.96 2-5k -31 adpcm 44 dB 6K
+310 rail 0.60s loud -15 peak 0.53 2-5k -37 adpcm 45 dB 12K
+320 wood 0.28s loud -15 peak 0.73 2-5k -30 adpcm 43 dB 5K
+330 stone 0.50s loud -15 peak 0.86 2-5k -28 adpcm 48 dB 10K
+331 stone 0.40s loud -16 peak 0.96 2-5k -17 adpcm 31 dB 8K
+340 kart 0.35s loud -15 peak 0.71 2-5k -20 adpcm 40 dB 7K
+350 splash 0.90s loud -17 peak 0.96 2-5k -12 adpcm 30 dB 19K
+360 small splash 0.30s loud -19 peak 0.96 2-5k -8 adpcm 33 dB 6K
+400 box 0.45s loud -15 peak 0.95 2-5k -5 adpcm 20 dB 9K
+401 box 0.45s loud -15 peak 0.86 2-5k -5 adpcm 22 dB 9K
+410 roll 0.15s loud -18 peak 0.96 2-5k -24 adpcm 34 dB 3K
+420 got 0.54s loud -15 peak 0.40 2-5k -0 adpcm 96 dB 33K
+430 can 0.60s loud -15 peak 0.64 2-5k -5 adpcm 17 dB 12K
+440 fizz 1.30s loud -15 peak 0.87 2-5k -13 adpcm 25 dB 20K
+450 cork 0.40s loud -19 peak 0.96 2-5k -26 adpcm 30 dB 8K
+451 cork 0.40s loud -19 peak 0.96 2-5k -25 adpcm 30 dB 8K
+460 rocket 0.95s loud -15 peak 0.74 2-5k -22 adpcm 30 dB 20K
+470 bang 0.35s loud -15 peak 0.77 2-5k -6 adpcm 21 dB 7K
+480 bubble 0.55s loud -15 peak 0.70 2-5k -21 adpcm 40 dB 11K
+490 pop 0.20s loud -15 peak 0.64 2-5k -35 adpcm 40 dB 4K
+491 pop 0.20s loud -15 peak 0.70 2-5k -43 adpcm 40 dB 4K
+492 pop 0.20s loud -15 peak 0.75 2-5k -29 adpcm 32 dB 4K
+500 thunder 2.40s loud -15 peak 0.79 2-5k -45 adpcm 43 dB 18K
+510 shock 0.24s loud -17 peak 0.96 2-5k -5 adpcm 26 dB 5K
+520 warning 0.50s loud -16 peak 0.96 2-5k -3 adpcm 17 dB 10K
+550 winding up 1.45s loud -16 peak 0.96 2-5k -4 adpcm 25 dB 22K
+560 shot 0.50s loud -15 peak 0.92 2-5k -15 adpcm 25 dB 10K
+570 tile 0.30s loud -18 peak 0.96 2-5k -11 adpcm 30 dB 6K
+600 light 0.12s loud -16 peak 0.96 2-5k -82 adpcm 53 dB 2K
+610 go 1.10s loud -15 peak 0.67 2-5k -6 adpcm 18 dB 17K
+620 lap bell 1.30s loud -15 peak 0.53 2-5k -3 adpcm 22 dB 27K
+630 cheer 3.00s loud -15 peak 0.59 2-5k -11 adpcm 27 dB 32K
+640 crowd 4.40s loud -15 peak 0.57 2-5k -12 adpcm 27 dB 47K
+650 won 4.40s loud -15 peak 0.56 2-5k -7 adpcm 24 dB 51K
+660 arrived 4.00s loud -15 peak 0.43 2-5k -48 adpcm 36 dB 31K
+670 last lap 1.38s loud -15 peak 0.56 2-5k -15 adpcm 41 dB 29K
+700 tap 0.01s loud -21 peak 0.28 2-5k -20 adpcm 96 dB 1K
+710 back 0.09s loud -21 peak 0.71 2-5k -14 adpcm 96 dB 7K
+720 toggle 0.14s loud -21 peak 0.20 2-5k -0 adpcm 96 dB 11K
+730 ready 0.29s loud -19 peak 0.25 2-5k -69 adpcm 96 dB 24K
+740 join 0.31s loud -19 peak 0.21 2-5k -4 adpcm 96 dB 27K
+370 bonk 0.45s loud -17 peak 0.96 2-5k -18 adpcm 34 dB 9K

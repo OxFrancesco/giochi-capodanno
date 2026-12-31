@@ -13,7 +13,7 @@ fn kart_shot(mut g: bloodshot.Geometry3D, n: u32, tint: bloodshot.V3, low: bool)
     out
 }
 
-pub fn sheet(view: str, mut g: bloodshot.Geometry3D) -> Vec<Shot> fails { bloodshot.Error } {
+pub fn sheet(view: str, dir: str, mut g: bloodshot.Geometry3D) -> Vec<Shot> needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
     let shots: Vec<Shot> = []; let turns: [f32; 2] = [0.62, 2.55]
     if view == "crew" {
         for n in 1u32..9 { for t in turns { let set = kart_shot(mut g, n, hue(PAINT[n.to_u64() - 1]), false)?; set.push((0, install(mut g, driver(n)?, hue(PAINT[n.to_u64() - 1]), .None)?, bloodshot.Transform3D {})); shots.push(Shot { props: move set, span: 0.66, aim: 0.62, turn: t }) } }
@@ -23,7 +23,9 @@ pub fn sheet(view: str, mut g: bloodshot.Geometry3D) -> Vec<Shot> fails { bloods
         for id in [21u32, 22, 23, 24, 25, 26, 27, 30] { let m = item(id)?; let (lo, hi) = m.bounds(); let c = lo.add(hi).mul(0.5); let _ = c; let s = hi.sub(lo).length() * 0.5; shots.push(Shot { props: [(0, install(mut g, m, v(1.0, 1.0, 1.0), .None)?, bloodshot.Transform3D.at(v(0.0, -lo.y, 0.0)))], span: s * 0.62, aim: (hi.y - lo.y) * 0.5, turn: 0.6 }) }
         return shots
     }
-    for course in ["lagoon", "volcano", "glacier", "skyline"] { if view == course { for id in models_of(course) { let m = scenery(id)?; let (lo, hi) = m.bounds(); shots.push(Shot { props: [(0, install(mut g, m, v(1.0, 0.62, 0.42), .None)?, bloodshot.Transform3D {})], span: most(hi.y, hi.sub(lo).length() * 0.66) * 0.52, aim: hi.y * 0.48, turn: 0.55 }) }; return shots } }
+    if view == "new" || view == "planets" { let where_: [(u32, str); 23] = [(200, "orbita"), (201, "orbita"), (202, "orbita"), (203, "orbita"), (204, "orbita"), (205, "orbita"), (206, "volcano"), (207, "glacier"), (210, "orbita"), (213, "orbita"), (220, "orbita"), (221, "orbita"), (222, "orbita"), (223, "orbita"), (211, "orbita"), (212, "orbita"), (230, "orbita"), (231, "orbita"), (232, "orbita"), (233, "orbita"), (234, "orbita"), (235, "orbita"), (0, "")]
+        for q in where_ { if q.0 == 0 || (q.0 < 210) != (view == "planets") { continue }; let m = model_for(q.0, read_course(q.1, dir)?)?; let (lo, hi) = m.bounds(); let mid = (lo.y + hi.y) * 0.5; for t in [0.6f32, 3.5] { shots.push(Shot { props: [(0, install(mut g, m, v(0.3, 0.9, 1.0), .None)?, bloodshot.Transform3D.at(v(-(lo.x + hi.x) * 0.5, 30.0 - mid, -(lo.z + hi.z) * 0.5)))], span: hi.sub(lo).length() * 0.29, aim: 30.0, turn: t }) } }; return shots }
+    for course in ["lagoon", "volcano", "glacier", "skyline"] { if view == course { for id in models_of(course) { if id >= 200 { continue }; let m = scenery(id)?; let (lo, hi) = m.bounds(); shots.push(Shot { props: [(0, install(mut g, m, v(1.0, 0.62, 0.42), .None)?, bloodshot.Transform3D {})], span: most(hi.y, hi.sub(lo).length() * 0.66) * 0.52, aim: hi.y * 0.48, turn: 0.55 }) }; return shots } }
     if view == "drivers" {
         for n in 1u32..9 { let m = driver(n)?; for t in [0.45f32, 2.7] { shots.push(Shot { props: [(0, install(mut g, m, hue(PAINT[n.to_u64() - 1]), .None)?, bloodshot.Transform3D {})], span: 0.44, aim: 1.02, turn: t }) } }
         return shots
@@ -34,14 +36,15 @@ pub fn sheet(view: str, mut g: bloodshot.Geometry3D) -> Vec<Shot> fails { bloods
 
 pub fn bake_common(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error } {
     save_materials(dir)?
+    for id in [210u32, 213, 220] { std.sys.Stdio.eprintln("$id: ${save_levels(dir, scenery(id)?)?}") }
     for id in [21u32, 22, 23, 24, 25, 26, 27, 30, 31] { let m = item(id)?; std.sys.Stdio.eprintln("${m.name}: ${m.tris()} triangles"); save_model(dir, m)? }
     for n in 1u32..9 {
-        let m = kart(n)?; let low = m.lower(0.08, 0.17)
+        let m = kart(n)?; let low = m.lower(0.08, 0.17); let far = m.lower(0.025, 0.55); far.id = n + 2000
         std.sys.Stdio.eprintln("${m.name}: ${m.tris()} triangles, ${low.tris()} far away")
-        save_model(dir, m)?; save_model(dir, low)?
-        let d = driver(n)?; let small = d.lower(0.10, 0.09)
+        save_model(dir, m)?; save_model(dir, low)?; save_model(dir, far)?
+        let d = driver(n)?; let small = d.lower(0.10, 0.09); let tiny = d.lower(0.03, 0.26); tiny.id = 2010 + n
         std.sys.Stdio.eprintln("  ${d.name}: ${d.tris()} triangles, ${small.tris()} far away")
-        save_model(dir, d)?; save_model(dir, small)?
+        save_model(dir, d)?; save_model(dir, small)?; save_model(dir, tiny)?
     }
 }
 pub fn crew_of(mut g: bloodshot.Geometry3D, n: u32, who: u32) -> Vec<(u64, Prop, bloodshot.Transform3D)> fails { bloodshot.Error } {

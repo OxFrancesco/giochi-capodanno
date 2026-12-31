@@ -260,6 +260,8 @@ pub fn Crowd.look(mut w: Crowd, c: rules.Course, part: f32, dt: f32) {
         w.shown[i] = k
         let on = stand_of(c, w.was[i]).toward(stand_of(c, w.now[i]), part)
         w.stands[i] = Stand.made(on.ahead.add(s.go.x), on.up.add(s.up.x))
+        // Whoever keeps them apart below has to see the same direction.
+        w.shown[i].yaw = k.yaw + on.bearing(w.stands[i].ahead)
     }
     // Two karts that slide to their places at their own pace must not slide through each other. Whatever this moves stays in the slip.
     w.touches.clear()
@@ -343,16 +345,18 @@ priv fn guess(c: rules.Course, a: rules.Kart, b: rules.Kart, since: f32, old: Gu
         }
     }
     // Whoever turns with the road will go on turning with it.
-    let bend = along * c.bend(b.s)
+    let bend = along * bend_at(c, b.s)
     Guess { turn, road: clamp01(1.0 - (turn - bend).abs() * 1.5), gas }
 }
 
 /// The controls for the tick `ahead` ticks after the snapshot.
 priv fn Guess.controls(g: Guess, c: rules.Course, k: rules.Kart, ahead: u32) -> rules.Controls {
+    // In a flight the wheel only leans, and the nose shows how far.
+    if c.is_flight(k.way) { return rules.Controls { gas: 127, steer: engine.Drive.wire(-k.yaw * 4.0) } }
     let v = k.vel.dot(stand_of(c, k).ahead)
     // From the wheel as it was to the bend as it is here, the further from the snapshot the more.
     let trust = g.road * clamp01(ahead.to_f32() / 12.0)
-    let turn = std.f32.lerp(g.turn, v * c.bend(k.s + v * 0.1), trust)
+    let turn = std.f32.lerp(g.turn, v * bend_at(c, c.further(k.s, v * 0.1)), trust)
     let most = std.f32.max(most_turn(v.abs()), 0.3)
     let steer = -turn / most
     if k.drift_side != 0 {

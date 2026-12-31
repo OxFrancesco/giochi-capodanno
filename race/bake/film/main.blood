@@ -5,7 +5,7 @@ namespace bloodshot.race
 pub struct Shot { pub props: Vec<(u64, Prop, bloodshot.Transform3D)>, pub span: f32, pub aim: f32, pub turn: f32 }
 /// Where a picture of a course is taken from.
 @derive(Copy)
-pub struct Eye2 { pub at: bloodshot.V3, pub to: bloodshot.V3, pub fov: f32 }
+pub struct Eye2 { pub at: bloodshot.V3, pub to: bloodshot.V3, pub fov: f32, pub up: bloodshot.V3 }
 pub struct Rig { shots: Vec<Shot>, floor: bloodshot.MeshId, card: bloodshot.MeshId, view: str, world: Option<World>, far: Option<Far>, eyes: Vec<Eye2>, crew: Vec<(Prop, bloodshot.Transform3D)> }
 
 /// How far above the land its picture is taken: so far that almost no perspective is left. `land_finish` takes out the rest.
@@ -34,9 +34,12 @@ fn Rig.course(r: Rig, w: World, n: u64, mut stage: bloodshot.Stage) {
         stage.scene3d.begin_shutter(c, c, w.light(96u32, 4u32)); w.show(mut stage.scene3d, true); return
     }
     let q = r.eyes[std.num.min<u64>(n, r.eyes.len() - 1)]
-    let c = bloodshot.Camera3D { eye: q.at, target: q.to, fov_y_deg: q.fov, focus_distance: 14.0 }
+    let f = q.to.sub(q.at).unit(); let r0 = f.cross(v(0.0, 1.0, 0.0)).unit(); let u0 = r0.cross(f)
+    // the camera leans with the racers
+    let roll = std.f32.atan2(q.up.dot(r0), q.up.dot(u0)) * 180.0 / PI
+    let c = bloodshot.Camera3D { eye: q.at, target: q.to, fov_y_deg: q.fov, focus_distance: 14.0, roll_deg: roll }
     let m = w.mood; let t = w.light(96u32, 5u32)
-    stage.scene3d.begin_shutter(c, c, bloodshot.Trace3D { exposure: 0.62 * m.exposure, fog: bloodshot.Fog { density: 0.65 / m.fog_far, start_m: 40.0, color: m.fog, sun_inscatter: 0.25, anisotropy: 0.6, sky_blend: 0.6, height_falloff: 0.006, base_y: 0.0 }, ..t })
+    stage.scene3d.begin_shutter(c, c, bloodshot.Trace3D { exposure: 0.62 * m.exposure, fog: bloodshot.Fog { density: if w.land { 0.65 / m.fog_far } else { 0.0 }, start_m: 40.0, color: m.fog, sun_inscatter: 0.25, anisotropy: 0.6, sky_blend: 0.6, height_falloff: 0.006, base_y: 0.0 }, ..t })
     w.show(mut stage.scene3d, false)
     // street lamps near the camera light the road
     for p in w.placed { let id = w.props[p.0].id; if id != 164 && id != 129 && id != 110 { continue }; let far = p.1.origin.sub(q.at).length(); if far > 130.0 { continue }
@@ -46,20 +49,24 @@ fn Rig.course(r: Rig, w: World, n: u64, mut stage: bloodshot.Stage) {
     stage.set_cinema_grade(bloodshot.gpu.CinemaGrade { log_contrast: 1.05, bloom_threshold: 1.1, bloom_intensity: 0.07, bloom_radius_px: 30.0, star_intensity: 0.0, vignette: 0.12 })
 }
 
-/// Low behind the racers at a few places of the lap.
-fn stand(c: Course, s: f32, side_: f32, up: f32, back: f32, ahead: f32) -> Eye2 {
-    let way = c.roads[0].view_of(); let total: f32 = 0.0; let marks: Vec<f32> = []
-    for i in 0..way.len { marks.push(total); total += way[(i + 1) % way.len].at.sub(way[i].at).length() }
-    let a = on_road(way, marks.view_of(), total, s - back); let b = on_road(way, marks.view_of(), total, s + ahead)
-    Eye2 { at: a.at.add(a.right.mul(side_)).add(v(0.0, up, 0.0)), to: b.at.add(v(0.0, 1.6, 0.0)), fov: 52.0 }
+/// A place on the lap (way 0) or on a strand or flight, `s` metres along it.
+fn spot_of(c: Course, way: u64, s: f32) -> Spot {
+    let line = if way == 0 { c.roads[0].view_of() } else { c.ways[way - 1].spots.view_of() }; let left = s; let i: u64 = 0
+    if s < 0.0 { let q = line[0]; return Spot { at: q.at.add(q.ahead.mul(s)), ..q } }
+    while i + 1 < line.len && left > 0.0 { left -= line[i + 1].at.sub(line[i].at).length(); i += 1 }
+    line[i]
 }
-fn on_road(way: [Spot], marks: [f32], total: f32, s: f32) -> Spot { let q = s - std.f32.floor(s / total) * total; let i: u64 = 0; while i + 1 < marks.len && marks[i + 1] < q { i += 1 }; way[i] }
-fn racers(mut g: bloodshot.Geometry3D, c: Course, s: f32) -> Vec<(Prop, bloodshot.Transform3D)> fails { bloodshot.Error } {
-    let out: Vec<(Prop, bloodshot.Transform3D)> = []; let way = c.roads[0].view_of(); let total: f32 = 0.0; let marks: Vec<f32> = []
-    for i in 0..way.len { marks.push(total); total += way[(i + 1) % way.len].at.sub(way[i].at).length() }
+/// Behind the racers, in the way that is up for them.
+fn stand(c: Course, way: u64, s: f32, side_: f32, up: f32, back: f32, ahead: f32, high: f32, fov: f32) -> Eye2 {
+    let a = spot_of(c, way, s - back); let b = spot_of(c, way, s + ahead)
+    Eye2 { at: a.at.add(a.right.mul(side_)).add(a.up.mul(up)), to: b.at.add(a.up.mul(high)), fov, up: a.up }
+}
+fn racers(mut g: bloodshot.Geometry3D, c: Course, way: u64, s: f32) -> Vec<(Prop, bloodshot.Transform3D)> fails { bloodshot.Error } {
+    let out: Vec<(Prop, bloodshot.Transform3D)> = []; let flying = way > 0 && c.ways[way - 1].flight
     let set: [(u32, u32, f32, f32, f32); 4] = [(1, 6, 0.0, -1.6, 0.05), (7, 3, 5.0, 2.2, -0.10), (3, 1, 10.5, -2.8, 0.12), (6, 7, 17.0, 1.4, 0.0)]
     for q in set {
-        let p = on_road(way, marks.view_of(), total, s + q.2); let back = p.ahead.mul(-1.0); let pose = bloodshot.Transform3D { x: p.right, y: p.up, z: back, origin: p.at.add(p.right.mul(q.3)).add(p.up.mul(0.02)) }.rotated_about(p.up, q.4)
+        let p = spot_of(c, way, s + q.2 * (if flying { 1.7 } else { 1.0 })); let half = if flying { 1.0 } else { 0.0 }; let next = spot_of(c, way, s + q.2 * (if flying { 1.7 } else { 1.0 }) + 2.0); let ahead = if flying { next.at.sub(p.at).unit() } else { p.ahead }; let right = ahead.cross(p.up).unit(); let up = right.cross(ahead)
+        let pose = bloodshot.Transform3D { x: right, y: up, z: ahead.mul(-1.0), origin: p.at.add(right.mul(q.3)).add(up.mul(0.02 + half)) }.rotated_about(up, q.4 * (if flying { 2.5 } else { 1.0 }))
         for one in crew_of(mut g, q.0, q.1)? { out.push((one.1, pose.compose(one.2))) }
     }
     out
@@ -70,14 +77,20 @@ fn film(mut p: bloodshot.FilmParams) -> bloodshot.Scene<Rig> needs { std.sys.Fs,
     let course = p.text(bloodshot.TextParam { name: "course", domain: .Look, initial: "lagoon", max_bytes: 40, help: "For land and road" })?
     let dir = p.text(bloodshot.TextParam { name: "dir", domain: .Look, initial: "/content/courses", max_bytes: 300, help: "Folder with the exported courses" })?
     let at_ = p.float(bloodshot.FloatParam { name: "s", domain: .Look, initial: -1.0, min: -1.0, max: 9000.0, help: "Metres along the lap for a picture from the road" })?.to_f32()
+    let way = p.integer(bloodshot.IntParam { name: "way", domain: .Look, initial: -1, min: -1, max: 60, help: "0 the main road, 1 and up the strands and flights" })?
     let g = bloodshot.Geometry3D {}
     let shots: Vec<Shot> = []; let world: Option<World> = .None; let far: Option<Far> = .None; let eyes: Vec<Eye2> = []; let crew: Vec<(Prop, bloodshot.Transform3D)> = []
     if view == "far" { far = .Some(build_far(mut g, course)?) } else if view == "land" { world = .Some(build_world(mut g, course, dir, true, 4096u32)?) } else if view == "road" {
         world = .Some(build_world(mut g, course, dir, false, 4096u32)?); let c = read_course(course, dir)?
-        let s = if at_ >= 0.0 { at_ } else { match course { "lagoon" => 940.0, "volcano" => 1610.0, "glacier" => 1738.0, _ => 450.0 } }
-        eyes.push(stand(c, s, 0.3, 1.9, 6.0, 32.0)); for i in 0..11u64 { eyes.push(stand(c, i.to_f32() * 225.0 + 20.0, 1.0, 3.6, 8.0, 40.0)) }
-        crew = racers(mut g, c, s)?
-    } else { shots = sheet(view, mut g)? }
+        // the gimmick of each map
+        let (w0, s0): (u64, f32) = match course { "lagoon" => (2u64, 14.0f32), "volcano" => (1u64, 12.0f32), "glacier" => (4u64, 16.0f32), "skyline" => (1u64, 4.0f32), _ => (1u64, 34.0f32) }
+        let w = if way >= 0 { way.to_u64() } else { w0 }; let s = if at_ >= 0.0 { at_ } else { s0 }
+        // back, up, how far ahead to look, how high, and how wide
+        let (b1, u1, a1, h1, f1): (f32, f32, f32, f32, f32) = match course { "lagoon" => (8.5f32, 2.6f32, 24.0f32, 0.0f32, 62.0f32), "volcano" => (10.0f32, 3.6f32, 60.0f32, 0.0f32, 58.0f32), "glacier" => (9.0f32, 3.0f32, 30.0f32, 1.0f32, 66.0f32), "skyline" => (9.5f32, 2.4f32, 26.0f32, 3.0f32, 66.0f32), _ => (11.0f32, 4.0f32, 62.0f32, 0.0f32, 56.0f32) }
+        eyes.push(stand(c, w, s, 0.3, u1, b1, a1, h1, f1)); let k: u64 = 0
+        for i in 0..c.ways.len() { for u in [0.15f32, 0.6] { let n = c.ways[i].spots.len().to_f32(); eyes.push(stand(c, i + 1, n * u, 1.0, 3.6, 8.0, 34.0, 1.6, 62.0)); k += 1 } }
+        let _ = k; crew = racers(mut g, c, w, s)?
+    } else { shots = sheet(view, dir, mut g)? }
     let n = std.num.max<u64>(shots.len(), std.num.max<u64>(eyes.len(), if view == "far" { 4 } else { 1 }))
     let rig = Rig { shots: move shots, floor: g.add(bloodshot.Mesh3D.slab(v(4000.0, 0.02, 4000.0), 0.0)), card: g.add(bloodshot.Mesh3D.panel()), view, world: move world, far: move far, eyes: move eyes, crew: move crew }
     let seq = bloodshot.Seq.new(); let _ = seq.beat("Look"); let long = n * 1000000000 / 60 + 1
@@ -90,12 +103,12 @@ fn tool(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.S
     if args.len() == 0 { return .None }
     match args[0] {
         "models" => { bake_common(args[1])?; .Some(0) }
-        "scenery" => { bake_scenery(args[1], args[2])?; .Some(0) }
+        "scenery" => { bake_scenery(args[1], args[2], args[3])?; .Some(0) }
         "sky-test" => { look_at_sky(args[1], args[2])?; .Some(0) }
         "sky-finish" => { sky_finish(args[1], args[2], args[3], args[4])?; .Some(0) }
         "land-finish" => { land_finish(args[1], args[2], args[3], args[4], args[5])?; .Some(0) }
         "image" => { take_image(args[1], whole(args[2]), whole(args[3]), whole(args[4]), args[5])?; .Some(0) }
-        "details" => { bake_details(args[1], whole(args[2]))?; .Some(0) }
+        "check" => { check_course(args[1], args[2])?; .Some(0) }
         "fonts" => { keep_fonts(args[1], args[2])?; .Some(0) }
         "pack" => { write_pack(args[1], args[2], 4 * 1024 * 1024)?; .Some(0) }
         _ => .None

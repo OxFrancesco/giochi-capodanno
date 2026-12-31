@@ -15,10 +15,65 @@ pub fn Stop.road(c: rules.Course, s: f32, side: f32) -> Stop {
     Stop { from, to, look, drift: c.spot(s + 145.0).at.sub(look) }
 }
 
-/// What the tour of a course shows, in the order of the lap.
+/// The most shots a tour has. The lights wait 5 seconds, and less than a second for one is too little to see it.
+const MOST: u64 = 5
+
+/// From over the road at `s`, going on along it, towards something that lies around `middle` and is `wide` metres across.
+priv fn Stop.at(c: rules.Course, s: f32, middle: math.Vec3, wide: f32) -> Stop {
+    let back = std.f32.clamp(wide * 0.75, 26.0, 70.0)
+    let a = road_at(c, s - back)
+    let b = road_at(c, s - back * 0.45)
+    let from = a.at.add(a.up.scale(5.0 + wide * 0.10)).add(a.right.scale(a.half * 0.5))
+    let to = b.at.add(b.up.scale(4.0 + wide * 0.08)).add(b.right.scale(b.half * 0.2))
+    Stop { from, to, look: middle, drift: math.Vec3.ZERO, up: a.up.lerp(math.Vec3.Y, 0.5).try_normalize() ?? math.Vec3.Y }
+}
+
+/// What the tour of a course shows, in the order of the lap: every ride, and every group of things that move.
 pub fn stops_of(c: rules.Course) -> Vec<Stop> {
     let long = c.length()
-    [Stop.road(c, long * 0.18, 1.0), Stop.road(c, long * 0.47, -1.0), Stop.road(c, long * 0.76, 1.0)]
+    let found: Vec<(f32, Stop)> = []
+    // Rides, cut into pieces that fit into one picture.
+    let steps: u64 = 200
+    let from: f32 = -1.0
+    let lo = math.Vec3.ZERO
+    let hi = math.Vec3.ZERO
+    let run: f32 = 0.0
+    let last = math.Vec3.ZERO
+    for i in 0..=steps {
+        let s = long * i.to_f32() / steps.to_f32()
+        let on = i < steps && c.way_at(s).0 > 0
+        let at = road_at(c, s).at
+        if on && from < 0.0 { from = s; lo = at; hi = at; run = 0.0; last = at }
+        if on {
+            lo = lo.min(at)
+            hi = hi.max(at)
+            run += at.distance(last)
+            last = at
+        }
+        if from >= 0.0 && (!on || run > 420.0) {
+            found.push((from, Stop.at(c, from, lo.add(hi).scale(0.5), hi.sub(lo).length())))
+            from = -1.0
+        }
+    }
+    // Things that move, each group once.
+    let seen: Vec<f32> = []
+    for i in 0..c.movers().len() {
+        let m = c.movers()[i]
+        let known = false
+        for s in seen { if (s - m.s).abs() < 110.0 { known = true } }
+        if known { continue }
+        seen.push(m.s)
+        found.push((m.s, Stop.at(c, m.s, road_at(c, m.s + m.long * 0.5).at.add(math.Vec3.new(0.0, 1.5, 0.0)), 34.0)))
+    }
+    while found.len() > MOST { found.remove(found.len() - 2) ?? break }
+    let n: f32 = 0.0
+    while found.len() < 3 {
+        let s = long * (0.18 + n * 0.29)
+        found.push((s, Stop.road(c, s, if n == 1.0 { -1.0 } else { 1.0 })))
+        n += 1.0
+    }
+    found.sort_by { a, b => if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal } }
+    [x.1 for x in found]
 }
 
 /// `part` runs from 0 to 1 over the whole tour.
@@ -29,5 +84,7 @@ pub fn Eye.tour(mut e: Eye, c: rules.Course, stops: [Stop], part: f32, dt: f32) 
     let t = p - n.to_f32()
     let s = stops[n]
     let at = s.from.lerp(s.to, t)
+    // On land never through a hill or a roof.
+    if s.up.y > 0.99 { at = clear_of(c, at, s.from) }
     e.show(at, s.look.add(s.drift.scale(t)), s.up, 1.0, dt)
 }

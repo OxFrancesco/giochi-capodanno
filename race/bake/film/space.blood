@@ -1,0 +1,152 @@
+/// Launchers, rings and tiles, what moves by the clock, and what floats around in Orbita.
+namespace bloodshot.race
+
+/// Light in the colour that the engine gives it. The engine makes it stronger while a launcher charges.
+fn signal(glow: f32) -> Stuff { Stuff { color: v(0.95, 0.95, 0.95), rough: 0.4, glow, tint: 1.0 } }
+
+/// The neck of a bottle as big as a house, half sunk into the road. Karts drive in at the back and leave at the mouth.
+fn launcher(mut m: Model) {
+    // only the half above the road, from just under the deck
+    m.finish = [.Plain, .Glass]
+    let steel = metal(0xc9d2dc, 0.22); let cap = metal(0xe2b04a, 0.24)
+    // rims front and back, thick enough to see from far away
+    m.add(vault([(7.0, -2.6), (7.75, -2.75), (8.05, -2.3), (7.9, -1.7), (7.35, -1.5), (7.0, -1.6)], 26, true), gloss(0x1c7a4c))
+    m.add(vault([(8.6, 6.1), (9.0, 6.3), (9.0, 6.7), (8.5, 6.75), (8.2, 6.4)], 26, true), steel)
+    // the thread of the cap
+    for i in 0..3u64 { let z = -0.9 + i.to_f32() * 0.95; m.add(vault([(7.25, z), (7.55, z + 0.12), (7.55, z + 0.34), (7.25, z + 0.46)], 22, false), if i == 1 { cap } else { gloss(0x2a9a62) }) }
+    // hoops of light inside: they show the way in
+    for i in 0..4u64 { let z = 5.4 - i.to_f32() * 2.2; let r = 6.88 + i.to_f32() * 0.02 + most(z - 2.2, 0.0) * 0.42; m.add(vault([(r, z), (r - 0.16, z + 0.09), (r, z + 0.18)], 22, false), signal(0.16)) }
+    m.part = 1
+    m.add(vault([(7.0, -1.9), (7.0, 1.6), (7.15, 2.4), (8.1, 4.8), (8.55, 6.5)], 26, false), Stuff { color: hue(0x5fe0a0), rough: 0.05 }); m.add(vault([(8.75, 6.5), (8.3, 4.8), (7.35, 2.4), (7.2, 1.6), (7.2, -1.9)], 26, false), Stuff { color: hue(0x5fe0a0), rough: 0.05 })
+    m.part = 0
+    // the cradle: two feet with rubber and a gas bottle on each side
+    for s in [-1.0f32, 1.0] {
+        for z in [-0.4f32, 4.6] { let r: f32 = if z > 2.0 { 8.3 } else { 7.6 }; m.add_at(plate([(0.0, -1.4), (2.3, -1.4), (1.9, -0.6), (0.75, 1.6), (0.15, 3.0), (-0.25, 1.4)], 0.8, 0.10), bloodshot.Transform3D { x: v(s, 0.0, 0.0), z: v(0.0, 0.0, s), origin: v(s * r, 0.0, z) }, matt(0x3a2a22)) }
+        m.add_at(turned([(0.0, -2.4), (0.55, -2.3), (0.72, -1.9), (0.72, 1.5), (0.45, 2.1), (0.22, 2.3), (0.22, 2.7), (0.0, 2.7)], 14, 40.0), bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, -1.0), z: v(0.0, 1.0, 0.0), origin: v(s * 9.4, 0.35, 2.4) }, gloss(if s > 0.0 { 0xe5352b } else { 0x2f7ff0 }))
+        m.add(pipe([v(s * 9.4, 0.4, -0.3), v(s * 9.3, 1.1, -0.9), v(s * 8.2, 1.3, -1.1), v(s * 7.6, 1.2, -1.3)], 0.14, 0.14, 7, 4), steel)
+        // arrows on the shoulders, in light
+        for k in 0..3u64 { let f = bloodshot.Transform3D.align_y(v(s * 5.55, 5.35, 0.2 + k.to_f32() * 0.95), v(s * 0.72, 0.70, 0.0)); m.add_at(tile([(-0.45, 0.32), (0.0, -0.32), (0.45, 0.32), (0.45, 0.62), (0.0, 0.02), (-0.45, 0.62)], 0.05, 0.02), f.compose(bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, 1.0, 0.0) }), signal(0.14)) }
+    }
+}
+/// A half ring from a line of radius and z, open at the bottom a little under the road.
+fn vault(line: [(f32, f32)], sides: u64, closed: bool) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; let n = line.len; let count = if closed { n } else { n - 1 }; let from: f32 = -0.16; let to: f32 = PI + 0.16
+    for k in 0..count { let p = line[k]; let q = line[(k + 1) % n]; let dr = q.0 - p.0; let dz = q.1 - p.1; let l = most((dr * dr + dz * dz).sqrt(), 0.0001)
+        let o = m.positions.len()
+        for i in 0..sides + 1 { let a = mix(from, to, i.to_f32() / sides.to_f32()); let c = v(cos(a), sin(a), 0.0); let nrm = c.mul(-dz / l).add(v(0.0, 0.0, dr / l)); m.vertex(c.mul(p.0).add(v(0.0, 0.0, p.1)), nrm, i.to_f32() / sides.to_f32(), 0.0); m.vertex(c.mul(q.0).add(v(0.0, 0.0, q.1)), nrm, i.to_f32() / sides.to_f32(), 1.0)
+            if i > 0 { let b = o + i * 2; m.triangle(b - 2, b, b - 1); m.triangle(b, b + 1, b - 1) } }
+    }
+    // the side that the normals show has to be the front
+    if m.indices.len() > 2 { let a = m.positions[m.indices[0].to_u64()]; let b = m.positions[m.indices[1].to_u64()]; let c = m.positions[m.indices[2].to_u64()]; if b.sub(a).cross(c.sub(a)).dot(m.normals[m.indices[0].to_u64()]) < 0.0 { let ns = m.normals.clone(); bloodshot.mesh_flip_winding(mut m); m.normals = ns } }
+    m
+}
+fn landing(mut m: Model) {
+    let lie = bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, -1.0, 0.0) }
+    m.add_at(bloodshot.mesh_torus(9.0, 0.17, 56, 6), lie, signal(0.22)); m.add_at(bloodshot.mesh_torus(9.42, 0.07, 56, 4), lie, metal(0xdfe6ee, 0.2))
+    // eight marks that point to the middle
+    for i in 0..8u64 { let a = TAU * i.to_f32() / 8.0; let f = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), a); for z in [1.0f32, -1.0] { let t = if z > 0.0 { bloodshot.Transform3D { origin: v(0.0, 8.45, 0.02) } } else { bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0), origin: v(0.0, 8.45, -0.02) } }; m.add_at(tile([(0.0, -0.75), (0.42, 0.25), (-0.42, 0.25)], 0.06, 0.03), f.compose(t), signal(0.20)) } }
+}
+/// Its top is at the origin and stays plain: the engine draws the warning there.
+fn stone_tile(mut m: Model) {
+    m.add(crate(v(1.90, 0.50, 1.90), 0.06, 1, at(0.0, -0.27, 0.0)), Stuff { color: hue(0x3b3230), rough: 0.85 }); m.repaint { p, n, s => if n.y > 0.9 { Stuff { color: hue(0x574a45), rough: 0.8 } } else { s } }
+    for q in [(0.0f32, 0.965f32, 1.93f32, 0.07f32), (0.0, -0.965, 1.93, 0.07), (0.965, 0.0, 0.07, 1.93), (-0.965, 0.0, 0.07, 1.93)] { m.add(crate(v(q.2, 0.10, q.3), 0.02, 1, at(q.0, -0.055, q.1)), signal(0.10)) }
+    m.add(turned([(0.0, -0.62), (0.45, -0.56), (0.75, -0.50)], 9, 20.0), lamp(0xff5310, 0.30))
+}
+fn snowball(mut m: Model) {
+    let b = bloodshot.Mesh3D.icosphere(1.0, 3u32).welded(0.0001); for i in 0..b.positions.len() { let p = b.positions[i]; let k = 1.0 + 0.05 * sin(p.x * 7.0 + p.y * 5.0) * sin(p.z * 6.0 + p.x * 3.0) + 0.02 * sin(p.y * 19.0) * sin(p.x * 17.0); b.positions[i] = p.mul(k * 0.96) }; bloodshot.mesh_recompute_normals(mut b)
+    m.add(move b, matt(SNOW)); m.repaint { p, n, s => Stuff { color: s.color.lerp(hue(0xb4cdf0), unit01(0.5 - 3.5 * (p.length() - 0.96)) * 0.45), ..s } }
+    for i in 0..9u64 { let w = even(i, 9); let t = w.cross(v(0.3, 0.9, 0.2)).unit(); let a = w.mul(0.90); m.add(pipe([a, w.mul(1.10).add(t.mul(0.10)), w.mul(1.22).add(t.mul(0.34))], 0.035, 0.012, 4, 2), matt(0x5b4230)); if i % 3 == 0 { m.add(orb(w.mul(0.97), v(0.13, 0.11, 0.12), 6, 4), matt(0x6a7382)) } }
+}
+fn rolling_keg(mut m: Model) {
+    let keg = turned([(0.0, -1.24), (0.72, -1.24), (0.76, -1.30), (0.82, -1.28), (0.95, -0.65), (1.0, 0.0), (0.95, 0.65), (0.82, 1.28), (0.76, 1.30), (0.72, 1.24), (0.0, 1.24)], 22, 40.0)
+    m.add_at(keg, lying_x(v(0.0, 0.0, 0.0)), Stuff { rough: 0.55, ..matt(0xa9662f) }); m.repaint { p, n, s => { let a = std.f32.atan2(p.y, p.z) * 1.75; let k = std.f32.fract(a + 40.0); if n.x.abs() > 0.9 { s.shade(0.82) } else { s.shade(if k < 0.10 { 0.5 } else { 0.88 + 0.32 * std.f32.fract(std.f32.floor(a + 40.0) * 0.618) }) } } }
+    for x in [-1.08f32, -0.48, 0.48, 1.08] { let r: f32 = if x.abs() > 0.8 { 0.885 } else { 0.985 }; m.add_at(turned([(r - 0.05, -0.085), (r + 0.015, -0.08), (r + 0.015, 0.08), (r - 0.05, 0.085)], 22, 30.0), lying_x(v(x, 0.0, 0.0)), metal(0x6d6a72, 0.35)) }
+    for s in [-1.0f32, 1.0] { let f = if s > 0.0 { facing_x(v(1.245, 0.0, 0.0)) } else { bloodshot.Transform3D { x: v(0.0, 0.0, 1.0), y: v(0.0, 1.0, 0.0), z: v(-1.0, 0.0, 0.0), origin: v(-1.245, 0.0, 0.0) } }; m.add_at(tile(star(0.46, 0.20).view_of(), 0.03, 0.02), f, lamp(0xff3fa4, 0.30)) }
+}
+fn geyser_vent(mut m: Model) {
+    m.add(turned([(1.98, -0.35), (1.90, 0.02), (1.55, 0.16), (1.20, 0.20), (1.02, 0.10), (0.92, -0.25)], 15, 26.0), bark(0x4a3b36)); m.repaint { p, n, s => if (p.x * p.x + p.z * p.z).sqrt() < 1.06 { lamp(0xff5310, 0.20) } else { s.shade(0.75 + 0.55 * dice(((p.x + 4.0) * 9.0).to_u64() + ((p.z + 4.0) * 7.0).to_u64() * 13)) } }
+    m.add(turned([(0.98, -0.22), (0.0, -0.20)], 14, 20.0), lamp(0xff7a1c, 0.85))
+    for i in 0..9u64 { let a = TAU * (i.to_f32() + 0.3 * dice(i)) / 9.0; m.add_at(stone(v(0.24, 0.15, 0.22), 0u32, 0.3, i + 4, 25.0), at(cos(a) * 1.72, 0.06, sin(a) * 1.72), bark(0x55443c)) }
+}
+/// Water that climbs and turns. Two coats: the column, and foam around it.
+fn waterspout(mut m: Model) {
+    m.finish = [.Water, .Plain]
+    for coat in 0..2u64 { let o = bloodshot.Mesh3D {}; let n: u64 = 26; let rows: u64 = 24
+        for j in 0..rows + 1 { for i in 0..n + 1 { let t = j.to_f32() / rows.to_f32(); let a = TAU * i.to_f32() / n.to_f32() + t * 5.5 * (if coat == 0 { 1.0 } else { 1.25 }); let r = (2.6 + 1.9 * std.f32.exp(-t * 14.0) + 5.4 * t * t + 0.5 * sin(t * 13.0)) * (if coat == 0 { 1.0 } else { 1.16 }); let k = 1.0 + 0.09 * sin((i % n).to_f32() / n.to_f32() * TAU * 4.0 + t * 7.0); let lean = v(1.1 * sin(t * 4.4), 0.0, 1.0 * cos(t * 3.7) - 1.0)
+            o.vertex(v(cos(a) * r * k, t * 55.0, sin(a) * r * k).add(lean), v(cos(a), 0.12, sin(a)).unit(), i.to_f32() / n.to_f32(), t)
+            if i > 0 && j > 0 { let c = j * (n + 1) + i; o.triangle(c - n - 2, c, c - n - 1); o.triangle(c - n - 2, c - 1, c) } } }
+        m.add(move o, Stuff { color: hue(if coat == 0 { 0x3fb8c8 } else { 0xe6fbff }), rough: 0.15 }) }
+    m.part = 1; for i in 0..22u64 { let a = i.to_f32() * 2.4; let r = 4.4 + 1.9 * dice(i); m.add(orb(v(cos(a) * r, 0.35 + 0.5 * dice(i + 5), sin(a) * r), v(1.1, 0.8, 1.1).mul(0.6 + 0.7 * dice(i + 9)), 8, 5), Stuff { color: hue(0xf2fdff), rough: 0.6 }) }
+}
+fn crater_smoke(mut m: Model) {
+    m.finish = [.Smoke]
+    for coat in 0..2u64 { let o = bloodshot.Mesh3D {}; let n: u64 = 24; let rows: u64 = 20
+        for j in 0..rows + 1 { for i in 0..n + 1 { let t = j.to_f32() / rows.to_f32(); let a = TAU * i.to_f32() / n.to_f32() + t * (if coat == 0 { 1.4 } else { -1.1 }); let u = (i % n).to_f32() / n.to_f32() * TAU; let lump = 0.13 * sin(u * 3.0 + t * 17.0) + 0.10 * sin(u * 5.0 - t * 23.0); let r = (4.5 + 9.0 * std.f32.pow(t, 0.7)) * (if coat == 0 { 0.78 } else { 1.0 }) * (1.0 + lump)
+            o.vertex(v(cos(a) * r + 2.5 * sin(t * 3.0), t * 70.0, sin(a) * r + 2.0 * t * t * 4.0), v(cos(a), 0.2, sin(a)).unit(), i.to_f32() / n.to_f32(), t)
+            if i > 0 && j > 0 { let c = j * (n + 1) + i; o.triangle(c - n - 2, c, c - n - 1); o.triangle(c - n - 2, c - 1, c) } } }
+        m.add(move o, matt(0xffffff)); m.repaint { p, n, s => { let t = unit01(p.y / 70.0); Stuff { color: hue(0xff8a4a).lerp(hue(0x8a6a66), step01(0.0, 0.30, t)).lerp(hue(0xb8a0a0), step01(0.4, 1.0, t)), glow: 0.10 * (1.0 - step01(0.0, 0.28, t)), ..s } } } }
+}
+/// A wave that froze as it broke: floor, back and roof of a tube, open towards +X. Along -Z, 80 m long, origin at the bottom of the tube.
+fn frozen_wave(mut m: Model) {
+    m.finish = [.Plain]
+    let long: u64 = 26; let round: u64 = 22; let r0: f32 = 15.8
+    let inner = bloodshot.Mesh3D {}; let outer = bloodshot.Mesh3D {}; let row = round + 1
+    for j in 0..long + 1 { for i in 0..row {
+        let z = -80.0 * j.to_f32() / long.to_f32(); let t = i.to_f32() / round.to_f32(); let grow = 0.80 + 0.20 * step01(0.0, 0.22, j.to_f32() / long.to_f32()) - 0.14 * step01(0.80, 1.0, j.to_f32() / long.to_f32())
+        // from under the floor on the open side, over the back, to the lip above the opening
+        let a = mix(-0.30 * PI, -1.72 * PI * grow, t) - 0.0; let c = v(cos(a), sin(a), 0.0); let rib = 0.16 * sin(a * 9.0 + z * 0.22) + 0.10 * sin(z * 0.9 + a * 3.0)
+        let p = v(c.x * r0, r0 + c.y * r0, z).sub(c.mul(-rib)); inner.vertex(p, c.mul(-1.0), j.to_f32(), t)
+        let thick = 0.35 + 4.2 * std.f32.pow(1.0 - t, 1.4) + 1.1 * sin(PI * t); let q = v(c.x * (r0 + thick), r0 + c.y * (r0 + thick) - 0.5 * thick, z); let foam = 0.5 * (dice(j * 31 + i * 7) - 0.5) * step01(0.6, 1.0, t); outer.vertex(q.add(c.mul(foam)), c, j.to_f32(), t)
+        if i > 0 && j > 0 { let k = j * row + i; inner.triangle(k - row - 1, k, k - row); inner.triangle(k - row - 1, k - 1, k); outer.triangle(k - row - 1, k - row, k); outer.triangle(k - row - 1, k, k - 1) }
+    } }
+    let edge_ = bloodshot.Mesh3D {}
+    for j in 0..long { let a = j * row + round; let b = a + row; face(mut edge_, inner.positions[a], inner.positions[b], outer.positions[b], outer.positions[a]); face(mut edge_, inner.positions[a], outer.positions[a], outer.positions[b], inner.positions[b]) }
+    for i in 0..round { face(mut edge_, inner.positions[i], inner.positions[i + 1], outer.positions[i + 1], outer.positions[i]); let k = long * row + i; face(mut edge_, inner.positions[k + 1], inner.positions[k], outer.positions[k], outer.positions[k + 1]) }
+    let ip = inner.positions.clone(); let op = outer.positions.clone()
+    bloodshot.mesh_recompute_normals(mut inner); bloodshot.mesh_recompute_normals(mut outer)
+    // normals and winding have to look into the tube, and out of it
+    let mid = row * 13 + 11; if inner.normals[mid].dot(v(0.0, r0, ip[mid].z).sub(ip[mid])) < 0.0 { bloodshot.mesh_flip_winding(mut inner); bloodshot.mesh_recompute_normals(mut inner) }; if outer.normals[mid].dot(op[mid].sub(v(0.0, r0, op[mid].z))) < 0.0 { bloodshot.mesh_flip_winding(mut outer); bloodshot.mesh_recompute_normals(mut outer) }
+    m.add(move inner, icy(0.03)); m.repaint { p, n, s => { let t = unit01(p.y / 26.0); let streak = std.f32.fract(std.f32.atan2(p.y - 13.4, p.x) * 3.2 + 0.06 * p.z + 0.2 * sin(p.z * 0.5) + 20.0); Stuff { color: hue(0x1f7fc4).lerp(hue(0x8fe0f6), t * 0.8).lerp(hue(0xf0fbff), step01(0.78, 1.0, streak) * 0.7), glow: 0.045 * (0.4 + t), ..s } } }
+    m.add(move outer, icy(0.02)); m.repaint { p, n, s => { let t = unit01(p.y / 28.0); Stuff { color: hue(0x3f93d6).lerp(hue(0xd8f3ff), t).lerp(hue(SNOW), unit01(n.y * 1.5 - 0.35)), rough: 0.35, ..s } } }
+    m.add(move edge_, Stuff { color: hue(0xe8f8ff), rough: 0.3 })
+    // the crest: splashes that never came down
+    for j in 0..38u64 { let k = (j.to_f32() + 0.5) / 38.0 * long.to_f32(); let a = k.to_u64() * row + round; let p = op[a].lerp(op[a + row], std.f32.fract(k)); let q = ip[a].lerp(ip[a + row], std.f32.fract(k)); let d = v(0.75, -0.55 - 0.5 * dice(j), 0.3 * (dice(j + 3) - 0.5)).unit(); m.add(bar(p.lerp(q, dice(j + 8)), p.add(d.mul(1.2 + 2.6 * dice(j + 40))), 0.42, 0.0, 5), Stuff { color: hue(0xf4fcff), rough: 0.2 }); if j % 3 == 0 { m.add_at(bloodshot.Mesh3D.octahedron(0.34 + 0.3 * dice(j)), bloodshot.Transform3D.at(p.add(d.mul(3.2 + 1.6 * dice(j + 70)))), Stuff { color: hue(0xe4f8ff), rough: 0.1 }) } }
+    for i in 0..26u64 { let z = -2.0 - 76.0 * dice(i + 300); m.add_at(stone(v(1.6, 1.0, 1.9).mul(0.6 + 0.9 * dice(i + 320)), 1u32, 0.3, i, 30.0), at(-14.5 - 4.5 * dice(i + 340), 0.2, z), matt(SNOW)) }
+}
+
+fn cork_rock(mut m: Model) {
+    m.add(turned([(0.0, -4.3), (2.1, -4.3), (2.45, -4.0), (2.55, -2.0), (2.75, -0.3), (3.05, 0.6), (3.15, 2.2), (3.0, 3.6), (2.3, 4.3), (1.7, 4.4), (1.25, 3.75), (0.6, 3.5), (0.0, 3.45)], 20, 42.0), Stuff { color: hue(0xd2a066), rough: 0.9 })
+    let last = m.solids.len() - 1; for i in 0..m.solids[last].mesh.positions.len() { let p = m.solids[last].mesh.positions[i]; let k = 1.0 + 0.045 * sin(p.x * 2.1 + p.y * 1.3) * sin(p.z * 2.4 - p.y); m.solids[last].mesh.positions[i] = v(p.x * k, p.y, p.z * k) }
+    m.repaint { p, n, s => { let k = std.f32.fract((sin(p.x * 9.1 + p.y * 5.3) + cos(p.z * 8.7 - p.y * 4.1)) * 3.7).abs(); if p.y < -4.0 { Stuff { color: hue(0x9a4a5c), ..s } } else { s.shade(0.70 + 0.5 * k) } } }
+    for i in 0..16u64 { let w = even(i, 16); let p = v(w.x * 3.0, w.y * 3.4, w.z * 3.0); m.add_at(orb(v(0.0, 0.0, 0.0), v(0.34, 0.10, 0.46).mul(0.6 + 0.8 * dice(i)), 6, 4), bloodshot.Transform3D.align_y(p, v(w.x, 0.0, w.z).add(v(0.001, 0.0, 0.0))), matt(0x7a5232)) }
+    for i in 0..14u64 { let a = i.to_f32() * 2.4; let r = 4.2 + 1.8 * dice(i + 50); m.add_at(bloodshot.Mesh3D.octahedron(0.10 + 0.16 * dice(i)), at(cos(a) * r, (dice(i + 60) - 0.5) * 5.0, sin(a) * r), matt(0xe0b884)) }
+}
+fn ice_rock(mut m: Model) fails { bloodshot.Error } {
+    m.finish = [.Plain, .Ice]
+    for i in 0..26u64 { let p = v(dice(i * 3 + 7) - 0.5, dice(i * 3 + 8) - 0.5, dice(i * 3 + 9) - 0.5).mul(5.2); m.add(orb(p, v(0.34, 0.34, 0.34).mul(0.35 + 0.9 * dice(i + 90)), 7, 5), Stuff { color: hue(0xffffff), rough: 0.1, glow: 0.05 }) }
+    m.add(bar(v(-1.2, -1.6, 0.4), v(1.4, 1.7, -0.5), 0.05, 0.05, 4), Stuff { color: hue(0xe8fbff), rough: 0.2, glow: 0.05 }); m.add_at(stone(v(1.5, 1.2, 1.3), 1u32, 0.4, 3, 25.0), at(0.5, -0.6, 0.6), Stuff { color: hue(0x8fd0f2), rough: 0.1, glow: 0.03 })
+    m.part = 1; m.clay([brick(v(0.0, 0.0, 0.0), v(3.4, 3.4, 3.4), 0.62), egg(v(2.9, 2.6, -2.4), v(1.5, 1.1, 1.4)).cut(0.3), egg(v(-3.2, -1.2, 2.6), v(1.1, 1.6, 1.2)).cut(0.3)], 0.26, 520, Stuff { color: hue(0xbfeaff), rough: 0.04 })?
+    m.repaint { p, n, s => { let e = most(most(p.x.abs(), p.y.abs()), p.z.abs()); let k = unit01(0.25 + 0.45 * n.y + 0.4 * unit01((p.length() - 4.2) * 0.8)); let _ = e; Stuff { color: hue(0x86ccf2).lerp(hue(0xf6fdff), k), ..s } } }
+}
+fn straw_satellite(mut m: Model) {
+    let hues: [u32; 7] = [0xe5352b, 0x2f9fd0, 0xf2b632, 0x3fa35c, 0xe83a8a, 0xff7a1c, 0x7a5bd8]
+    for i in 0..7u64 { let a = TAU * i.to_f32() / 6.0; let r: f32 = if i == 6 { 0.0 } else { 0.62 }; let y = cos(a) * r; let z = sin(a) * r; let long = 3.1 + 0.9 * dice(i + 4)
+        for k in 0..8u64 { let x0 = mix(-long, long, k.to_f32() / 8.0); let x1 = mix(-long, long, (k + 1).to_f32() / 8.0); m.add(bar(v(x0, y, z), v(x1, y, z), 0.29, 0.29, 9), gloss(if k % 2 == 0 { hues[i] } else { 0xfff6e8 })) } }
+    for x in [-1.6f32, 1.6] { m.add_at(turned([(0.92, -0.16), (1.02, -0.14), (1.02, 0.14), (0.92, 0.16)], 16, 30.0), lying_x(v(x, 0.0, 0.0)), metal(0xe2b04a, 0.25)) }
+    for s in [-1.0f32, 1.0] { m.add(bar(v(s * 3.2, 0.0, 0.0), v(s * 4.3, 0.0, 0.0), 0.11, 0.11, 6), metal(CHROME, 0.25))
+        for face_ in [1.0f32, -1.0] { let p = bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, face_, 0.0), z: v(0.0, 0.0, face_), origin: v(s * 5.6, 0.0, 0.05 * face_) }; m.add_at(tile(round_line(1.45, 20).view_of(), 0.06, 0.05), p, satin(0x3f9b34)); m.add_at(tile(round_line(1.30, 20).view_of(), 0.075, 0.02), p, matt(0xeaf6c8)); for i in 0..8u64 { wedge(mut m, p.compose(at(0.0, 0.0, 0.07)), 1.22, TAU * i.to_f32() / 8.0, PI / 8.0 * 0.84, 0x9ed83c) } } }
+    m.add(bar(v(0.0, 0.9, 0.0), v(0.0, 2.0, 0.0), 0.05, 0.04, 5), metal(CHROME, 0.25)); m.add(turned([(0.0, 1.95), (0.55, 2.15), (0.75, 2.45), (0.70, 2.48), (0.45, 2.22), (0.0, 2.05)], 14, 50.0), metal(0xe9edf2, 0.2)); m.add(orb(v(0.0, 2.45, 0.0), v(0.13, 0.13, 0.13), 7, 5), lamp(0xff3a2a, 0.9))
+}
+fn lantern(mut m: Model) {
+    let brass = metal(0xd9a441, 0.28)
+    m.add(turned([(0.0, -0.95), (0.18, -0.85), (0.42, -0.35), (0.62, 0.0), (0.66, 0.10), (0.30, 0.18)], 10, 30.0), gloss(0xd8342b)); m.add(turned([(0.67, -0.02), (0.72, 0.06), (0.67, 0.14)], 10, 40.0), brass)
+    m.add(turned([(0.30, 0.18), (0.34, 0.35), (0.44, 0.45)], 8, 30.0), brass); m.add(turned([(0.36, 0.42), (0.50, 0.80), (0.50, 1.20), (0.34, 1.55)], 10, 60.0), lamp(0xffc06a, 0.62))
+    for i in 0..5u64 { let a = TAU * i.to_f32() / 5.0; m.add(pipe([v(cos(a) * 0.40, 0.42, sin(a) * 0.40), v(cos(a) * 0.55, 0.98, sin(a) * 0.55), v(cos(a) * 0.38, 1.55, sin(a) * 0.38)], 0.030, 0.030, 4, 2), brass) }
+    m.add(turned([(0.46, 1.50), (0.50, 1.58), (0.30, 1.78), (0.08, 1.95), (0.0, 1.97)], 10, 30.0), brass); m.add_at(bloodshot.mesh_torus(0.13, 0.03, 10, 5), bloodshot.Transform3D.align_y(v(0.0, 2.06, 0.0), v(1.0, 0.0, 0.0)), brass)
+}
+fn comet(mut m: Model) {
+    m.finish = [.Plain, .Ice]
+    m.add_at(stone(v(2.3, 2.1, 2.3), 2u32, 0.42, 21, 22.0), at(0.0, 0.0, -4.6), Stuff { color: hue(0xfff7ee), rough: 0.6 }); m.repaint { p, n, s => { let k = dice(((p.x + 9.0) * 6.0).to_u64() + ((p.y + 9.0) * 6.0).to_u64() * 17 + ((p.z + 9.0) * 6.0).to_u64() * 31); Stuff { color: hue(0xfff7ee).lerp(hue(0xffc9dc), 0.6 * k), glow: if k > 0.80 { 0.12 } else { 0.0 }, ..s } } }
+    for i in 0..44u64 { let t = (dice(i * 3 + 1) + i.to_f32() / 44.0) * 0.5; let a = i.to_f32() * 2.4; let r = (0.5 + 1.9 * dice(i * 3 + 2)) * (1.0 - 0.55 * t); let k = 0.30 * (1.0 - 0.75 * t) * (0.6 + 0.8 * dice(i)); m.add_at(bloodshot.Mesh3D.octahedron(k), at(cos(a) * r, sin(a) * r, -3.0 + 11.5 * t).rotated_about(v(0.4, 0.7, 0.5).unit(), a), Stuff { color: hue(if i % 3 == 0 { 0xffd27a } else if i % 3 == 1 { 0xff9ac8 } else { 0xaee8ff }), rough: 0.1, glow: 0.35 }) }
+    m.part = 1; for q in [(2.0f32, 9.0f32, 0.0f32), (1.2, 11.0, 0.4)] { m.add_at(turned([(q.0, -0.6), (q.0 * 0.95, 1.5), (q.0 * 0.45, q.1 * 0.62), (0.0, q.1)], 14, 80.0), bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, -1.0, 0.0), origin: v(q.2, 0.0, -4.0) }, Stuff { color: hue(0xffd6e8), rough: 0.3, glow: 0.05 }) }
+}

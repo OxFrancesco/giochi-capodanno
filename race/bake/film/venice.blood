@@ -210,8 +210,8 @@ fn stall(mut m: Model) {
 }
 /// Poles on both sides of the road and flags between them.
 fn bunting(mut m: Model) {
-    m.pair(bar(v(10.6, -1.0, 0.0), v(10.6, 8.6, 0.0), 0.12, 0.08, 6), matt(0xf6efe2)); m.pair(orb(v(10.6, 8.7, 0.0), v(0.2, 0.2, 0.2), 7, 5), metal(GOLD, 0.3))
-    for row in 0..2u64 { let y0: f32 = 8.4 - row.to_f32() * 1.1; let line: Vec<bloodshot.V3> = []; let n: u64 = 14
+    m.pair(bar(v(10.6, -1.0, 0.0), v(10.6, 9.7, 0.0), 0.12, 0.08, 6), matt(0xf6efe2)); m.pair(orb(v(10.6, 9.8, 0.0), v(0.2, 0.2, 0.2), 7, 5), metal(GOLD, 0.3))
+    for row in 0..2u64 { let y0: f32 = 9.5 - row.to_f32() * 1.0; let line: Vec<bloodshot.V3> = []; let n: u64 = 14
         for i in 0..n + 1 { let t = i.to_f32() / n.to_f32() * 2.0 - 1.0; line.push(v(t * 10.6, y0 - 1.5 * (1.0 - t * t), 0.0)) }
         m.add(pipe(line.view_of(), 0.022, 0.022, 3, 1), matt(0xf6efe2)); let hues: [u32; 5] = [0xe4483a, 0xf5b52e, 0x3fa35c, 0x2f86c9, 0xf6efe2]
         for i in 0..n * 2 { let t = (i.to_f32() + 0.5) / (n * 2).to_f32() * 2.0 - 1.0; let c = v(t * 10.6, y0 - 1.5 * (1.0 - t * t) - 0.02, 0.0); let f = bloodshot.Mesh3D {}; let z = 0.10 * sin(i.to_f32() * 2.1); spike(mut f, c.add(v(0.27, 0.0, 0.0)), c.sub(v(0.27, 0.0, 0.0)), c.add(v(0.0, -0.62, z))); spike(mut f, c.sub(v(0.27, 0.0, 0.0)), c.add(v(0.27, 0.0, 0.0)), c.add(v(0.0, -0.62, z))); m.add(move f, matt(hues[(i + row * 2) % 5])) } }

@@ -1,14 +1,14 @@
 // A race without a server on every course, from the menu's address to the finish, with pictures on the way.
 // node alone.mjs [courses, such as 0,2] [laps]
 import { browser, files, open, order, probe, shot, sleep, until } from './lib.mjs'
-const courses = (process.argv[2] ?? '0,1,2,3').split(',').map(Number)
+const courses = (process.argv[2] ?? '0,1,2,3,4').split(',').map(Number)
 const laps = Number(process.argv[3] ?? 1)
 const s = await files(8290)
 const b = await browser()
 let bad = 0
 try {
   for (const c of courses) {
-    const p = await open(b, `${s.url}/?offline=1&drive=1&course=${c}&laps=${laps}&bots=7&name=Fran`, { size: ['wide', 'side', 'up', 'wide'][c], touch: c === 1 || c === 2 })
+    const p = await open(b, `${s.url}/?offline=1&drive=1&course=${c}&laps=${laps}&bots=7&name=Fran`, { size: ['wide', 'side', 'up', 'wide', 'up'][c], touch: c === 1 || c === 2 || c === 4 })
     await sleep(1800); await shot(p, `alone-${c}-tour`)
     await until(p, x => x.phase === 1 && x.to_go < 1.2); await shot(p, `alone-${c}-lights`)
     await until(p, x => x.phase === 2)

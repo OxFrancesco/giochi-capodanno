@@ -27,15 +27,12 @@ pub fn race_probe(handle: u64, mut out: [f32]) -> u32 {
     std.hot.with_box_mut(handle) { mut g: Game =>
         let k = if g.me < g.karts.len() { g.karts[g.me] } else { NOBODY }
         let c = if g.me < g.crowd.slips.len() { g.crowd.slips[g.me] } else { Slip {} }
-        // How far left the road ahead is of where the kart points, near and far.
+        // How far to the left it has to turn, and how much the road bends in the next 30 m.
         let turns: [f32; 2] = [0.0, 0.0]
-        if g.stage.len() > 0 && g.screen is .Race {
-            for n in 0..2u64 {
-                let to = g.stage[0].course.spot(k.s + (if n == 0 { 9.0 + k.vel.length() * 0.35 } else { 48.0 })).at.sub(k.at)
-                turns[n] = wrap(yaw_of(to) - k.yaw)
-            }
+        if g.stage.len() > 0 && g.screen is .Race && g.me < g.stands.len() {
+            turns = [off_course(g.stage[0].course, k, g.stands[g.me]), bend_ahead(g.stage[0].course, k) * 30.0]
         }
-        let all: [f32; 35] = [
+        let all: [f32; 42] = [
             match g.screen { .Home => 0.0, .Code => 1.0, .Setup => 2.0, .Race => 3.0 }
             match g.phase { .Tour => 0.0, .Lights => 1.0, .Drive => 2.0, .Done => 3.0 }
             g.hud.place.to_f32(), k.lap.to_f32(), k.vel.length(), k.s
@@ -46,24 +43,30 @@ pub fn race_probe(handle: u64, mut out: [f32]) -> u32 {
             g.eye.at.x, g.eye.at.y, g.eye.at.z, if g.hud.all_in { 1.0 } else { 0.0 }
             (std.perf.heap_allocs() % 16000000).to_f32(), std.f32.max(g.slowest, 0.0) * 1000.0
             turns[0], turns[1], rules.item_number(k.item).to_f32(), rules.charge_level(k.drift_charge).to_f32(), k.boost, g.crowd.ahead.to_f32(), g.crowd.early.to_f32(), g.crowd.told.to_f32(), g.crowd.all_told.to_f32()
+            k.way.to_f32(), k.drift_side.to_f32(), if g.me < g.poses.len() && k.vel.length() > 5.0 { Stand.made(g.poses[g.me].ahead, g.poses[g.me].up).bearing(k.vel) } else { 0.0 }
+            g.eye.up.x, g.eye.up.y, g.eye.up.z, if g.stage.len() > 0 && g.me < g.karts.len() { over_road(g.stage[0].course, g.eye.at, k) } else { 9.0 }
         ]
-        let n = std.num.min(out.len(), 35)
+        let n = std.num.min(out.len(), 42)
         for i in 0..n { out[i] = all[i] }
         n.to_u32()
     }
 }
 
-/// Every kart as it was drawn last, for the tests: x, y, z, yaw, speed along x and z, seconds of respawn left, and the size
-/// in metres and the number of the last correction.
+/// Every kart as it was drawn last, for the tests, 16 numbers each: place, where it points, its up, its speed, seconds of respawn left,
+/// the size in metres and the number of the last correction, and its way.
 @export("race_karts")
 pub fn race_karts(handle: u64, mut out: [f32]) -> u32 {
     std.hot.with_box_mut(handle) { mut g: Game =>
-        let n = std.num.min(g.karts.len(), out.len() / 9)
+        let n = std.num.min(std.num.min(g.karts.len(), g.stands.len()), out.len() / 16)
         for i in 0..n {
             let k = g.karts[i]
+            let on = g.stands[i]
             let c = if i < g.crowd.slips.len() { g.crowd.slips[i] } else { Slip {} }
-            let all: [f32; 9] = [k.at.x, k.at.y, k.at.z, k.yaw, k.vel.x, k.vel.z, k.respawn, c.fixed, (c.count % 65536).to_f32()]
-            for j in 0..9u64 { out[i * 9 + j] = all[j] }
+            let all: [f32; 16] = [
+                k.at.x, k.at.y, k.at.z, on.ahead.x, on.ahead.y, on.ahead.z, on.up.x, on.up.y, on.up.z, k.vel.x, k.vel.y, k.vel.z
+                k.respawn, c.fixed, (c.count % 65536).to_f32(), k.way.to_f32()
+            ]
+            for j in 0..16u64 { out[i * 16 + j] = all[j] }
         }
         n.to_u32()
     }
@@ -90,3 +93,15 @@ pub fn sound_command(handle: u64, data: [u8]) { engine.Mixer.tell(handle, data) 
 
 @export("sound_render")
 pub fn sound_render(handle: u64, mut out: [f32]) { engine.Mixer.fill(handle, mut out) }
+
+/// The pack with the recordings.
+@export("sound_load")
+pub fn sound_load(handle: u64, data: [u8]) { engine.Mixer.load_into(handle, data) }
+
+/// A piece of a song that the browser has decoded, of `total` samples in all.
+@export("sound_music")
+pub fn sound_music(handle: u64, song: u32, total: u32, piece: [f32]) { engine.Mixer.music_into(handle, song, total, piece) }
+
+/// The song it wants next, below 0 for none.
+@export("sound_wants")
+pub fn sound_wants(handle: u64) -> i32 { engine.Mixer.wants_of(handle) }

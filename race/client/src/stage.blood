@@ -12,6 +12,16 @@ pub struct Stage {
     pub size: math.Vec2
     /// What the camera shows before the lights.
     pub stops: Vec<Stop>
+    /// How far each tile is gone, and the light of each launcher after its shot.
+    pub fades: Vec<f32> = []
+    pub shots: Vec<f32> = []
+    sheet: Sheet
+    /// The plane the outline is drawn on, for courses that are not flat, and the pieces that go over others.
+    pub flat_x: math.Vec3
+    pub flat_y: math.Vec3
+    pub over: Vec<u32> = []
+    /// How each item box stands: on a road with its own gravity that is not upright.
+    boxed: Vec<Stand>
 }
 
 priv fn look_of_road(s: rules.Spot) -> engine.RoadLook {
@@ -25,7 +35,7 @@ priv fn look_of_road(s: rules.Spot) -> engine.RoadLook {
     }
 }
 
-priv fn road_of(spots: [rules.Spot]) -> Vec<engine.RoadSpot> {
+pub fn road_of(spots: [rules.Spot]) -> Vec<engine.RoadSpot> {
     let out: Vec<engine.RoadSpot> = Vec.with_capacity(spots.len())
     for s in spots {
         out.push(engine.RoadSpot { at: s.at, ahead: s.ahead, right: s.right, up: s.up, half: s.half, look: look_of_road(s)
@@ -88,32 +98,93 @@ pub fn Stage.build(mut r: engine.Renderer, index: u8) -> Stage needs { engine.Ho
     r.land(engine.LandPlan { size: plan.size, sea: plan.sea, void: plan.void, palette: palette_of(index, plan.sea), seed: plan.seed }) { x, z => course.land(x, z) }
     for s in plan.boosts { r.strip(main, s.s, s.x, s.half_wide, s.long) }
     for s in plan.ramps { r.ramp(main, s.s, s.x, s.half_wide, s.long, s.long * rules.RAMP_RISE) }
+    build_wonders(mut r, course, index)
     for p in plan.props {
         let one = engine.Instance.at(p.at, p.yaw, p.scale)
         one.tint = tint_of(p)
         r.place(p.model.to_u32(), one)
     }
 
+    // The outline follows the lap, over strands and through flights too. A course in space is seen from the side where most of it shows.
+    let ways: Vec<math.Vec3> = []
+    let steps: u64 = 150
+    for i in 0..steps { ways.push(road_at(course, course.length() * i.to_f32() / steps.to_f32()).at) }
+    let flat_x = math.Vec3.X
+    let flat_y = math.Vec3.Z
+    if plan.void && index == 4 {
+        let most: f32 = 0.0
+        for n in 0..720u32 {
+            // Six turns of the picture for each of 120 directions to look from.
+            let round = (n / 6 % 15).to_f32() / 15.0 * 6.2832
+            let high = (n / 90).to_f32() / 7.0 * 1.5
+            let turn = (n % 6).to_f32() / 6.0 * 1.5708
+            let x = math.Vec3.new(std.f32.cos(round), 0.0, std.f32.sin(round))
+            let y = math.Vec3.new(-std.f32.sin(high) * std.f32.sin(round), -std.f32.cos(high), std.f32.sin(high) * std.f32.cos(round))
+            let across = x.scale(std.f32.cos(turn)).add(y.scale(std.f32.sin(turn)))
+            let down = y.scale(std.f32.cos(turn)).sub(x.scale(std.f32.sin(turn)))
+            let (_, size) = bounds(ways, across, down)
+            let least = std.f32.min(size.x, size.y)
+            if least > most { most = least; flat_x = across; flat_y = down }
+        }
+    }
+    let (middle, size) = bounds(ways, flat_x, flat_y)
+    let wide = std.f32.max(size.x, size.y)
+    let outline: Vec<math.Vec2> = []
+    for p in ways { outline.push(math.Vec2.new(p.dot(flat_x), p.dot(flat_y)).sub(middle).scale(1.0 / wide)) }
+    // Where the lap crosses itself, the piece that is nearer to the eye is drawn again on top.
+    let toward = flat_y.cross(flat_x)
+    let over: Vec<u32> = []
+    for i in 0..steps {
+        for j in i + 2..steps {
+            if i == 0 && j == steps - 1 { continue }
+            if !crosses(outline[i], outline[(i + 1) % steps], outline[j], outline[(j + 1) % steps]) { continue }
+            over.push((if ways[i].dot(toward) > ways[j].dot(toward) { i } else { j }).to_u32())
+        }
+    }
+    let stops = stops_of(course)
+    let sheet = Sheet.make(mut r)
+    let boxed: Vec<Stand> = []
+    for i in 0..course.boxes() { boxed.push(box_stand(course, course.box_at(i))) }
+    Stage { boxed, course, index, stops, sheet, outline, middle, wide, size: size.scale(1.0 / wide), flat_x, flat_y, over }
+}
+
+/// A box hangs a metre over its road. Upright when no road with its own gravity is right under it.
+priv fn box_stand(c: rules.Course, at: math.Vec3) -> Stand {
+    let best = Stand.made(math.Vec3.NEG_Z, math.Vec3.Y)
+    let least: f32 = 2.0
+    for n in 0..c.ways() {
+        let way = (n + 1).to_u8()
+        if c.is_flight(way) { continue }
+        for s in c.way_spots(way) {
+            let from = at.sub(s.at)
+            let off = from.dot(s.ahead).abs() + (from.dot(s.up) - 1.0).abs()
+            if from.dot(s.right).abs() < s.half && off < least { least = off; best = Stand.made(s.ahead, s.up) }
+        }
+    }
+    best
+}
+
+/// The middle and the size of a path on a plane.
+priv fn bounds(ways: [math.Vec3], x: math.Vec3, y: math.Vec3) -> (math.Vec2, math.Vec2) {
     let lo = math.Vec2.splat(1.0e9)
     let hi = math.Vec2.splat(-1.0e9)
-    let outline: Vec<math.Vec2> = []
-    let step = std.num.max(main.len() / 110, 1)
-    for i in 0..main.len() {
-        if i % step != 0 { continue }
-        let p = math.Vec2.new(main[i].at.x, main[i].at.z)
-        lo = lo.min(p)
-        hi = hi.max(p)
-        outline.push(p)
+    for p in ways {
+        let q = math.Vec2.new(p.dot(x), p.dot(y))
+        lo = lo.min(q)
+        hi = hi.max(q)
     }
-    let wide = std.f32.max(hi.x - lo.x, hi.y - lo.y)
-    let middle = lo.add(hi).scale(0.5)
-    for i in 0..outline.len() { outline[i] = outline[i].sub(middle).scale(1.0 / wide) }
-    let stops = stops_of(course)
-    Stage { course, index, stops, outline, middle, wide, size: hi.sub(lo).scale(1.0 / wide) }
+    (lo.add(hi).scale(0.5), hi.sub(lo))
+}
+
+/// On which side of the line from p to q a point is, by its sign.
+priv fn side(p: math.Vec2, q: math.Vec2, r: math.Vec2) -> f32 { (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) }
+
+priv fn crosses(a: math.Vec2, b: math.Vec2, c: math.Vec2, d: math.Vec2) -> bool {
+    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
 }
 
 /// A place in the world as a place on the outline.
-pub fn Stage.on_map(s: Stage, at: math.Vec3) -> math.Vec2 { math.Vec2.new(at.x, at.z).sub(s.middle).scale(1.0 / s.wide) }
+pub fn Stage.on_map(s: Stage, at: math.Vec3) -> math.Vec2 { math.Vec2.new(at.dot(s.flat_x), at.dot(s.flat_y)).sub(s.middle).scale(1.0 / s.wide) }
 
 /// The boxes that are there, turning, and the ones just taken, gone.
 pub fn Stage.boxes(s: Stage, r: engine.Renderer, mut f: engine.Frame, there: u64, eye: math.Vec3) {
@@ -122,15 +193,16 @@ pub fn Stage.boxes(s: Stage, r: engine.Renderer, mut f: engine.Frame, there: u64
         let at = s.course.box_at(i)
         if at.distance_sq(eye) > 62500.0 { continue }
         let phase = f.time * 1.6 + i.to_f32() * 0.7
-        at.y += 0.12 * std.f32.sin(phase)
-        r.model(mut f, 30, engine.Instance.at(at, phase * 0.6, 1.0))
+        let on = s.boxed[i].turned(phase * 0.6)
+        r.model(mut f, 30, engine.Instance.standing(at.add(on.up.scale(0.12 * std.f32.sin(phase))), on.up, on.ahead, 1.0))
     }
 }
 
 /// Items on the road and in the air.
 pub fn Stage.flying(s: Stage, r: engine.Renderer, mut f: engine.Frame, flying: [rules.Flying]) {
     for x in flying {
-        let yaw = x.yaw + (if x.item is .Cork { 0.0 } else { f.time * 4.0 })
-        r.model(mut f, 20 + rules.item_number(x.item).to_u32(), engine.Instance.at(x.at, yaw, 1.0))
+        let (go, up) = x.stand(s.course)
+        let on = Stand.made(go, up).turned(if x.item is .Cork { 0.0 } else { f.time * 4.0 })
+        r.model(mut f, 20 + rules.item_number(x.item).to_u32(), engine.Instance.standing(x.at, on.up, on.ahead, 1.0))
     }
 }
