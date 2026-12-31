@@ -3,20 +3,26 @@ import { Effect, Layer } from "effect"
 import { BrowserHost } from "effect/ui/html"
 import { pickLang, words } from "../shared/i18n.ts"
 import { App } from "./App.ts"
-import { kept } from "./keep.ts"
+import { keep, kept } from "./keep.ts"
 import { tunes } from "./motion/sound.ts"
 import { memory } from "./net.ts"
 import { beTv, isTv } from "./tv.ts"
 import "./style.css"
 
 // A room link is the code itself: /BKQT to play, /BKQT/tv for a big screen. /tv is a big screen that makes its own room.
-// ?lang=en chooses the language of a TV.
+// ?lang=en chooses the language of a TV. On a phone it is only where a new one starts: what was chosen there always wins.
 const [, code = "", big] = location.pathname.toUpperCase().match(/^\/([A-Z]{4})(\/TV)?\/?$/) ?? []
 const tv = big !== undefined || (code === "" && (isTv || /^\/tv\/?$/i.test(location.pathname)))
 if (tv) beTv()
 const search = new URLSearchParams(location.search)
 const mine = kept()
-const lang = search.has("lang") ? pickLang(search.get("lang")) : mine.lang ?? pickLang(navigator.language)
+const asked = search.has("lang") ? pickLang(search.get("lang")) : null
+const lang = (tv ? asked ?? mine.lang : mine.lang ?? asked) ?? pickLang(navigator.language)
+if (asked !== null && !tv) {
+  if (mine.lang === null) keep({ lang })
+  search.delete("lang")
+  history.replaceState(null, "", `${location.pathname}${search.size > 0 ? `?${search}` : ""}`)
+}
 document.documentElement.lang = lang
 document.title = words(lang).title
 const signin = search.get("signin")

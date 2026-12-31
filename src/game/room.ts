@@ -6,6 +6,7 @@ import { cleanStyle, defaultStyle, type Look, type Style } from "../shared/style
 import * as Battle from "./battle.ts"
 import * as Blades from "./blades.ts"
 import * as Board from "./board.ts"
+import * as Bottle from "./bottle.ts"
 import * as Kart from "./kart.ts"
 import * as Uno from "./uno.ts"
 
@@ -24,13 +25,17 @@ export interface Player {
   pace?: { left: number; at: number }
 }
 
-export type Game = Board.State | Uno.State | Battle.State | Kart.State | Blades.State
+export type Game = Board.State | Uno.State | Battle.State | Kart.State | Blades.State | Bottle.State
 
 export interface Room {
   code: string
   seq: number
   nextId: number
   host: string
+  /** Whoever opened the room, or sat down first in one a TV made. They run it whenever they are here. */
+  owner?: string
+  /** What the owner needs to get their place back after leaving it. */
+  left?: { id: string; token: string; name: string; at: number } | null
   players: Array<Player>
   game: Game | null
   level?: number
@@ -98,7 +103,7 @@ export const isBot = (room: Room, id: string) => player(room, id)?.bot !== undef
 export const peopleHere = (room: Room) => room.players.some((p) => p.bot === undefined && p.online)
 export const nameOf = (room: Room, id: string) => player(room, id)?.name ?? "?"
 
-const rollOf = (room: Room) => room.game?.kind === "board" ? room.game.roll?.n ?? 0 : 0
+const rollOf = (room: Room) => room.game?.kind === "board" ? room.game.roll?.n ?? 0 : room.game?.kind === "bottle" ? room.game.spin?.n ?? 0 : 0
 
 export const modsOf = (room: Room): Mods => room.mods ?? ORIGINAL
 
@@ -186,21 +191,31 @@ export const addPlayer = (room: Room, name: string, id: string, token: string, n
   }
   const p: Player = { id, token, name: unique, color, online: true, drinks: 0, seen: now, style: look ? cleanStyle(look.style) : defaultStyle(color) }
   room.players.push(p)
-  if (room.host === "") room.host = id
+  if (room.host === "") {
+    room.host = id
+    room.owner ??= id
+  }
   log(room, said("sits", unique))
+  if (id === room.owner) {
+    room.left = null
+    takeBack(room)
+  }
   if (room.game?.kind === "board") Board.join(room, room.game, id)
   else if (room.game?.kind === "uno") Uno.join(room, room.game, id)
   else if (room.game?.kind === "battle") Battle.join(room, room.game, id)
   else if (room.game?.kind === "kart") Kart.join(room.game, id)
   else if (room.game?.kind === "blades") Blades.join(room.game, id)
+  else if (room.game?.kind === "bottle") Bottle.join(room.game, id)
   return p
 }
 
 export const removePlayer = (room: Room, id: string) => {
   const name = nameOf(room, id)
+  if (id === room.owner) room.left = { id, token: player(room, id)?.token ?? "", name, at: clock.now() }
   if (room.game?.kind === "board") Board.leave(room, room.game, id)
   else if (room.game?.kind === "uno") Uno.leave(room, room.game, id)
   else if (room.game?.kind === "battle") Battle.leave(room, room.game, id)
+  else if (room.game?.kind === "bottle") Bottle.leave(room, room.game, id)
   const { game } = room
   room.players = room.players.filter((p) => p.id !== id)
   log(room, said("leaves", name))
@@ -219,6 +234,30 @@ export const passHost = (room: Room) => {
     room.host = next.id
     log(room, said("hostNow", next.name))
   } else if (!player(room, room.host)) room.host = ""
+}
+
+/** The owner is here, so the room is theirs again, whoever looked after it meanwhile. */
+export const takeBack = (room: Room) => {
+  const owner = player(room, room.owner ?? "")
+  if (!owner?.online || room.host === owner.id) return
+  room.host = owner.id
+  log(room, said("hostNow", owner.name))
+}
+
+/** After this long the same name on another browser is the same person. Sooner it may well be somebody else with that name. */
+const SAME_NAME = 120_000
+const alike = (a: string, b: string) => a !== "" && a.toLowerCase() === b.toLowerCase()
+
+/** Whose seat this is: the same phone, or the same name long after the old one went away. */
+export const seatFor = (room: Room, name: string, token: string | null, now: number): Player | undefined =>
+  room.players.find((p) => token !== null && p.bot === undefined && p.token === token) ??
+    room.players.find((p) => p.bot === undefined && !p.online && now - p.seen >= SAME_NAME && alike(name, p.name))
+
+/** The place the owner left, when it is them coming back to it. */
+export const returning = (room: Room, name: string, token: string | null, now: number) => {
+  const { left } = room
+  if (!left) return null
+  return (token !== null && token !== "" && token === left.token) || (now - left.at >= SAME_NAME && alike(name, left.name)) ? left : null
 }
 
 /** The host fills the table with computers, or sends them away. */
@@ -248,6 +287,7 @@ export const currentTurn = (room: Room): string | null => {
   const g = room.game
   if (!g || g.phase === "over" || g.kind === "kart" || g.kind === "blades") return null
   if (g.kind === "battle") return g.phase === "play" ? Battle.shooter(g) : null
+  if (g.kind === "bottle") return Bottle.acting(g)
   if (g.kind === "uno" && g.phase === "shots") return g.winner
   if (g.kind === "board" && g.cell && g.phase === "cell") return g.cell.chooser
   return g.turn
@@ -266,6 +306,7 @@ const start = (room: Room, game: GameId) => {
   else if (game === "battle") room.game = Battle.start(ids)
   else if (game === "kart") room.game = Kart.start(room, ids)
   else if (game === "blades") room.game = Blades.start(room, ids)
+  else if (game === "bottle") room.game = Bottle.start(ids, room.host)
   else room.game = Board.start(room, game, ids)
 }
 
@@ -316,11 +357,12 @@ export const act = (room: Room, by: string, a: Action): void => {
     }
     case "skipTurn": {
       const turn = currentTurn(room)
-      if (!g || turn === null) return
+      if (!g || turn === null || (a.id !== undefined && a.id !== turn)) return
       if (!host && player(room, turn)?.online) refuse("waitTurn")
       if (g.kind === "board") return Board.skipTurn(room, g)
       if (g.kind === "uno") return Uno.skipTurn(room, g)
       if (g.kind === "battle") return Battle.skipTurn(g)
+      if (g.kind === "bottle") return Bottle.skipTurn(room, g)
       return
     }
     default:
@@ -329,6 +371,7 @@ export const act = (room: Room, by: string, a: Action): void => {
       if (g.kind === "uno") return Uno.act(room, g, by, a)
       if (g.kind === "kart") return Kart.act(room, g, by, a)
       if (g.kind === "blades") return Blades.act(room, g, by, a)
+      if (g.kind === "bottle") return Bottle.act(room, g, by, a)
       return Battle.act(room, g, by, a)
   }
 }
@@ -361,6 +404,8 @@ export const view = (room: Room, you: string | null, now = Date.now()): Snapshot
     ? Kart.view(room.game, now)
     : room.game.kind === "blades"
     ? Blades.view(room.game, now)
+    : room.game.kind === "bottle"
+    ? Bottle.view(room.game)
     : Battle.view(room.game, you),
   alerts: room.alerts,
   log: room.log

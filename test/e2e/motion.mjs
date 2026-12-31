@@ -57,7 +57,7 @@ for (let i = 0; i < n; i++) {
 // A TV that only listens: the state, and everything on the fast lane.
 let snap = null
 const seen = { live: 0, events: {}, spots: new Map() }
-const tv = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=3`)
+const tv = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=4`)
 tv.onopen = () => tv.send(JSON.stringify({ t: "join", code, name: "", token: null, tv: true }))
 tv.onmessage = (e) => {
   const m = JSON.parse(e.data)

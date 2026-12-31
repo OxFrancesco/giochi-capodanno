@@ -35,6 +35,7 @@ import type { Shape } from "../gpu/pieces.ts"
 import { BattleScene } from "./battle.ts"
 import { BladesScene } from "./blades.ts"
 import { BoardScene } from "./board.ts"
+import { BottleScene } from "./bottle.ts"
 import { KartScene } from "./kart.ts"
 import { LobbyScene } from "./lobby.ts"
 import { StyleScene } from "./style.ts"
@@ -302,6 +303,8 @@ export class Stage {
         ? new KartScene(this)
         : game.kind === "blades"
         ? new BladesScene(this)
+        : game.kind === "bottle"
+        ? new BottleScene(this)
         : new BattleScene(this)
     }
     if (first) this.resize()

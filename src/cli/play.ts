@@ -1,7 +1,7 @@
-import { cellAt } from "../shared/boards.ts"
+import { cellAt, notPicked } from "../shared/boards.ts"
 import { words } from "../shared/i18n.ts"
 import { isOriginal, type Mods, ORIGINAL, sameMods, type Variant } from "../shared/mods.ts"
-import { type Action, drawing, GameId, GRID, playable, sips, UNO_GRACE } from "../shared/protocol.ts"
+import { type Action, drawing, GameId, GRID, MOVING, playable, sips, UNO_GRACE } from "../shared/protocol.ts"
 import { say } from "../shared/say.ts"
 import { card, draw, named, result, type Seen } from "./draw.ts"
 import { bold, coral, dim, fold, type Key, live, menu, nextLine, plain, screen } from "./term.ts"
@@ -64,7 +64,7 @@ export const play = (options: {
 
       if (g === null) {
         if (!host) return { title: w.hostChoosing(name(snap.host)), list, grid: false }
-        if (snap.players.length > 1) for (const game of [...GameId.literals].sort((a, b) => Number(b === options.first) - Number(a === options.first))) add(w.cli.startGame(w.games[game]), { t: "start", game })
+        if (snap.players.length > 1) for (const game of GameId.literals.filter((id) => !MOVING.includes(id)).sort((a, b) => Number(b === options.first) - Number(a === options.first))) add(w.cli.startGame(w.games[game]), { t: "start", game })
         add(`${w.howMuch}: ${w.levels[snap.level]}`, { t: "level", level: (snap.level + 1) % w.levels.length })
         add(`${w.dice}: ${snap.dice === 1 ? w.oneDie : w.twoDice}`, { t: "dice", dice: snap.dice === 1 ? 2 : 1 })
         const all: ReadonlyArray<Mods> = [ORIGINAL, ...options.rules.map((v) => v.mods)]
@@ -75,7 +75,7 @@ export const play = (options: {
         return { title: snap.players.length > 1 ? "" : w.cli.waiting, list, grid: false }
       }
 
-      if (g.phase === "over") {
+      if (g.kind !== "bottle" && g.phase === "over") {
         if (!host) return { title: w.hostDecides(name(snap.host)), list, grid: false }
         add(w.rematch, { t: "start", game: g.kind === "board" ? g.board : g.kind })
         add(w.changeGame, { t: "lobby" })
@@ -108,7 +108,7 @@ export const play = (options: {
           if (mine) {
             if (c.mode === "pick") {
               title = w.pickN(c.picks)
-              people(g.order.filter((id) => id !== c.by || def.pick?.do === "kiss"), c.picks, (ids) => ({ t: "pick", ids }))
+              people(g.order.filter((id) => id !== notPicked(def.pick, c)), c.picks, (ids) => ({ t: "pick", ids }))
             }
             if (c.mode === "die") add(w.rollDie, { t: "roll" })
             if (c.mode === "dice") add(w.rollAll, { t: "roll" })
@@ -155,12 +155,21 @@ export const play = (options: {
           // Last, so it never moves the cards under someone's finger.
           if (g.exposed !== null && g.exposed !== you && Date.now() - forgot.at >= UNO_GRACE) add(w.didntSay(name(g.exposed)), { t: "catch" })
         }
+      } else if (g.kind === "bottle") {
+        waiting = g.phase === "spin" ? g.turn : g.spin!.to
+        if (waiting === you) {
+          if (g.phase === "spin") title = w.yourTurn, add(w.bottle.spin, { t: "spin" })
+          else if (g.phase === "choose") title = `${w.bottle.you}. ${w.bottle.choose}`, add(w.bottle.truth, { t: "truth" }), add(w.bottle.dare, { t: "dare" })
+          else add(w.done, { t: "done" }), add(w.pass, { t: "refuse" })
+        }
+        // Nobody wins this one, so whoever runs the room ends it.
+        if (host) add(w.changeGame, { t: "lobby" })
       } else if (g.kind === "kart" || g.kind === "blades") {
         title = w.cli.onlyPhones
       } else if (g.phase === "place") {
         title = g.me !== -1 && g.ready[g.me] ? w.teamsArrange : w.arrange
         if (g.me !== -1) {
-          add(g.ready[g.me] ? w.notReady : w.ready, { t: "ready" })
+          add(g.ready[g.me] ? w.notReady : w.ready, { t: "ready", on: !g.ready[g.me] })
           if (!g.ready[g.me]) add(w.reshuffle, { t: "shuffle" }), add(w.switchTeam, { t: "swap" })
         }
       } else {
@@ -170,7 +179,7 @@ export const play = (options: {
       }
       if (waiting !== null && waiting !== you) {
         if (title === "") title = dim(plain(w.cli.turnWait(name(waiting))))
-        if (snap.players.find((p) => p.id === waiting)?.online === false) add(w.stuck(name(waiting)), { t: "skipTurn" })
+        if (snap.players.find((p) => p.id === waiting)?.online === false) add(w.stuck(name(waiting)), { t: "skipTurn", id: waiting })
       }
       return { title, list, grid }
     }

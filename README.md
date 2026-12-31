@@ -1,6 +1,6 @@
 # Giochi di Capodanno
 
-Six drinking games for a New Year's Eve party, in 3D, one phone each, in Italian and English. Nothing to install: one
+Seven drinking games for a New Year's Eve party, in 3D, one phone each, in Italian and English. Nothing to install: one
 person opens a room and the others scan a code. Drinks are sips, water counts, and whoever just drank gets a rest.
 
 ![Four phone screens: the hand-drawn board, a square being rewritten, a rule for one card, and a game of Drunks in Italian](docs/screens.webp)
@@ -9,6 +9,7 @@ Live at https://play.oddofrancesco.com, as the Cloudflare Worker `giochi-capodan
 
 - `src/shared` the two boards, the messages between phone and server, and what people can change
   - `i18n.ts` every word, in both languages. The server says what happened, and each screen puts it in its own language
+  - `bottle.ts` the questions and dares of the bottle
   - `mods.ts` house rules: custom squares, Drunks and Battle Shots settings. `style.ts` pieces, cards and drinks
 - `src/game` the rules, with no I/O. `bot.ts` plays for the computer, `replay.ts` plays a finished game again
 - `src/server/worker.ts` one Durable Object per room, asleep between moves, and one per signed-in person
@@ -38,6 +39,12 @@ For a TV, open `/tv` on it: it makes a room and shows a code to scan. The browse
 too. OK on the remote fills the screen and turns the sound on.
 
 A room link is the code: `/BKQT` to play, `/BKQT/tv` to show a room that already exists, `?lang=en` for a TV in English.
+
+Whoever opens a room is its host, and if they are away for more than 30 seconds someone else looks after it until they come back, even if they left the room. An empty room stays open for 3 hours.
+
+## The bottle
+
+In Spin the Bottle, you spin a 3D bottle, and whoever it points at picks truth or dare, does it or passes for a drink, then spins next. Questions and dares don't repeat until all of them have come up, and the bottle picks a computer player only when no other person is at the table.
 
 ## Moving the phone
 
@@ -105,7 +112,8 @@ script keeps the page working meanwhile. It needs `.cloudflare/live`, a copy of 
 WorkOS. The checks in `test/e2e`: `full.mjs` (a whole game, start to finish, in either language, with any number of phones),
 `rules.mjs` (house rules, languages, accounts), `server.mjs`, `cli.mjs`, `room.mjs`, `skip.mjs`, `draw.mjs`, `follow.mjs`,
 `styles.mjs`, `party.mjs`, `phones.mjs` and `look.mjs`. For the race and the duel, `motion.mjs` tilts and swings real pages,
-and `crowd.mjs` fills a room with 30. `home.mjs` goes through every way in from the front page.
+and `crowd.mjs` fills a room with 30. `home.mjs` goes through every way in from the front page, `back.mjs` through
+leaving, coming back and changing language, and `bottle.mjs` plays the bottle.
 
 ## License
 

@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import type { BoardId } from "../../shared/boards.ts"
 import { type Words, words } from "../../shared/i18n.ts"
-import { AFTER, BATTLE_SIPS, BLADE_RULES, type CardRule, isOriginal, KART_RULES, MAX_CARD_RULES, MAX_SIPS, type Mods, TEXT_LENGTH, UNO_SIPS, UNO_WHO, WHO } from "../../shared/mods.ts"
+import { AFTER, BATTLE_SIPS, BLADE_RULES, BOTTLE_RULES, type CardRule, isOriginal, KART_RULES, MAX_CARD_RULES, MAX_SIPS, type Mods, TEXT_LENGTH, UNO_SIPS, UNO_WHO, WHO } from "../../shared/mods.ts"
 import type { GameId } from "../../shared/protocol.ts"
 import { type Editing, Message, type Model } from "../model.ts"
 import { faceName, faceOf } from "./cards.ts"
@@ -150,6 +150,14 @@ const bladeRules = (h: H, model: Model, { mods }: Editing) => {
   )
 }
 
+const bottleRules = (h: H, model: Model, { mods }: Editing) => {
+  const w = words(model.lang)
+  const bottle = mods.bottle ?? BOTTLE_RULES
+  return h.div.key("how").class("settings").children(
+    sips(h, w, w.bottle.rules.sips, bottle.sips, (sips) => edited({ ...mods, bottle: { sips } }))
+  )
+}
+
 export const rulesDock = (h: H, model: Model, editing: Editing) => {
   const w = words(model.lang)
   const board = boardOf(model.game)
@@ -171,6 +179,8 @@ export const rulesDock = (h: H, model: Model, editing: Editing) => {
       ? kartRules(h, model, editing)
       : model.game === "blades"
       ? bladeRules(h, model, editing)
+      : model.game === "bottle"
+      ? bottleRules(h, model, editing)
       : battleRules(h, model, editing),
     mine && h.div.key("name").class("options").children(
       h.label.class("field").children(

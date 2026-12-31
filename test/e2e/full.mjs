@@ -69,7 +69,7 @@ for (let i = 0; i < n; i++) {
 // A TV watches, and sees what everyone sees.
 let snap = null
 const watch = () => {
-  const tv = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=3`)
+  const tv = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=4`)
   tv.onopen = () => tv.send(JSON.stringify({ t: "join", code, name: "", token: null, tv: true }))
   tv.onmessage = (e) => {
     const m = JSON.parse(e.data)

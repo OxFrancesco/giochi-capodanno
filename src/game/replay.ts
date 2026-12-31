@@ -13,9 +13,11 @@ export type Step =
   | { readonly at: number; readonly host: true }
 
 /** Goes up when the rules change so much that older games would play out differently. */
-export const RECORD_VERSION = 1
+export const RECORD_VERSION = 2
 
 export interface Entry {
+  /** The rules it was played with. Missing in the first ones. */
+  readonly v?: number
   readonly n: number
   readonly game: GameId
   readonly at: number
@@ -34,6 +36,7 @@ export interface Recording extends Entry {
 export const begin = (room: Rooms.Room): Rooms.Room => {
   const copy = JSON.parse(JSON.stringify(room)) as Rooms.Room
   for (const p of copy.players) p.token = ""
+  copy.left = null
   copy.game = null
   copy.alerts = []
   copy.log = []
@@ -42,7 +45,7 @@ export const begin = (room: Rooms.Room): Rooms.Room => {
 
 export const winners = (room: Rooms.Room): Array<string> => {
   const g = room.game
-  if (!g || g.phase !== "over" || g.winner === null) return []
+  if (!g || g.kind === "bottle" || g.phase !== "over" || g.winner === null) return []
   return g.kind === "battle" ? g.teams[g.winner].map((id) => Rooms.nameOf(room, id)) : [Rooms.nameOf(room, g.winner)]
 }
 
@@ -55,6 +58,7 @@ export const take = (room: Rooms.Room, step: Step) => {
   else {
     const p = Rooms.player(room, step.here)
     if (p) p.online = step.on
+    if (step.on && step.here === room.owner) Rooms.takeBack(room)
     Rooms.settle(room)
   }
 }

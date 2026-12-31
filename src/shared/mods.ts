@@ -62,6 +62,10 @@ export const BladeRules = Schema.Struct({ hits: Schema.Number, sips: Schema.Numb
 export type BladeRules = typeof BladeRules.Type
 export const BLADE_RULES: BladeRules = { hits: 3, sips: 2 }
 
+export const BottleRules = Schema.Struct({ sips: Schema.Number })
+export type BottleRules = typeof BottleRules.Type
+export const BOTTLE_RULES: BottleRules = { sips: 2 }
+
 const Cells = Schema.Record(Schema.String, CustomCell)
 export const Mods = Schema.Struct({
   name: Schema.String,
@@ -69,9 +73,10 @@ export const Mods = Schema.Struct({
   viafine: Cells,
   uno: UnoRules,
   battle: BattleRules,
-  // Missing in rules saved before these two games.
+  // Missing in rules saved before these games.
   kart: Schema.optional(KartRules),
-  blades: Schema.optional(BladeRules)
+  blades: Schema.optional(BladeRules),
+  bottle: Schema.optional(BottleRules)
 })
 export type Mods = typeof Mods.Type
 
@@ -94,7 +99,8 @@ export const ORIGINAL: Mods = {
   },
   battle: { sips: { hit: 1, miss: 0, sunk: 0 }, again: false, names: ["", "", "", "", ""] },
   kart: KART_RULES,
-  blades: BLADE_RULES
+  blades: BLADE_RULES,
+  bottle: BOTTLE_RULES
 }
 
 const CELLS = { alcolizzato: 72, viafine: 60 }
@@ -118,7 +124,7 @@ export const cleanMods = (m: Mods): Mods => {
     }
     return out
   }
-  const { uno, battle, kart = KART_RULES, blades = BLADE_RULES } = m
+  const { uno, battle, kart = KART_RULES, blades = BLADE_RULES, bottle = BOTTLE_RULES } = m
   return {
     name: text(m.name, 24),
     alcolizzato: cells("alcolizzato"),
@@ -146,7 +152,8 @@ export const cleanMods = (m: Mods): Mods => {
       names: [0, 1, 2, 3, 4].map((i) => text(battle.names[i] ?? "", 20))
     },
     kart: { track: within(kart.track, -1, TRACKS - 1), laps: within(kart.laps, 1, 5), items: kart.items, sips: sips(kart.sips) },
-    blades: { hits: within(blades.hits, 1, 7), sips: sips(blades.sips) }
+    blades: { hits: within(blades.hits, 1, 7), sips: sips(blades.sips) },
+    bottle: { sips: sips(bottle.sips) }
   }
 }
 

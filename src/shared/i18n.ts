@@ -23,14 +23,15 @@ const someEn = (names: ReadonlyArray<string>) => some(names, "and", (n) => `and 
 const it = {
   // ---------- names ----------
   title: "Giochi di Capodanno",
-  games: { alcolizzato: "Gioco dell'Alcolizzato", viafine: "Via → Fine", uno: "Drunks", battle: "Battle Shots", kart: "Turbo Spritz", blades: "Touché" },
+  games: { alcolizzato: "Gioco dell'Alcolizzato", viafine: "Via → Fine", uno: "Drunks", battle: "Battle Shots", kart: "Turbo Spritz", blades: "Touché", bottle: "Gioco della Bottiglia" },
   about: {
     alcolizzato: "70 caselle, si vince diventando un drago",
     viafine: "Il tabellone disegnato a mano",
     uno: "Colore o numero, chi finisce prima vince",
     battle: "Due squadre, 17 bicchieri a testa",
     kart: "Kart nello spazio, gli ultimi bevono",
-    blades: "Duello col telefono, chi perde beve"
+    blades: "Duello col telefono, chi perde beve",
+    bottle: "Gira la bottiglia, obbligo o verità"
   },
   colors: ["Rosa", "Arancione", "Turchese", "Viola"],
   faces: ["Blocco", "Cambio giro", "Prendi 2", "Cambio colore", "Prendi 4"],
@@ -141,7 +142,7 @@ const it = {
 
   // ---------- coming in ----------
   waitingInRoom: (code: string) => `Ti aspettano nella stanza ${code}.`,
-  lead: "Sei giochi per bere, un telefono a testa, stesso tavolo.",
+  lead: "Sette giochi per bere, un telefono a testa, stesso tavolo.",
   yourName: "Il tuo nome",
   enter: "Entra",
   create: "Crea una stanza",
@@ -248,7 +249,7 @@ const it = {
   weWon: "Avete vinto",
   weLost: "Avete perso",
   theirCupsGone: (names: ReadonlyArray<string>) => `I bicchieri di ${someIt(names)} sono finiti.`,
-  theyWin: (names: ReadonlyArray<string>) => `Vincono ${someIt(names)}.`,
+  theyWin: (names: ReadonlyArray<string>) => `${names.length === 1 ? "Vince" : "Vincono"} ${someIt(names)}.`,
   teamsArrange: "Le squadre sistemano i bicchieri",
   versus: (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => `${someIt(a)} contro ${someIt(b)}.`,
   arrange: "Sistemate i bicchieri",
@@ -281,6 +282,7 @@ const it = {
   withThumb: "Gioca con il dito",
   chromeLobby: "Brave blocca i sensori di movimento che servono a Turbo Spritz e Touché. Chrome no.",
   music: "Musica",
+  sounds: "Suoni",
   watching: "Questa la guardi.",
   raceWins: (name: string) => `${name} vince la gara`,
   raceWhy: "Hai chiuso tra gli ultimi",
@@ -330,6 +332,22 @@ const it = {
     round: (n: number) => `Turno ${n}`,
     versus: (a: string, b: string) => `${a} contro ${b}`,
     rules: { hits: "Colpi per vincere", sips: "Sorsi per chi perde" }
+  },
+
+  // ---------- the bottle ----------
+  bottle: {
+    spin: "Gira la bottiglia",
+    spinning: "La bottiglia gira",
+    tap: "Puoi anche toccare la bottiglia.",
+    you: "La bottiglia indica te",
+    them: (name: string) => `La bottiglia indica ${name}`,
+    choose: "Scegli verità o obbligo.",
+    choosing: "Sta scegliendo verità o obbligo.",
+    truth: "Verità",
+    dare: "Obbligo",
+    truthFor: (name: string) => `Verità per ${name}`,
+    dareFor: (name: string) => `Obbligo per ${name}`,
+    rules: { sips: "Sorsi per chi passa" }
   },
 
   // ---------- drinking ----------
@@ -419,7 +437,7 @@ const it = {
   giochi rules               le tue regole: list, show, use, save, delete
   giochi login | logout      entra nel tuo account
 
-  Giochi: alcolizzato, viafine, drunks, battle
+  Giochi: alcolizzato, viafine, drunks, battle, bottle
   Opzioni: --name NOME  --lang it|en  --bots N  --level 1|2|3  --rules NOME|file.json  --speed N  --server URL`,
     what: "Cosa vuoi fare?",
     menu: ["Crea una stanza", "Entra in una stanza", "Gioca da solo contro il computer", "Rivedi una partita", "Esci"],
@@ -465,14 +483,15 @@ export type Words = typeof it
 
 const en: Words = {
   title: "New Year's Games",
-  games: { alcolizzato: "The Drunkard's Game", viafine: "Start → Finish", uno: "Drunks", battle: "Battle Shots", kart: "Turbo Spritz", blades: "Touché" },
+  games: { alcolizzato: "The Drunkard's Game", viafine: "Start → Finish", uno: "Drunks", battle: "Battle Shots", kart: "Turbo Spritz", blades: "Touché", bottle: "Spin the Bottle" },
   about: {
     alcolizzato: "70 squares, you win by becoming a dragon",
     viafine: "The hand-drawn board",
     uno: "Match colour or number, empty your hand",
     battle: "Two teams, 17 cups each",
     kart: "Tilt to steer in space, last ones drink",
-    blades: "Swing your phone, first to 3 hits wins"
+    blades: "Swing your phone, first to 3 hits wins",
+    bottle: "Spin the bottle, truth or dare"
   },
   colors: ["Pink", "Orange", "Teal", "Purple"],
   faces: ["Skip", "Reverse", "Draw 2", "Wild", "Draw 4"],
@@ -578,7 +597,7 @@ const en: Words = {
   declines: "Refuses and drinks",
 
   waitingInRoom: (code) => `They're waiting for you in room ${code}.`,
-  lead: "Six drinking games, a phone each, one table.",
+  lead: "Seven drinking games, a phone each, one table.",
   yourName: "Your name",
   enter: "Join",
   create: "Create a room",
@@ -680,7 +699,7 @@ const en: Words = {
   weWon: "You won",
   weLost: "You lost",
   theirCupsGone: (names) => `${someEn(names)} ran out of cups.`,
-  theyWin: (names) => `${someEn(names)} win.`,
+  theyWin: (names) => `${someEn(names)} ${names.length === 1 ? "wins" : "win"}.`,
   teamsArrange: "The teams are arranging their cups",
   versus: (a, b) => `${someEn(a)} against ${someEn(b)}.`,
   arrange: "Arrange your cups",
@@ -713,6 +732,7 @@ const en: Words = {
   withThumb: "Play with your finger",
   chromeLobby: "Brave blocks the motion sensors that Turbo Spritz and Touché need. Chrome doesn't.",
   music: "Music",
+  sounds: "Sounds",
   watching: "You're watching this one.",
   raceWins: (name: string) => `${name} wins the race`,
   raceWhy: "You finished among the last",
@@ -762,6 +782,22 @@ const en: Words = {
     round: (n: number) => `Round ${n}`,
     versus: (a: string, b: string) => `${a} against ${b}`,
     rules: { hits: "Hits to win", sips: "Sips for whoever loses" }
+  },
+
+  // ---------- the bottle ----------
+  bottle: {
+    spin: "Spin the bottle",
+    spinning: "The bottle is spinning",
+    tap: "You can also tap the bottle.",
+    you: "The bottle points at you",
+    them: (name) => `The bottle points at ${name}`,
+    choose: "Pick truth or dare.",
+    choosing: "Picking truth or dare.",
+    truth: "Truth",
+    dare: "Dare",
+    truthFor: (name) => `Truth for ${name}`,
+    dareFor: (name) => `Dare for ${name}`,
+    rules: { sips: "Sips for whoever passes" }
   },
 
   drink: "Drink",
@@ -846,7 +882,7 @@ const en: Words = {
   giochi rules               your rules: list, show, use, save, delete
   giochi login | logout      use your account
 
-  Games: alcolizzato, viafine, drunks, battle
+  Games: alcolizzato, viafine, drunks, battle, bottle
   Options: --name NAME  --lang it|en  --bots N  --level 1|2|3  --rules NAME|file.json  --speed N  --server URL`,
     what: "What do you want to do?",
     menu: ["Create a room", "Join a room", "Play alone against the computer", "Watch a game again", "Quit"],

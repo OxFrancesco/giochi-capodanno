@@ -86,7 +86,8 @@ export const act = (room: Room, g: State, by: string, a: Action): void => {
         return
       }
       case "ready":
-        g.ready[team] = !g.ready[team]
+        // Two of a team may press at the same moment, so a phone says which one it means.
+        g.ready[team] = a.on ?? !g.ready[team]
         if (g.ready[0] && g.ready[1]) {
           g.phase = "play"
           g.team = int(2) as Team
@@ -135,10 +136,16 @@ export const act = (room: Room, g: State, by: string, a: Action): void => {
 export const skipTurn = (g: State) => {
   if (g.phase !== "play") return
   g.shooters[g.team]++
+  // With nobody else to throw, the other team goes on.
+  if (g.teams[g.team].length === 1) g.team = other(g.team)
 }
 
 export const join = (_room: Room, g: State, id: string) => {
-  g.teams[g.teams[0].length <= g.teams[1].length ? 0 : 1].push(id)
+  const team = g.teams[0].length <= g.teams[1].length ? 0 : 1
+  // These count turns, and whose it is depends on how many they are. One more must not change it.
+  g.shooters[team] %= g.teams[team].length
+  g.drinkers[team] %= g.teams[team].length
+  g.teams[team].push(id)
 }
 
 export const leave = (_room: Room, g: State, id: string) => {

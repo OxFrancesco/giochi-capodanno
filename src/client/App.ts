@@ -1,7 +1,8 @@
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Command, Component, Mount, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { type BoardId, cellAt, cellWords, draftOf } from "../shared/boards.ts"
+import { type BoardId, cellAt, cellWords, draftOf, notPicked } from "../shared/boards.ts"
+import { promptOf } from "../shared/bottle.ts"
 import { type Lang, words } from "../shared/i18n.ts"
 import { type CustomCell, isOriginal, MAX_VARIANTS, Mods, ORIGINAL, sameMods, Variant } from "../shared/mods.ts"
 import {
@@ -9,6 +10,7 @@ import {
   type BattleView,
   type BladesView,
   type BoardView,
+  type BottleView,
   cellName,
   COLORS,
   drawing,
@@ -288,7 +290,7 @@ const FocusHere = Mount.make("FocusHere", {}, (element: HTMLElement) => Effect.s
 /** One choice at a time: make a room or join one, then only what that needs. A link goes straight to the name. */
 const home = AppDef.fragment((h, model: Model) => {
   const w = words(model.lang)
-  const invited = h.props.code !== ""
+  const invited = h.props.code !== "" && model.code === h.props.code
   const { step } = model
   const name = (first: boolean) => {
     const input = Input(h, model.name, (name) => Message.UpdatedName({ name })).attrs({
@@ -479,7 +481,7 @@ const skipButton = (h: H, model: Model, snap: Snapshot, turn: string) => {
   if (model.you === null || turn === model.you) return null
   const gone = snap.players.find((p) => p.id === turn)?.online === false
   if (!gone && !(snap.host === model.you && model.slow === turnKey(snap))) return null
-  return Button(h, { onPress: act({ t: "skipTurn" }), variant: "secondary" }).class("full")
+  return Button(h, { onPress: act({ t: "skipTurn", id: turn }), variant: "secondary" }).class("full")
     .children(words(model.lang).stuck(nameIn(snap, turn)))
 }
 
@@ -511,7 +513,7 @@ const boardDock = (h: H, model: Model, snap: Snapshot, g: BoardView) => {
   const { sub, text } = cellWords(g.board, cell.index, model.mods, lang)
   const mine = cell.chooser === you
   const max = cell.picks
-  const others = g.order.filter((id) => id !== cell.by || def.pick?.do === "kiss")
+  const others = g.order.filter((id) => id !== notPicked(def.pick, cell))
   const full = (action: Action, label: string, disabled = false) =>
     Button(h, { onPress: act(action), disabled }).class("full").children(label)
   return h.section.class("dock").children(
@@ -676,7 +678,7 @@ const battleDock = (h: H, model: Model, snap: Snapshot, g: BattleView) => {
           : Button(h, { onPress: Message.RotatedShip(), variant: "secondary" }).class("grow").children(Icon(h, "rotate"), w.rotate),
         Button(h, { onPress: act({ t: "swap" }), variant: "secondary" }).class("grow").children(w.switchTeam)
       ),
-      Button(h, { onPress: act({ t: "ready" }), variant: g.ready[g.me] ? "secondary" : "default" }).class("full")
+      Button(h, { onPress: act({ t: "ready", on: !g.ready[g.me] }), variant: g.ready[g.me] ? "secondary" : "default" }).class("full")
         .children(g.ready[g.me] ? w.notReady : w.ready)
     )
   }
@@ -693,6 +695,41 @@ const battleDock = (h: H, model: Model, snap: Snapshot, g: BattleView) => {
     Heading(h, w.yourTurn, model.target === null ? w.pickSquare : w.fireOr, score),
     Button(h, { onPress: act({ t: "fire", cell: model.target ?? -1 }), disabled: model.target === null }).class("full")
       .children(model.target === null ? w.fire : w.fireAt(cellName(model.target)))
+  )
+}
+
+const bottleDock = (h: H, model: Model, snap: Snapshot, g: BottleView) => {
+  const { lang, you } = model
+  const w = words(lang)
+  if (!settledYet(model)) return h.section.class("dock").children(Heading(h, w.bottle.spinning))
+  if (g.phase === "spin" || g.spin === null) {
+    const mine = g.turn === you
+    return h.section.class("dock").children(
+      Heading(h, mine ? w.yourTurn : w.turnOf(nameIn(snap, g.turn)), mine && w.bottle.tap),
+      mine && Button(h, { onPress: act({ t: "spin" }) }).class("full").children(w.bottle.spin),
+      skipButton(h, model, snap, g.turn)
+    )
+  }
+  const { to } = g.spin
+  const mine = to === you
+  const name = nameIn(snap, to)
+  if (g.card === null) {
+    return h.section.class("dock").children(
+      Heading(h, mine ? w.bottle.you : w.bottle.them(name), mine ? w.bottle.choose : w.bottle.choosing),
+      mine && h.div.class("row").children(
+        Button(h, { onPress: act({ t: "truth" }) }).class("grow").children(w.bottle.truth),
+        Button(h, { onPress: act({ t: "dare" }), variant: "secondary" }).class("grow").children(w.bottle.dare)
+      ),
+      skipButton(h, model, snap, to)
+    )
+  }
+  return h.section.class("dock").children(
+    Heading(h, promptOf(g.card, lang), g.card.dare ? w.bottle.dareFor(name) : w.bottle.truthFor(name)),
+    mine && h.div.class("row").children(
+      Button(h, { onPress: act({ t: "done" }) }).class("grow").children(w.done),
+      Button(h, { onPress: act({ t: "refuse" }), variant: "secondary" }).class("grow").children(w.pass)
+    ),
+    skipButton(h, model, snap, to)
   )
 }
 
@@ -758,6 +795,7 @@ const people = AppDef.fragment((h, model: Model, snap: Snapshot) => {
     host && snap.game !== null && levels(h, model, snap),
     (snap.game?.kind === "kart" || snap.game?.kind === "blades") &&
       Toggle(h, w.music, model.music ?? host, (on) => Message.ToggledMusic({ on })),
+    snap.game?.kind === "bottle" && Toggle(h, w.sounds, model.music ?? true, (on) => Message.ToggledMusic({ on })),
     h.div.class("row").children(
       model.you !== null && Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class("grow").children(w.yourStyle),
       Button(h, { onPress: Message.SwitchedLang(), variant: "secondary" }).class("grow").attr("aria-label", `${w.language}: ${w.other}`).children(w.other)
@@ -813,7 +851,7 @@ const handheld = matchMedia("(pointer: coarse)").matches
 
 /** The same seat in Chrome, where the phone is heard. */
 const chromeLink = (h: H, model: Model) =>
-  h.a.class("btn", "btn-default", "btn-size-default", "full").attrs({ href: inChrome(`/${model.code}?seat=${memory.get(model.code) ?? ""}`), "data-moves": "" })
+  h.a.class("btn", "btn-default", "btn-size-default", "full").attrs({ href: inChrome(`/${model.code}?seat=${memory.get(model.code) ?? ""}&lang=${model.lang}`), "data-moves": "" })
     .children(words(model.lang).openChrome)
 
 /** Before it starts: the picture already follows the phone, or this says why not and what to do. */
@@ -968,7 +1006,7 @@ const view = AppDef.view((h, model) => {
   // The knockout is worth watching before anything is written over it.
   const busy = moving && (g.phase !== "over" ? g.phase !== "ready" : g.kind === "blades" && !model.hud.shown)
   const racing = g?.kind === "kart" && g.phase === "race"
-  return h.main.class("app", tv && "tv", racing && "racing", snap !== null && model.sending && "sending").children(
+  return h.main.class("app", tv && "tv", racing && "racing", g?.kind === "bottle" && "spins", snap !== null && model.sending && "sending").children(
     h.canvas.class("stage").attr("aria-label", w.table).onMount(
       AttachStage({
         snap,
@@ -1007,7 +1045,7 @@ const view = AppDef.view((h, model) => {
           ? w.room
           : w.games[game]
       ),
-      snap !== null && g !== null && !tv && !model.styling && !moving &&
+      snap !== null && g !== null && !tv && !model.styling && !moving && g.kind !== "bottle" &&
         Button(h, { onPress: Message.ToggledWide(), variant: "secondary", size: "icon" })
           .attr("aria-label", model.wide ? w.followTurn : w.showTable)
           .children(Icon(h, model.wide ? "minimize" : "maximize")),
@@ -1049,6 +1087,8 @@ const view = AppDef.view((h, model) => {
       ? kartDock(h, model, snap, g, tv)
       : g.kind === "blades"
       ? bladesDock(h, model, snap, g)
+      : g.kind === "bottle"
+      ? bottleDock(h, model, snap, g)
       : battleDock(h, model, snap, g),
     sheet(h, model),
     drinkDialog(h, model)
@@ -1100,7 +1140,8 @@ const AppNoDeps = AppDef.make({
     SubmittedJoin: ($) => $.model.code.length === 4 ? $.combine(join($.model.code)) : $.combine(toast(words($.model.lang).fourLetters)),
     PressedCreate: ($) => $.combine(join(null)),
     Welcomed: ($, { code, you }) =>
-      $.evolve({ you: you === "" ? null : you, code, lost: false, acked: -1, noticed: -1 }).run(EnterRoom.make({ code, tv: $.props.tv, own: $.props.tv && $.props.code === "" })),
+      // A page that only lost the connection still shows what happened meanwhile. A new one doesn't bring back old drinks.
+      $.evolve({ you: you === "" ? null : you, code, lost: false, ...($.model.snap === null ? { acked: -1, noticed: -1 } : {}) }).run(EnterRoom.make({ code, tv: $.props.tv, own: $.props.tv && $.props.code === "" })),
     ReceivedState: ($, { snap }) => {
       const m = $.model
       const before = drinkFor(m)?.id
@@ -1212,7 +1253,7 @@ const AppNoDeps = AppDef.make({
       }
       if ($.props.tv && $.props.code === "") return $.run(NewTvRoom.make({}))
       return $.combine(
-        ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, code: "", settled: 0 }),
+        ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, code: message === "" ? $.model.code : "", settled: 0 }),
         tell
       ).run(LeaveRoom.make({}))
     },
@@ -1243,6 +1284,10 @@ const AppNoDeps = AppDef.make({
     },
     TappedDeck: ($) => {
       const { sending, snap, you } = $.model
+      if (snap?.game?.kind === "bottle") {
+        if (sending || !settledYet($.model) || snap.game.phase !== "spin" || snap.game.turn !== you) return $.model
+        return $.evolve({ sending: true }).run(SendAction.make({ action: { t: "spin" } }))
+      }
       if (sending || snap?.game?.kind !== "uno" || !drawing(snap.game, you).may) return $.model
       return $.evolve({ sending: true }).run(SendAction.make({ action: { t: "draw" } }))
     },

@@ -13,7 +13,7 @@ import { type AuthEnv, handleAuth, json, sessionOf } from "./auth.ts"
 // One Durable Object per room. It sleeps while nobody taps, with every phone still connected.
 
 const ALPHABET = "BCDFGHJKLMNPQRSTVWXZ" // no vowels: no accidental words, nothing that reads as 0 or 1
-/** A room and its replays go away this long after the last move, or sooner if nobody ever sat down. */
+/** A room and its replays go away this long after the last move, or sooner if nobody is left and nothing was finished. */
 const KEEP = 30 * 86_400_000
 const KEEP_EMPTY = 3 * 3_600_000
 /** Finished games a room remembers. */
@@ -82,7 +82,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     const start = kv.get<Rooms.Room>(`g:${n}`)
     if (!entry || !start) return null
     const steps = [...kv.list<Step>({ prefix: `e:${n}:` })].map(([, step]) => step)
-    const recording: Recording = { ...entry, v: RECORD_VERSION, code: start.code, start, steps }
+    const recording: Recording = { ...entry, v: entry.v ?? 1, code: start.code, start, steps }
     return JSON.stringify(recording)
   }
 
@@ -228,6 +228,8 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
   private step(room: Rooms.Room, step: Step) {
     const { kv } = this.ctx.storage
     const starts = "a" in step && step.a.t === "start" ? step.a.game : null
+    // Rooms from before owners existed get one here, where a recording begins.
+    if (starts !== null && room.host !== "") room.owner ??= room.host
     const before = starts === null ? null : begin(room)
     const { rng } = room
     try {
@@ -240,7 +242,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     if (starts !== null && before !== null) {
       this.drop()
       const n = (this.entries.at(-1)?.n ?? 0) + 1
-      this.entries.push({ n, game: starts, at: step.at, players: room.players.map((p) => p.name), ended: null, winner: [] })
+      this.entries.push({ v: RECORD_VERSION, n, game: starts, at: step.at, players: room.players.map((p) => p.name), ended: null, winner: [] })
       while (this.entries.length > REPLAYS) this.erase(this.entries.shift()!.n)
       this.written = 0
       kv.put(`g:${n}`, before)
@@ -294,16 +296,19 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
 
     let you: Rooms.Player | null = null
     if (!m.tv) {
-      you = room.players.find((p) => m.token !== null && p.bot === undefined && p.token === m.token) ??
-        // Same name on a new browser while the old one is gone: give the seat back.
-        room.players.find((p) => !p.online && name !== "" && p.name.toLowerCase() === name.toLowerCase()) ?? null
+      you = Rooms.seatFor(room, name, m.token, now) ?? null
       if (you === null) {
-        if (name === "") return fail("writeName")
-        const id = crypto.randomUUID().slice(0, 8)
-        this.step(room, { at: now, join: { id, name, ...(m.look ? { look: m.look } : {}) } })
+        const back = Rooms.returning(room, name, m.token, now)
+        if (name === "" && back === null) return fail("writeName")
+        const id = back?.id ?? crypto.randomUUID().slice(0, 8)
+        this.step(room, { at: now, join: { id, name: name || back!.name, ...(m.look ? { look: m.look } : {}) } })
         you = Rooms.player(room, id)!
-        you.token = crypto.randomUUID()
-      } else if (!you.online) this.presence(you, true)
+        you.token = m.token !== null && m.token === back?.token ? m.token : crypto.randomUUID()
+      } else {
+        // Found by name: a new key, so two phones never sit in one place.
+        if (you.token !== m.token) you.token = crypto.randomUUID()
+        if (!you.online) this.presence(you, true)
+      }
     }
     sit(ws, { code: room.code, joined: true, you: you?.id ?? null })
     send(ws, { t: "welcome", code: room.code, you: you?.id ?? "", token: you?.token ?? "" })
@@ -326,10 +331,8 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
         send(ws, { t: "error", message: action.t === "kick" ? said("kicked") : "", fatal: true })
       }
     }
-    // An empty room stays only for its replays, or for the TV that shows its code.
-    const watched = this.ctx.getWebSockets().some((ws) => ws.readyState === WebSocket.OPEN && seatOf(ws).joined && seatOf(ws).you === null)
-    if (room.players.length === 0 && this.replays().length === 0 && !watched) this.ctx.waitUntil(this.forget())
-    else this.publish(room)
+    // An empty room waits a few hours for whoever left it (see `keep`).
+    this.publish(room)
   }
 
   private gone(ws: WebSocket) {

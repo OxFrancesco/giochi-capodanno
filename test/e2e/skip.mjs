@@ -19,7 +19,7 @@ const code = (await page.locator(".code").innerText()).trim()
 let token = null
 const bot = () =>
   new Promise((done) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=3`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=4`)
     ws.onopen = () => ws.send(JSON.stringify({ t: "join", code, name: "Giulia", token, tv: false }))
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data)

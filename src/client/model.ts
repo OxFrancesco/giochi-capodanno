@@ -151,8 +151,8 @@ export const Message = UiSchema.TaggedEnum({
 })
 export type Message = typeof Message.Type
 
-/** The throw the screen is still animating, or 0. */
-export const rollOf = (snap: Snapshot | null) => snap?.game?.kind === "board" ? snap.game.roll?.n ?? 0 : 0
+/** The throw or the spin the screen is still animating, or 0. */
+export const rollOf = (snap: Snapshot | null) => snap?.game?.kind === "board" ? snap.game.roll?.n ?? 0 : snap?.game?.kind === "bottle" ? snap.game.spin?.n ?? 0 : 0
 export const settledYet = (m: Model) => rollOf(m.snap) <= m.settled
 
 /** The next "Bevi" for this phone. It waits for the dice that caused it. */
@@ -166,6 +166,7 @@ export const turnKey = (snap: Snapshot | null) => {
   if (g.kind === "board") return `${g.board}${g.turn}${g.phase}${g.cell?.seq}${g.cell?.mode}`
   if (g.kind === "uno") return `uno${g.turn}${g.phase}${g.last?.n}`
   if (g.kind === "kart" || g.kind === "blades") return `${g.kind}${g.phase}`
+  if (g.kind === "bottle") return `bottle${g.turn}${g.phase}${g.spin?.n}`
   return `battle${g.phase}${g.shooter}${g.last?.n}`
 }
 
@@ -178,6 +179,7 @@ export const lookOf = (snap: Snapshot | null, id: string | null): Look => {
 export const myTurn = (m: Model) => {
   const g = m.snap?.game
   if (!g || m.you === null || g.phase === "over") return false
+  if (g.kind === "bottle") return (g.phase === "spin" ? g.turn : g.spin?.to) === m.you
   if (g.kind === "board") return (g.cell?.chooser ?? g.turn) === m.you
   if (g.kind === "uno") return g.turn === m.you
   return g.kind === "battle" && g.phase === "play" && g.shooter === m.you

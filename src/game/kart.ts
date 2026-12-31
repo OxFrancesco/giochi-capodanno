@@ -73,7 +73,8 @@ const end = (room: Room, g: State) => {
 export const settle = (room: Room, g: State) => {
   const here = g.order.filter((id) => player(room, id)?.online)
   if (here.length === 0) return
-  if (g.phase === "ready" && here.every((id) => g.ready.includes(id))) go(g)
+  // Computers are always ready, so without a person here they wait: whoever is reloading the page wants to race too.
+  if (g.phase === "ready" && here.some((id) => !isBot(room, id)) && here.every((id) => g.ready.includes(id))) go(g)
   else if (g.phase === "race" && g.closesAt !== null) {
     const people = here.filter((id) => !isBot(room, id))
     if (here.every((id) => id in g.times)) end(room, g)

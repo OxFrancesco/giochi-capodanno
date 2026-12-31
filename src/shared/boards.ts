@@ -525,3 +525,7 @@ export const draftOf = (board: BoardId, i: number, mods: Mods | null | undefined
     steps: next?.t === "back" || next?.t === "forward" ? next.n : 3
   }
 }
+
+/** Who can't be picked on this square: whoever landed on it, or whoever picks when they drink already. Null when everyone can. */
+export const notPicked = (pick: Cell["pick"], cell: { readonly by: string; readonly chooser: string }): string | null =>
+  pick === undefined || pick.do === "kiss" ? null : pick.by === "right" ? cell.chooser : cell.by

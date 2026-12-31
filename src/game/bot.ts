@@ -1,10 +1,11 @@
+import { notPicked } from "../shared/boards.ts"
 import { type Action, type Card, GRID, playable, type Ship, shipCells, SHIPS, UNO_GRACE } from "../shared/protocol.ts"
 import * as Battle from "./battle.ts"
 import * as Board from "./board.ts"
 import { isBot, player, type Room } from "./room.ts"
 import type * as Uno from "./uno.ts"
 
-// How the computer plays the boards, Drunks and Battle Shots. The race and the duel are in racers.ts and duelists.ts.
+// How the computer plays the boards, Drunks, Battle Shots and the bottle. The race and the duel are in racers.ts and duelists.ts.
 // It only looks at what a person in its seat could see.
 
 /** 0 easy, 1 medium, 2 hard. */
@@ -49,7 +50,7 @@ export const botMove = (room: Room, int: Int): [by: string, action: Action] | nu
         return voter ? [voter, vote(room, voter, int)] : [c.by, { t: "done" }]
       }
       case "pick": {
-        const others = g.order.filter((id) => def.pick!.do === "kiss" || id !== c.by)
+        const others = g.order.filter((id) => id !== notPicked(def.pick, c))
         const harms = def.pick!.do === "start" || def.pick!.do === "go6"
         // Sending someone back is worth most against whoever is ahead.
         const ids = harms && level === 2
@@ -58,6 +59,10 @@ export const botMove = (room: Room, int: Int): [by: string, action: Action] | nu
         return [c.chooser, { t: "pick", ids }]
       }
     }
+  }
+  if (g.kind === "bottle") {
+    if (g.phase === "spin") return [g.turn, { t: "spin" }]
+    return [g.spin!.to, { t: g.phase === "card" ? "done" : int(2) === 0 ? "truth" : "dare" }]
   }
   if (g.kind === "uno") {
     if (g.phase === "shots") {
@@ -166,8 +171,10 @@ export const botTurn = (room: Room, int: Int, now: number): Turn | null => {
   if (g.kind === "board" && g.phase === "cell" && g.cell?.mode === "vote") {
     const { by, votes } = g.cell
     const voter = g.order.find((id) => id !== by && !(id in votes) && isBot(room, id))
-    // One whose fate is being voted lets everybody have their say.
-    return voter ? { by: voter, action: vote(room, voter, int), wait: 1100 + int(900) } : null
+    if (voter) return { by: voter, action: vote(room, voter, int), wait: 1100 + int(900) }
+    // One whose fate is being voted lets everybody have their say, and then closes the vote if somebody went away.
+    const all = Object.keys(votes).length > 0 && g.order.every((id) => id === by || id in votes || !player(room, id)?.online)
+    return all && isBot(room, by) ? { by, action: { t: "done" }, wait: 1100 } : null
   }
   if (g.kind === "battle" && g.phase === "place") {
     // A team with people in it says when it is ready by itself.
@@ -194,7 +201,10 @@ export const botTurn = (room: Room, int: Int, now: number): Turn | null => {
     const wait = g.kind === "board"
       // The dice have to stop on everybody's phone first.
       ? (g.roll === null ? 1300 : g.phase === "roll" ? 2300 : 2700)
-      : g.kind === "battle" ? 1700 + int(700) : 1300 + int(800)
+      : g.kind === "battle" ? 1700 + int(700)
+      // The bottle has to stop first, and everybody wants to read what came up.
+      : g.kind === "bottle" ? (g.phase === "choose" ? 5200 : g.phase === "card" ? 6500 : 1600)
+      : 1300 + int(800)
     all.push({ by: move[0], action: move[1], wait })
   }
   return all.sort((a, b) => a.wait + (a.least ?? 0) - b.wait - (b.least ?? 0))[0] ?? null

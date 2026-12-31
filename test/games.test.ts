@@ -1,9 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import * as Battle from "../src/game/battle.ts"
 import * as Board from "../src/game/board.ts"
+import { botMove, botTurn } from "../src/game/bot.ts"
+import * as Bottle from "../src/game/bottle.ts"
+import { begin, playBack, type Step, take } from "../src/game/replay.ts"
 import * as Rooms from "../src/game/room.ts"
 import * as Uno from "../src/game/uno.ts"
-import { BOARDS } from "../src/shared/boards.ts"
+import { BOARDS, notPicked } from "../src/shared/boards.ts"
+import { promptOf, TRUTHS } from "../src/shared/bottle.ts"
 import { type Action, COLORS, type GameId, GRID, MAX_PLAYERS, playable, shipCells, Snapshot } from "../src/shared/protocol.ts"
 import { sayAll } from "../src/shared/say.ts"
 import { Schema } from "effect"
@@ -51,7 +55,7 @@ const move = (room: Rooms.Room): [string, Action] | null => {
       case "vote":
         return [g.order.find((id) => id !== c.by && !(id in c.votes))!, { t: "vote", yes: Rooms.int(2) === 1 }]
       case "pick":
-        return [c.chooser, { t: "pick", ids: pickSome(g.order.filter((id) => def.pick!.do === "kiss" || id !== c.by), c.picks) }]
+        return [c.chooser, { t: "pick", ids: pickSome(g.order.filter((id) => id !== notPicked(def.pick, c)), c.picks) }]
     }
   }
   if (g.kind === "uno") {
@@ -107,7 +111,7 @@ describe("whole games, played at random", () => {
               expect(new Set(all.map((c) => c.id)).size).toBe(108 * Math.ceil(n / 10))
             }
           }
-          expect(room.game!.winner).not.toBeNull()
+          expect(room.game!.kind !== "bottle" && room.game!.winner !== null).toBe(true)
         }
       })
     }
@@ -348,5 +352,206 @@ describe("how much people drink", () => {
         expect(row[0].sips).toBeLessThanOrEqual(2 + row[0].minutes / 3 + 0.5)
       }
     }
+  })
+})
+
+describe("the bottle", () => {
+  test("goes around for as long as anyone likes, with people joining, leaving, away and skipped", () => {
+    for (let seed = 0; seed < 60; seed++) {
+      Rooms.random.next = seeded(seed)
+      const room = setup(4, "bottle")
+      let next = 4
+      for (let i = 0; i < 500 && room.game; i++) {
+        time += 10_000
+        const g = room.game as Bottle.State
+        const by = Bottle.acting(g)
+        const luck = Rooms.int(24)
+        if (luck === 0 && room.players.length < 12) Rooms.addPlayer(room, `P${next}`, `p${next++}`, "t", 0)
+        else if (luck === 1 && room.players.length > 2) Rooms.removePlayer(room, room.players[Rooms.int(room.players.length)].id)
+        else if (luck === 2) Rooms.act(room, room.host, { t: "skipTurn" })
+        else if (luck === 3) room.players[Rooms.int(room.players.length)].online = Rooms.int(3) > 0
+        else if (g.phase === "spin") {
+          Rooms.act(room, by, { t: "spin" })
+          const { to } = g.spin!
+          expect(to).not.toBe(by)
+          const here = room.players.filter((p) => p.id !== by && p.online)
+          if (here.length > 0) expect(here.some((p) => p.id === to)).toBe(true)
+        } else if (g.phase === "choose") Rooms.act(room, by, { t: Rooms.int(2) ? "truth" : "dare" })
+        else {
+          Rooms.act(room, by, { t: Rooms.int(2) ? "done" : "refuse" })
+          expect(g.turn).toBe(by)
+        }
+        const seen = valid(Rooms.view(room, "p1")).game
+        if (seen?.kind !== "bottle") throw new Error("another game")
+        const ids = room.players.map((p) => p.id)
+        expect([...seen.order].sort()).toEqual([...ids].sort())
+        expect(ids).toContain(Bottle.acting(g))
+        expect(seen.phase === "card").toBe(seen.card !== null)
+        if (seen.card) expect(promptOf(seen.card, "it")).not.toBe("")
+      }
+    }
+  })
+  test("asks everything once before anything comes back, and passing costs what the rules say", () => {
+    Rooms.random.next = seeded(7)
+    const room = setup(3, "bottle")
+    room.level = 2
+    const asked: Array<number> = []
+    for (let i = 0; i < TRUTHS.length + 1; i++) {
+      const g = room.game as Bottle.State
+      Rooms.act(room, g.turn, { t: "spin" })
+      const { to } = g.spin!
+      Rooms.act(room, to, { t: "truth" })
+      asked.push(g.card!.i)
+      expect(() => Rooms.act(room, room.players.find((p) => p.id !== to)!.id, { t: "done" })).toThrow()
+      const drinks = Rooms.player(room, to)!.drinks
+      Rooms.act(room, to, { t: i === 0 ? "refuse" : "done" })
+      expect(Rooms.player(room, to)!.drinks - drinks).toBe(i === 0 ? 2 : 0)
+    }
+    expect(new Set(asked.slice(0, TRUTHS.length)).size).toBe(TRUTHS.length)
+  })
+  test("points at computers only when nobody else is there", () => {
+    Rooms.random.next = seeded(3)
+    const room = setup(2)
+    Rooms.act(room, "p0", { t: "bots", n: 5, level: 1 })
+    Rooms.act(room, "p0", { t: "start", game: "bottle" })
+    const g = room.game as Bottle.State
+    for (let i = 0; i < 30; i++) {
+      Rooms.act(room, g.turn, { t: "spin" })
+      expect(Rooms.isBot(room, g.spin!.to)).toBe(false)
+      Rooms.act(room, g.spin!.to, { t: "dare" })
+      Rooms.act(room, g.spin!.to, { t: "done" })
+    }
+    Rooms.removePlayer(room, "p1")
+    if (g.turn !== "p0") Rooms.act(room, "p0", { t: "skipTurn" })
+    for (let i = 0; i < 12; i++) {
+      const move = botMove(room, Rooms.int)!
+      Rooms.act(room, move[0], move[1])
+    }
+    expect(room.players.filter((p) => p.bot !== undefined).every((p) => p.drinks === 0)).toBe(true)
+  })
+})
+
+describe("who runs the room", () => {
+  test("whoever opened it gets it back, after being away and after leaving, also in a replay", () => {
+    const room = setup(3, "alcolizzato")
+    const start = begin(room)
+    const steps: Array<Step> = []
+    const go = (step: Step) => (take(room, step), steps.push(step))
+    go({ at: 0, by: "p0", a: { t: "start", game: "alcolizzato" } })
+    go({ at: 1, here: "p0", on: false })
+    go({ at: 40_000, host: true })
+    expect(room.host).toBe("p1")
+    go({ at: 50_000, here: "p1", on: false })
+    go({ at: 51_000, here: "p1", on: true })
+    expect(room.host).toBe("p1")
+    go({ at: 60_000, here: "p0", on: true })
+    expect(room.host).toBe("p0")
+    go({ at: 70_000, by: "p0", a: { t: "leave" } })
+    expect(room.host).toBe("p1")
+    expect(Rooms.returning(room, "Somebody", "t1", 71_000)).toBeNull()
+    expect(Rooms.returning(room, "", "", 71_000)).toBeNull()
+    expect(Rooms.returning(room, "P0", null, 71_000)).toBeNull()
+    expect(Rooms.returning(room, "p0", null, 190_000)?.id).toBe("p0")
+    expect(Rooms.returning(room, "Somebody", "t0", 71_000)?.id).toBe("p0")
+    go({ at: 80_000, join: { id: "p0", name: "P0" } })
+    expect(room.host).toBe("p0")
+    go({ at: 90_000, by: "p0", a: { t: "skipTurn" } })
+    const played = [...playBack({ v: 1, code: "TEST", n: 1, game: "alcolizzato", at: 0, players: [], ended: 1, winner: [], start, steps })].at(-1)!.room
+    expect(played.host).toBe("p0")
+    expect(JSON.stringify(begin(room))).not.toContain("t0")
+  })
+})
+
+describe("somebody goes away at a bad moment", () => {
+  for (const game of ["kart", "blades"] as const) {
+    test(`${game} doesn't start with only computers there`, () => {
+      const room = setup(1)
+      Rooms.act(room, "p0", { t: "bots", n: 3, level: 1 })
+      Rooms.act(room, "p0", { t: "start", game })
+      take(room, { at: 1000, here: "p0", on: false })
+      expect(room.game!.phase).toBe("ready")
+      take(room, { at: 2000, here: "p0", on: true })
+      expect(room.game!.phase).toBe("ready")
+      take(room, { at: 3000, by: "p0", a: { t: "ready" } })
+      expect(room.game!.phase).not.toBe("ready")
+    })
+  }
+  const battle = (n: number) => {
+    const room = setup(n, "battle")
+    const g = room.game as Battle.State
+    for (const team of g.teams) Rooms.act(room, team[0], { t: "ready", on: true })
+    return { room, g }
+  }
+  test("Battle Shots goes on when a team of one is skipped, and two presses skip one turn", () => {
+    const { g, room } = battle(2)
+    const gone = Battle.shooter(g)
+    Rooms.act(room, "p0", { t: "skipTurn", id: gone })
+    expect(Battle.shooter(g)).not.toBe(gone)
+    const now = Battle.shooter(g)
+    Rooms.act(room, "p0", { t: "skipTurn", id: gone })
+    expect(Battle.shooter(g)).toBe(now)
+  })
+  test("sitting down at Battle Shots takes nobody's turn", () => {
+    for (let turns = 0; turns < 9; turns++) {
+      const { g, room } = battle(4)
+      for (let i = 0; i < turns; i++) Rooms.act(room, "p0", { t: "skipTurn" })
+      const up = Battle.shooter(g)
+      Rooms.addPlayer(room, "Late", "late", "", 0)
+      Rooms.addPlayer(room, "Later", "later", "", 0)
+      expect(Battle.shooter(g)).toBe(up)
+    }
+  })
+  test("a whole team can say it is ready at once", () => {
+    const room = setup(4, "battle")
+    const g = room.game as Battle.State
+    for (const id of g.teams[0]) Rooms.act(room, id, { t: "ready", on: true })
+    expect(g.ready).toEqual([true, false])
+  })
+  test("the turn never stays with someone who left, even when all the others sit out", () => {
+    const room = setup(3, "alcolizzato")
+    const g = room.game as Board.State
+    g.skips = { p1: 2, p2: 1 }
+    Rooms.act(room, "p0", { t: "leave" })
+    expect(g.turn).toBe("p2")
+    Rooms.act(room, "p2", { t: "roll" })
+  })
+  test("a vote about a computer closes when the last one who could vote is gone", () => {
+    const room = setup(3)
+    Rooms.act(room, "p0", { t: "bots", n: 1, level: 1 })
+    Rooms.act(room, "p0", { t: "start", game: "viafine" })
+    const g = room.game as Board.State
+    const bot = room.players.find((p) => p.bot !== undefined)!.id
+    g.turn = bot
+    g.pos[bot] = 47
+    for (Rooms.random.next = () => 0; g.cell?.mode !== "vote";) Rooms.act(room, g.turn, { t: "roll" })
+    Rooms.random.next = seeded(1)
+    Rooms.act(room, "p0", { t: "vote", yes: true })
+    Rooms.act(room, "p1", { t: "vote", yes: true })
+    expect(botTurn(room, Rooms.int, 0)).toBeNull()
+    Rooms.player(room, "p2")!.online = false
+    const turn = botTurn(room, Rooms.int, 0)!
+    Rooms.act(room, turn.by, turn.action)
+    expect(String(g.cell!.mode)).toBe("ok")
+  })
+  test("on square 54 the one on the right picks somebody else", () => {
+    const room = setup(2, "alcolizzato")
+    const g = room.game as Board.State
+    g.pos.p0 = 53
+    Rooms.random.next = () => 0
+    Rooms.act(room, "p0", { t: "roll" })
+    Rooms.random.next = seeded(1)
+    expect([g.cell!.index, g.cell!.chooser]).toEqual([54, "p1"])
+    expect(() => Rooms.act(room, "p1", { t: "pick", ids: ["p1"] })).toThrow()
+    Rooms.act(room, "p1", { t: "pick", ids: ["p0"] })
+    expect(g.cell).toBeNull()
+  })
+  test("a seat is given back by name only long after its phone went away", () => {
+    const room = setup(3)
+    take(room, { at: 0, here: "p1", on: false })
+    Rooms.player(room, "p1")!.seen = 1000
+    expect(Rooms.seatFor(room, "P1", null, 60_000)).toBeUndefined()
+    expect(Rooms.seatFor(room, "P1", "t1", 60_000)?.id).toBe("p1")
+    expect(Rooms.seatFor(room, "p1", null, 200_000)?.id).toBe("p1")
+    expect(Rooms.seatFor(room, "P2", null, 200_000)).toBeUndefined()
   })
 })

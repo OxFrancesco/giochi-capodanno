@@ -92,7 +92,8 @@ export const settle = (room: Room, g: State) => {
     else g.gone[id] ??= now
   }
   const here = g.order.filter((id) => !(id in g.gone))
-  if (g.phase === "ready" && here.length > 1 && here.every((id) => g.ready.includes(id))) go(g)
+  // Computers are always ready, so they wait for a person.
+  if (g.phase === "ready" && here.length > 1 && here.some((id) => !isBot(room, id)) && here.every((id) => g.ready.includes(id))) go(g)
 }
 
 export const act = (room: Room, g: State, by: string, a: Action) => {

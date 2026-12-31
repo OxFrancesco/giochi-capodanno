@@ -1,8 +1,9 @@
 import { CARD_COLORS, cardName, faceOf } from "../client/ui/cards.ts"
 import { BOARDS, cellWords } from "../shared/boards.ts"
+import { promptOf } from "../shared/bottle.ts"
 import { type Lang, words } from "../shared/i18n.ts"
 import type { Mods } from "../shared/mods.ts"
-import { type BattleView, type BoardView, type Card, COLORS, GRID, shipCells, SHIPS, type Snapshot, type UnoView } from "../shared/protocol.ts"
+import { type BattleView, type BoardView, type BottleView, type Card, COLORS, GRID, shipCells, SHIPS, type Snapshot, type UnoView } from "../shared/protocol.ts"
 import { say, sayAll } from "../shared/say.ts"
 import { block, bold, coral, dim, fold, ink, pad } from "./term.ts"
 
@@ -127,6 +128,15 @@ export const title = ({ lang, snap }: Seen) => {
   return g === null ? w.room : w.games[g.kind === "board" ? g.board : g.kind]
 }
 
+const bottle = ({ lang, snap }: Seen, g: BottleView): Array<string> => {
+  const w = words(lang)
+  if (g.phase === "spin" || g.spin === null) return g.order.map((id) => `   ${id === g.turn ? coral("▸") : " "} ${named(snap, id)}`)
+  const name = nameOf(snap, g.spin.to)
+  return g.card === null
+    ? [` ${bold(w.bottle.them(name))}`]
+    : [dim(` ${g.card.dare ? w.bottle.dareFor(name) : w.bottle.truthFor(name)}`), ...fold(promptOf(g.card, lang)).map((l) => ` ${bold(l)}`)]
+}
+
 /** Everything but the choices. */
 export const draw = (seen: Seen): Array<string> => {
   const { lang, snap, you } = seen
@@ -142,6 +152,8 @@ export const draw = (seen: Seen): Array<string> => {
     ? uno(seen, g)
     : g.kind === "kart"
     ? g.order.map((id, i) => `   ${pad(String(i + 1), 3)}${pad(named(snap, id), 15)} ${dim(id in g.times ? `${(g.times[id] / 1000).toFixed(1)} s` : "")}`)
+    : g.kind === "bottle"
+    ? bottle(seen, g)
     : g.kind === "blades"
     ? g.duels.map((d) => `   ${pad(named(snap, d.a), 15)} ${d.points[0]} : ${d.points[1]}   ${named(snap, d.b)}`)
     : battle(seen, g)
@@ -158,7 +170,7 @@ export const draw = (seen: Seen): Array<string> => {
 export const result = ({ lang, snap }: Seen): string | null => {
   const w = words(lang)
   const g = snap.game
-  if (g === null || g.phase !== "over") return null
+  if (g === null || g.kind === "bottle" || g.phase !== "over") return null
   if (g.kind === "battle") return g.me === -1 ? w.teamWins(g.teams[g.winner ?? 0].map((id) => nameOf(snap, id))) : g.winner === g.me ? w.weWon : w.weLost
   if (g.winner === null) return w.ended
   const winner = nameOf(snap, g.winner)

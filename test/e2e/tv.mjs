@@ -57,7 +57,7 @@ await sits(luca, "Luca")
 await wait(1500)
 await tv.screenshot({ path: `${out}/2-people.png` })
 check("everything is on the screen with people", await fits(tv))
-for (const [game, name] of [["uno", "3-drunks"], ["alcolizzato", "4-board"], ["battle", "5-battle"], ["kart", "6-race"], ["blades", "7-duel"]]) {
+for (const [game, name] of [["uno", "3-drunks"], ["alcolizzato", "4-board"], ["battle", "5-battle"], ["kart", "6-race"], ["blades", "7-duel"], ["bottle", "7-bottle"]]) {
   await giulia.locator(".game", { hasText: w.games[game] }).tap()
   await button(giulia, w.start(2)).tap()
   await tv.locator(".tv-invite").waitFor()

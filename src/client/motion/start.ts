@@ -28,9 +28,9 @@ addEventListener("click", (e) => {
   }
 }, true)
 
-// A TV has no such button, so there any click or key during these games starts the sound.
+// A TV has no such button, and neither does the bottle, so there any click or key during these games starts the sound.
 for (const kind of ["pointerdown", "keydown"] as const) {
-  addEventListener(kind, () => document.querySelector(".hud") !== null && wakeSound(), true)
+  addEventListener(kind, () => document.querySelector(".hud, .spins") !== null && wakeSound(), true)
 }
 
 type Turns = { lock?: (to: string) => Promise<void>; unlock?: () => void }

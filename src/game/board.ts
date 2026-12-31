@@ -1,4 +1,4 @@
-import { type Board, BOARDS, type Cell, cellAt, cellSaid, choiceSaid, type Fx, type Who } from "../shared/boards.ts"
+import { type Board, BOARDS, type Cell, cellAt, cellSaid, choiceSaid, type Fx, type Who, notPicked } from "../shared/boards.ts"
 import { said } from "../shared/i18n.ts"
 import type { Action, BoardView, CellView } from "../shared/protocol.ts"
 import { d6, diceOf, drink, drinkAlone, log, modsOf, nameOf, player, refuse, type Room } from "./room.ts"
@@ -269,7 +269,8 @@ export const act = (room: Room, g: State, by: string, a: Action): void => {
       if (!cell || !pick) return refuse("badMove")
       const ids = [...new Set(a.ids)].filter((id) => g.order.includes(id))
       if (ids.length !== cell.picks) return refuse("pickN", cell.picks)
-      if (pick.do !== "kiss" && ids.includes(cell.by)) return refuse("notYourself")
+      const not = notPicked(pick, cell)
+      if (not !== null && ids.includes(not)) return refuse(not === by ? "notYourself" : "badMove")
       cell.picked = ids
       const names = ids.map((id) => nameOf(room, id))
       const amt = pick.amt ?? 1
@@ -327,7 +328,9 @@ export const leave = (room: Room, g: State, id: string) => {
   if (g.order.length > 1 && g.phase !== "over") {
     if (g.turn === id) {
       g.skips[id] = 0
-      nextTurn(room, g)
+      // When all the others sit this one out it comes around again, so go on until it is somebody else's.
+      do nextTurn(room, g)
+      while (g.turn === id)
     } else if (g.cell?.chooser === id) g.cell.chooser = g.cell.by
   }
   g.order = g.order.filter((x) => x !== id)

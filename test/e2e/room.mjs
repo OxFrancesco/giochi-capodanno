@@ -11,7 +11,7 @@ const check = (what, ok) => {
 /** Joins and waits for the first state or a refusal. */
 const join = (code, name, token = null, tv = false) =>
   new Promise((done) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=3`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=4`)
     const p = { ws, name, errors: [], code, token, pongs: 0, send: (m) => ws.send(JSON.stringify(m)) }
     ws.onopen = () => p.send({ t: "join", code, name, token, tv })
     ws.onerror = () => done(p)
@@ -24,6 +24,18 @@ const join = (code, name, token = null, tv = false) =>
     }
   })
 const online = (p) => p.snap.players.filter((x) => x.online).length
+
+// Two minutes, so it runs next to everything else.
+const slow = (async () => {
+  const one = await join(null, "Uno")
+  const old = await join(one.code, "Due")
+  old.ws.close()
+  await wait(122_000)
+  const back = await join(one.code, "due")
+  check("two minutes later the same name on a new browser gets the seat back, with a new key", back.id === old.id && back.token !== old.token)
+  const before = await join(one.code, "Due", old.token)
+  check("and the old browser can't sit there too", before.id !== old.id)
+})()
 
 const host = await join(null, "Uno")
 check("creating gives a 4-letter code", /^[A-Z]{4}$/.test(host.code))
@@ -57,8 +69,11 @@ let again = await join(host.code, "", two.token)
 check("it comes back to the same seat and cards", again.id === two.id && JSON.stringify(again.snap.game.hand) === hand)
 again.ws.close()
 await wait(600)
-again = await join(host.code, "due")
-check("the same name on a new browser gets the seat back", again.id === two.id)
+const same = await join(host.code, "due")
+check("somebody else with the same name gets a seat of their own", same.id !== two.id && same.snap.players.length === 4)
+same.send({ t: "leave" })
+again = await join(host.code, "", two.token)
+check("and the first one still has theirs", again.id === two.id)
 
 for (let i = 0; i < 40; i++) again.send({ t: "ping" }), again.send({ t: "catch" })
 await wait(500)
@@ -77,5 +92,9 @@ if (restart) {
 const left = restart ? three : again
 await wait(33_000)
 check("30 seconds later someone else is the host", left.snap.host !== host.id)
+const back = await join(host.code, "", host.token)
+await wait(300)
+check("the host who comes back runs the room again", back.id === host.id && back.snap.host === host.id && left.snap.host === host.id)
+await slow
 console.log(failed === 0 ? "all good" : `${failed} failed`)
 process.exit(failed)

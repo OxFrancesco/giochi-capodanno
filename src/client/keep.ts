@@ -57,10 +57,12 @@ export const loadMe = async (): Promise<Me | null> => {
     }
     const account = cleanKept(decode(me.kept))
     const mine = kept()
-    const next = memory.get("account") === null ? merge(account, mine) : memory.get("unsaved") !== null ? mine : account
+    const joined = memory.get("account") === null ? merge(account, mine) : memory.get("unsaved") !== null ? mine : account
+    // The language belongs to the phone. The account's is only for a phone where nobody chose one.
+    const next = { ...joined, lang: mine.lang ?? account.lang }
     memory.set("account", "1")
     store(next)
-    if (JSON.stringify(next) !== JSON.stringify(account)) {
+    if (memory.get("unsaved") !== null || JSON.stringify({ ...next, lang: account.lang ?? next.lang }) !== JSON.stringify(account)) {
       memory.set("unsaved", "1")
       void push()
     }

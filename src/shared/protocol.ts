@@ -11,9 +11,9 @@ const B = Schema.Boolean
 export const SaidSchema = Schema.Union([S, Schema.Struct({ k: S, a: Schema.Array(Schema.Union([S, N, Schema.Array(S)])) })])
 
 /** Goes up when an open page can no longer understand the server. */
-export const PROTOCOL = 3
+export const PROTOCOL = 4
 
-export const GameId = Schema.Literals(["alcolizzato", "viafine", "uno", "battle", "kart", "blades"])
+export const GameId = Schema.Literals(["alcolizzato", "viafine", "uno", "battle", "kart", "blades", "bottle"])
 export type GameId = typeof GameId.Type
 /** Played by moving the phone, so not from a terminal. */
 export const MOVING: ReadonlyArray<GameId> = ["kart", "blades"]
@@ -24,7 +24,7 @@ export const Action = Schema.Union([
   Schema.Struct({ t: Schema.Literal("start"), game: GameId }),
   Schema.Struct({ t: Schema.Literal("lobby") }),
   Schema.Struct({ t: Schema.Literal("kick"), id: S }),
-  Schema.Struct({ t: Schema.Literal("skipTurn") }),
+  Schema.Struct({ t: Schema.Literal("skipTurn"), id: Schema.optional(S) }), // whose turn: two people may press at once
   Schema.Struct({ t: Schema.Literal("leave") }),
   Schema.Struct({ t: Schema.Literal("drank") }),
   Schema.Struct({ t: Schema.Literal("style"), look: Look }),
@@ -49,14 +49,18 @@ export const Action = Schema.Union([
   // battle shots
   Schema.Struct({ t: Schema.Literal("place"), ship: N, x: N, y: N, v: B }),
   Schema.Struct({ t: Schema.Literal("shuffle") }),
-  Schema.Struct({ t: Schema.Literal("ready") }),
+  Schema.Struct({ t: Schema.Literal("ready"), on: Schema.optional(B) }),
   Schema.Struct({ t: Schema.Literal("swap") }),
   Schema.Struct({ t: Schema.Literal("fire"), cell: N }),
   // the race and the duel, which also use "ready"
   Schema.Struct({ t: Schema.Literal("go") }), // the host stops waiting for the others
   Schema.Struct({ t: Schema.Literal("finish"), ms: N }),
   Schema.Struct({ t: Schema.Literal("hit"), n: N }), // someone hit me, at this score
-  Schema.Struct({ t: Schema.Literal("timeup") })
+  Schema.Struct({ t: Schema.Literal("timeup") }),
+  // the bottle, which also uses "done" and "refuse"
+  Schema.Struct({ t: Schema.Literal("spin") }),
+  Schema.Struct({ t: Schema.Literal("truth") }),
+  Schema.Struct({ t: Schema.Literal("dare") })
 ])
 export type Action = typeof Action.Type
 
@@ -79,7 +83,7 @@ export type ClientMessage = typeof ClientMessage.Type
 export const PlayerView = Schema.Struct({ id: S, name: S, color: N, online: B, drinks: N, style: Style, bot: Schema.optional(Schema.NullOr(N)) })
 export type PlayerView = typeof PlayerView.Type
 
-// `roll` is the dice throw that caused it: phones wait for that animation.
+// `roll` is the throw, or the spin, that caused it: phones wait for that animation.
 export const Alert = Schema.Struct({ id: N, to: Schema.Array(S), n: N, why: SaidSchema, roll: N })
 export type Alert = typeof Alert.Type
 
@@ -210,6 +214,17 @@ export const BladesView = Schema.Struct({
 })
 export type BladesView = typeof BladesView.Type
 
+/** Truth or dare. The words of `card` are in bottle.ts. */
+export const BottleView = Schema.Struct({
+  kind: Schema.Literal("bottle"),
+  order: Schema.Array(S),
+  turn: S, // whoever spins
+  phase: Schema.Literals(["spin", "choose", "card"]),
+  spin: Schema.NullOr(Schema.Struct({ n: N, by: S, to: S })),
+  card: Schema.NullOr(Schema.Struct({ dare: B, i: N }))
+})
+export type BottleView = typeof BottleView.Type
+
 export const Snapshot = Schema.Struct({
   code: S,
   seq: N,
@@ -219,7 +234,7 @@ export const Snapshot = Schema.Struct({
   rules: N, // which house rules: they travel apart, because they are long and rarely change
   notice: Schema.NullOr(Schema.Struct({ id: N, text: SaidSchema })), // a house rule for everyone to hear
   players: Schema.Array(PlayerView),
-  game: Schema.NullOr(Schema.Union([BoardView, UnoView, BattleView, KartView, BladesView])),
+  game: Schema.NullOr(Schema.Union([BoardView, UnoView, BattleView, KartView, BladesView, BottleView])),
   alerts: Schema.Array(Alert),
   log: Schema.Array(Schema.Struct({ id: N, text: Schema.Union([SaidSchema, Schema.Array(SaidSchema)]), roll: N }))
 })

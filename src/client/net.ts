@@ -64,7 +64,7 @@ export class Net extends Context.Service<Net, {
           const ws = socket = new WebSocket(`${location.origin.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=${PROTOCOL}`)
           ws.onopen = () => {
             heard = Date.now()
-            const token = code === null || session.tv ? null : memory.get(code)
+            const token = code === null || session.tv ? null : memory.get(code) ?? memory.get(`left:${code}`)
             ws.send(JSON.stringify({ t: "join", code, name: session.name, token, tv: session.tv, look: savedLook() }))
           }
           ws.onmessage = (e) => {
@@ -79,9 +79,16 @@ export class Net extends Context.Service<Net, {
               live = ws
               fast.plug(ws)
               code = message.code
-              if (!session.tv) memory.set(code, message.token)
+              if (!session.tv) {
+                memory.set(code, message.token)
+                memory.set(`left:${code}`, null)
+              }
             } else if (message.t === "error" && message.fatal) {
-              if (code !== null) memory.set(code, null)
+              if (code !== null) {
+                // Leaving by choice says nothing. The key stays for coming back, without going in by itself.
+                memory.set(`left:${code}`, message.message === "" ? memory.get(code) : null)
+                memory.set(code, null)
+              }
               close()
             }
             on(message)
