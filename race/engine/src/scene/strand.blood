@@ -35,10 +35,9 @@ pub fn Renderer.strand(mut r: Renderer, spots: [RoadSpot], dress: Dress) needs {
         if rows[i].look != .Gap {
             let open = !dress.closed && i == 0 || rows[(i + n - 1) % n].look == .Gap
             let ends = !dress.closed && to == last || rows[to % n].look == .Gap
-            let near = r.mesh(strand_mesh(rows, bends, i, to, along, 1, open, ends))
-            let far = r.mesh(strand_mesh(rows, bends, i, to, along, 4, open, ends))
+            let near = r.course_id(strand_mesh(rows, bends, i, to, along, 1, open, ends))
+            let far = r.course_id(strand_mesh(rows, bends, i, to, along, 4, open, ends))
             r.farther(near, far, STRAND_FAR)
-            r.meshes[far.n.to_u64()].course = true
             let _ = r.course_thing([PackPart { mesh: near.n, material: paint_.n }], one)
         }
         along = gone

@@ -376,7 +376,7 @@ pub fn Course.way_spots(c: Course, way: u8) -> [Spot] {
     let l = c.lanes[way.to_u64() - 1]
     c.track[l.first..l.first + l.count]
 }
-pub fn Course.is_flight(c: Course, way: u8) -> bool { way > 0 && c.lanes[way.to_u64() - 1].flight }
+pub fn Course.is_flight(c: Course, way: u8) -> bool { way > 0 && way.to_u64() <= c.lanes.len() && c.lanes[way.to_u64() - 1].flight }
 pub fn Course.planets(c: Course) -> [Planet] { c.planets }
 /// Boost strips on strands: the way, and the strip with `s` in metres along that way.
 pub fn Course.way_boosts(c: Course) -> [(u8, Strip)] { c.lane_pads }

@@ -88,7 +88,7 @@ pub fn Sheet.make(mut r: engine.Renderer) -> Sheet needs { engine.Host } {
         }
     }
     let material = r.material(engine.Material { color: math.Vec4.new(0.02, 0.30, 0.36, 0.48), roughness: 0.08, flags: engine.FLAG_BLEND | engine.FLAG_NO_SHADOW | engine.FLAG_TWO_SIDED, look: .Glass })
-    Sheet { mesh: r.mesh(data), material }
+    Sheet { mesh: r.course_id(data), material }
 }
 
 pub fn Sheet.show(s: Sheet, mut f: engine.Frame, at: math.Vec3, ahead: math.Vec3, half: f32, long: f32) {

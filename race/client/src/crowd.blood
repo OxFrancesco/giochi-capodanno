@@ -136,8 +136,7 @@ priv fn Crowd.advance(mut w: Crowd, c: rules.Course, want: rules.Controls, ahead
         if ahead > TRUST {
             // Slower and slower, not all at once.
             let slow = 1.0 - std.f32.min((ahead - TRUST).to_f32() * 0.01, 0.08)
-            w.now[i].vel.x *= slow
-            w.now[i].vel.z *= slow
+            w.now[i].brake(slow)
         }
     }
     w.touches.clear()

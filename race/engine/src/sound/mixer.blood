@@ -89,7 +89,23 @@ pub fn Mixer.load(mut m: Mixer, b: [u8]) -> bool {
     m.waiting.clear()
     m.bank = move bank
     for e in mut m.motors { e.reload() }
+    // A song can be here before the sounds are, and with them comes where it turns back.
+    for i in 0..2 { m.find_turn(i) }
     true
+}
+
+/// Where the song on this reel turns back, and how loud it is.
+priv fn Mixer.find_turn(mut m: Mixer, at: u64) {
+    for i in 0..m.bank.turns.len() {
+        let t = m.bank.turns[i]
+        if t.song.to_u64() != m.reels[at].song { continue }
+        m.reels[at].gain = t.gain
+        // Room to go on past the end while the beginning fades in.
+        if (t.from + t.long + 0.05) * m.rate <= m.reels[at].total.to_f32() {
+            m.reels[at].from = (t.from * m.rate).to_f64()
+            m.reels[at].long = t.long.to_f64() * m.rate.to_f64()
+        }
+    }
 }
 
 /// A piece of the music for song number `song`: interleaved stereo at the rate of the mixer. `total` is the number of frames of the whole song.
@@ -102,16 +118,8 @@ pub fn Mixer.music(mut m: Mixer, song: u32, total: u32, piece: [f32]) {
     if at == 2 {
         at = if m.reels[0].song == m.song { 1 } else { 0 }
         let r = sound.Reel { song: n, data: Vec.with_capacity<i16>(total.to_u64() * 2), total: total.to_u64(), have: 0, from: 0.0, long: 0.0, gain: 1.0 }
-        for t in m.bank.turns {
-            if t.song != song { continue }
-            r.gain = t.gain
-            // Room to go on past the end while the beginning fades in.
-            if (t.from + t.long + 0.05) * m.rate <= total.to_f32() {
-                r.from = (t.from * m.rate).to_f64()
-                r.long = t.long.to_f64() * m.rate.to_f64()
-            }
-        }
         m.reels[at] = move r
+        m.find_turn(at)
     }
     let room = m.reels[at].total * 2 - m.reels[at].data.len()
     for i in 0..std.num.min(piece.len() / 2 * 2, room) { m.reels[at].data.push((std.f32.clamp(piece[i], -1.0, 1.0) * 32767.0).to_i16()) }

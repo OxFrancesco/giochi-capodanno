@@ -371,6 +371,13 @@ fn World.strike(mut w: World, c: Course, a: Flying, f: Flight, mut out: Vec<(u8,
     false
 }
 
+/// Slower, whichever way is up. On land a jump keeps its height.
+pub fn Kart.brake(mut k: Kart, part: f32) {
+    k.vel.x *= part
+    k.vel.z *= part
+    if k.way > 0 { k.vel.y *= part }
+}
+
 fn World.hurt(mut w: World, i: u64, by: u8, item: Item, mut out: Vec<(u8, Happening)>) {
     if w.racers[i].safe > 0.0 { return }
     if w.karts[i].shield > 0.0 {
@@ -383,8 +390,7 @@ fn World.hurt(mut w: World, i: u64, by: u8, item: Item, mut out: Vec<(u8, Happen
     w.karts[i].drift_side = 0
     w.karts[i].drift_charge = 0.0
     w.karts[i].trick = false
-    w.karts[i].vel.x *= 0.5
-    w.karts[i].vel.z *= 0.5
+    w.karts[i].brake(0.5)
     w.racers[i].safe = SPIN_TIME + 1.6
     out.push((i.to_u8(), .Hit { by, item }))
 }

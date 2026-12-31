@@ -190,7 +190,7 @@ function senses(canvas, calls) {
   const music = async song => {
     try {
       const got = await fetch(`packs/music-${song}.m4a`)
-      if (!got.ok) return
+      if (!got.ok) throw got.status
       const all = await audio.decodeAudioData(await got.arrayBuffer()), total = all.length
       const left = all.getChannelData(0), right = all.getChannelData(all.numberOfChannels > 1 ? 1 : 0)
       for (let at = 0; at < total; at += 8192) {
@@ -199,7 +199,11 @@ function senses(canvas, calls) {
         node.port.postMessage({ song, total, piece }, [piece.buffer])
         if (at % 32768 === 0) await new Promise(r => setTimeout(r, 4))
       }
-    } catch (e) { console.error('no music:', e) }
+    } catch (e) {
+      console.error('no music:', e)
+      // The line may be back in a moment.
+      setTimeout(() => { if (song === latest) songs = songs.then(() => song === latest && music(song)) }, 6000)
+    }
   }
   document.addEventListener('visibilitychange', () => { document.hidden ? audio?.suspend() : audio?.resume(); stayAwake() })
   for (const e of ['touchend', 'click', 'keydown']) addEventListener(e, () => audio && audio.state !== 'running' && audio.resume(), true)

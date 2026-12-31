@@ -378,7 +378,8 @@ pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
         // Orbita hangs in space.
         if g.stage[0].index == 4 { g.f.light.space = 1.0 }
         g.f.time += g.dt
-        if g.screen is .Race { g.race(real) } else { g.show_room() }
+        // The race of one course can't run on the land of another, not even for the two frames until the new one is built.
+        if g.screen is .Race { if built { g.race(real) } } else { g.show_room() }
         g.sparks.step(g.dt)
         g.sparks.fill(mut g.f)
         g.skids.step(g.dt)

@@ -199,11 +199,19 @@ priv fn Game.came_home(mut g: Game, done: [u32]) {
     }
 }
 
+/// Whether everybody is on a way that this course has.
+priv fn fits(s: rules.Snapshot, c: rules.Course) -> bool {
+    for k in s.karts { if k.way.to_u64() > c.ways() { return false } }
+    for f in s.flying { if f.way.to_u64() > c.ways() { return false } }
+    true
+}
+
 priv fn Game.snapshot(mut g: Game, move s: rules.Snapshot) {
     if !(g.screen is .Race) || g.racers.len() == 0 || s.tick <= g.crowd.tick { return }
     g.clock.heard(s.tick, g.now)
     g.boxes = s.boxes
-    if g.stage.len() > 0 {
+    // While the course is still the one from before, this race has nowhere to run yet. The next snapshot comes soon.
+    if g.stage.len() > 0 && g.stage[0].index == g.settings.course && fits(s, g.stage[0].course) {
         // Coming back to a race that runs is not a mistake of the prediction.
         let before = if g.crowd.seq < 60 { 0.0 } else { g.crowd.worst }
         let settled = g.crowd.seq >= 60
