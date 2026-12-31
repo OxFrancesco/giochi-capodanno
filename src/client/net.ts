@@ -66,7 +66,7 @@ export class Net extends Context.Service<Net, {
           const ws = socket = new WebSocket(`${location.origin.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=${PROTOCOL}`)
           ws.onopen = () => {
             heard = Date.now()
-            const token = code === null || session.tv ? null : key ?? memory.get(code) ?? memory.get(`left:${code}`)
+            const token = code === null || session.tv ? null : memory.get(code) ?? key ?? memory.get(`left:${code}`)
             ws.send(JSON.stringify({ t: "join", code, name: session.name, token, tv: session.tv, look: savedLook() }))
           }
           ws.onmessage = (e) => {

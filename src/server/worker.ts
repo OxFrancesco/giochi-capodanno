@@ -124,10 +124,10 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
   private release(raw: string | ArrayBuffer) {
     const { room } = this
     if (!room || typeof raw !== "string" || raw.length > 64_000) return
-    const { token } = JSON.parse(raw) as { token?: unknown }
+    const { name, token } = JSON.parse(raw) as { name?: unknown; token?: unknown }
     const p = typeof token === "string" && token !== "" ? room.players.find((x) => x.bot === undefined && x.token === token) : undefined
     if (!p || p.online) return
-    p.open = true
+    p.open = typeof name === "string" && name !== "" ? Rooms.cleanName(name) : p.name
     this.ctx.storage.kv.put("room", room)
   }
 

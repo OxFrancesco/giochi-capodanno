@@ -553,5 +553,9 @@ describe("somebody goes away at a bad moment", () => {
     expect(Rooms.seatFor(room, "P1", "t1", 60_000)?.id).toBe("p1")
     expect(Rooms.seatFor(room, "p1", null, 200_000)?.id).toBe("p1")
     expect(Rooms.seatFor(room, "P2", null, 200_000)).toBeUndefined()
+    // Its page had to load again: what they typed the first time counts at once.
+    Rooms.player(room, "p1")!.open = "Marco"
+    expect(Rooms.seatFor(room, "marco", null, 2000)?.id).toBe("p1")
+    expect(Rooms.seatFor(room, "P1", null, 2000)).toBeUndefined()
   })
 })

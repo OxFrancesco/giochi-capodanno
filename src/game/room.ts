@@ -18,8 +18,9 @@ export interface Player {
   online: boolean
   drinks: number
   seen: number
-  /** Its page was too old and has to load again, which loses its key. So the name alone gives the seat back. */
-  open?: boolean
+  /** Its page was too old and has to load again, which loses its key. So what they typed, which may
+   * not be the name they got, gives the seat back. */
+  open?: string
   /** A computer player, and how good it is. It never drinks. */
   bot?: number
   style?: Style // missing in rooms saved before styles existed
@@ -253,7 +254,7 @@ const alike = (a: string, b: string) => a !== "" && a.toLowerCase() === b.toLowe
 /** Whose seat this is: the same phone, or the same name long after the old one went away. */
 export const seatFor = (room: Room, name: string, token: string | null, now: number): Player | undefined =>
   room.players.find((p) => token !== null && p.bot === undefined && p.token === token) ??
-    room.players.find((p) => p.bot === undefined && !p.online && (p.open === true || now - p.seen >= SAME_NAME) && alike(name, p.name))
+    room.players.find((p) => p.bot === undefined && !p.online && ((p.open !== undefined && alike(name, p.open)) || (now - p.seen >= SAME_NAME && alike(name, p.name))))
 
 /** The place the owner left, when it is them coming back to it. */
 export const returning = (room: Room, name: string, token: string | null, now: number) => {
