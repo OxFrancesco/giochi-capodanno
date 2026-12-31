@@ -27,6 +27,7 @@ Live at https://play.oddofrancesco.com, as the Cloudflare Worker `giochi-capodan
   rules the game keeps its first id, `uno`
 - `src/cli` the terminal version
 - `cloudflare.config.ts` the Worker, its domain, its settings and its Durable Objects
+- `race` an experiment with its own server: the kart race again, bigger and written in Blood. It isn't part of the site
 
 The host can add up to 11 computer players in the lobby, easy, medium or hard, so one person alone can play everything. The
 room itself plays for them, by the same rules: `src/game/bot.ts` for the games with turns, `racers.ts` and `duelists.ts`
