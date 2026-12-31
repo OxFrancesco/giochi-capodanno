@@ -267,15 +267,16 @@ priv fn Game.tour_screen(mut g: Game, page: engine.Rect) {
     st.outline_color.w = come * 0.85
     st.fit = page.w
     engine.text(mut g.f.quads, g.ui.big, name, g.page.w * 0.5, page.y + 60.0 + (1.0 - come) * 14.0, st)
+    if g.alone {
+        for t in g.input.taps() { if t is .At { .. } | .Pick { g.to_go = std.f32.min(g.to_go, LIGHTS + 0.3) } }
+    }
+    if g.knows { return }
     let how = match g.input.device() { .Keys => say(g.lang, .HowKeys), .Pad => say(g.lang, .HowPad), _ => say(g.lang, if g.mouse { .HowKeys } else { .HowTouch }) }
     let foot = over(17.0, .Center)
     foot.outline = 2.5
     foot.even = false
     foot.fit = page.w
     engine.text(mut g.f.quads, g.ui.font, how, g.page.w * 0.5, page.bottom() - 26.0, foot)
-    if g.alone {
-        for t in g.input.taps() { if t is .At { .. } | .Pick { g.to_go = std.f32.min(g.to_go, LIGHTS + 0.3) } }
-    }
 }
 
 /// The way out, and the few things worth changing while racing.

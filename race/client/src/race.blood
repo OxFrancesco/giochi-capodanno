@@ -37,6 +37,7 @@ pub fn Game.begin(mut g: Game, to_go: f32) {
     g.lit = 0
     g.over = 0.0
     g.paused = false
+    g.handed = false
     g.acc = 0.0
     g.later.clear()
     g.others.clear()
@@ -146,7 +147,8 @@ priv fn Game.tick(mut g: Game, want: rules.Controls, driving: bool) {
         }
         return
     }
-    if g.predictor.len() == 0 { return }
+    // Home: from here on the server drives this kart.
+    if g.predictor.len() == 0 || g.phase is .Done { return }
     g.mine.clear()
     g.predictor[0].tick(g.stage[0].course, want, driving, mut g.mine)
     if g.last.len() >= 8 { drop_first(mut g.last, 1) }
@@ -162,22 +164,32 @@ pub fn felt_here(h: rules.Happening) -> bool {
 priv fn Game.look_alone(mut g: Game, driving: bool, part: f32) {
     if g.world.len() == 0 { return }
     let start = g.world[0].tick == 0
+    if start { g.world[0].start(g.stage[0].course) }
     for i in 0..g.karts.len() {
-        g.karts[i] = if start { g.stage[0].course.grid(i) } else { between(g.was[i], g.world[0].karts[i], if driving { part } else { 1.0 }) }
+        g.karts[i] = if start { g.world[0].karts[i] } else { between(g.was[i], g.world[0].karts[i], if driving { part } else { 1.0 }) }
     }
     g.boxes = g.world[0].boxes
 }
 
 priv fn Game.look_room(mut g: Game, part: f32, ticks: u64) needs { engine.Host } {
-    if ticks > 0 { g.send_drive(ticks) }
+    let done = g.phase is .Done
+    if ticks > 0 && !done { g.send_drive(ticks) }
+    let last = g.karts[g.me]
     g.others.look(g.clock, g.now, g.dt)
     for i in 0..g.karts.len() {
         g.karts[i] = if i < g.others.shown.len() { g.others.shown[i] } else { g.stage[0].course.grid(i) }
     }
-    if g.predictor.len() > 0 {
-        let k = g.predictor[0].look(part, g.dt)
-        // Laps, items and the rest are the server's to say.
-        g.karts[g.me] = k
+    if done {
+        // It was drawn ahead of the server's word. That lead is given back within a second.
+        if !g.handed {
+            g.handed = true
+            g.lead = last.at.sub(g.karts[g.me].at)
+            if g.lead.length() > 30.0 { g.lead = math.Vec3.ZERO }
+        }
+        g.lead = g.lead.scale(std.f32.exp(-3.0 * g.dt))
+        g.karts[g.me].at = g.karts[g.me].at.add(g.lead)
+    } else if g.predictor.len() > 0 {
+        g.karts[g.me] = g.predictor[0].look(part, g.dt)
     }
     let seen = g.clock.newest(g.now) - g.others.late
     let n: u64 = 0
@@ -220,12 +232,12 @@ pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
         }
         .Wall => {
             g.ui.sound.cue_heard(.Wall, heard)
-            g.racers[i].body.cheer(0.8)
+            g.racers[i].body.jolt(0.8)
             if own { g.eye.bump(0.55); g.ui.buzz = 40 }
         }
         .Bumped { .. } => {
             g.ui.sound.cue_heard(.Bump, heard)
-            g.racers[i].body.cheer(1.0)
+            g.racers[i].body.jolt(1.0)
             if own { g.eye.bump(0.4); g.ui.buzz = 30 }
         }
         .Box => {
@@ -233,14 +245,13 @@ pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
         }
         .Used { item } => {
             g.ui.sound.cue_heard(engine.Cue.used(rules.item_number(item)), heard)
-            g.racers[i].body.cheer(1.2)
         }
         .Hit { by, item } => {
             g.ui.sound.cue_heard(engine.Cue.hit(rules.item_number(item)), heard)
             g.racers[i].body.hurt = 1.5
             if own { g.eye.bump(1.0); g.ui.buzz = 120 }
             // Whoever threw it is glad.
-            if by.to_u64() < g.racers.len() && by.to_u64() != i { g.racers[by.to_u64()].body.cheer(2.4) }
+            if by.to_u64() < g.racers.len() && by.to_u64() != i { g.racers[by.to_u64()].body.cheer(1.2) }
         }
         .Splash => {
             g.ui.sound.cue_heard(.Splash, heard)
@@ -262,10 +273,13 @@ pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
         }
         .Finished { place } => {
             g.racers[i].place = place
+            // The first three are glad for a long time.
+            g.racers[i].body.cheer(if place <= 3 { 9.0 } else { 1.0 })
             let from = if g.alone { 0 } else { g.go_tick }
             g.racers[i].ms = ((tick - std.num.min(from, tick)).to_u64() * 1000 / 60).to_u32()
             if i == g.me && !(g.phase is .Done) {
                 g.phase = .Done
+                g.knows = true
                 g.over = 0.0
                 g.input.racing(false)
                 g.eye.cut(.Finish, 1.2)
@@ -297,7 +311,7 @@ priv fn Game.measure(mut g: Game) {
     if now != g.hud.place {
         if g.hud.place > 0 && g.phase is .Drive {
             g.hud.place_pop = 1.0
-            if now < g.hud.place { g.racers[g.me].body.cheer(1.4) }
+            if now < g.hud.place { g.racers[g.me].body.cheer(0.8) }
         }
         g.hud.place = now
     }
@@ -317,6 +331,13 @@ priv fn Game.dress(mut g: Game, want: rules.Controls) {
         let r = g.racers[i]
         r.level = if k.drift_side == 0 { 0 } else { rules.charge_level(k.drift_charge) }
         r.body.step(k, steer, dt)
+        let rival: Option<math.Vec3> = .None
+        let best: f32 = 100.0
+        for j in 0..g.karts.len() {
+            let gap = g.karts[j].at.distance_sq(k.at)
+            if j != i && gap < best { best = gap; rival = .Some(g.karts[j].at) }
+        }
+        r.body.watch(k, rival, dt)
         let near = k.at.distance_sq(g.eye.at)
         if near < 10000.0 {
             r.under = g.stage[0].course.ground(k.at).surface

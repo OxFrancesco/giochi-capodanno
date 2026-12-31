@@ -27,7 +27,9 @@ priv fn look_of_road(s: rules.Spot) -> engine.RoadLook {
 priv fn road_of(spots: [rules.Spot]) -> Vec<engine.RoadSpot> {
     let out: Vec<engine.RoadSpot> = Vec.with_capacity(spots.len())
     for s in spots {
-        out.push(engine.RoadSpot { at: s.at, ahead: s.ahead, right: s.right, up: s.up, half: s.half, look: look_of_road(s) })
+        out.push(engine.RoadSpot { at: s.at, ahead: s.ahead, right: s.right, up: s.up, half: s.half, look: look_of_road(s)
+            bridge: s.bridge, wall_left: s.wall is .Left | .Both, wall_right: s.wall is .Right | .Both
+        })
     }
     out
 }

@@ -22,6 +22,7 @@ pub fn Game.show_room(mut g: Game) {
         let r = if g.racers.len() > 0 { g.racers[0] } else { Racer {} }
         r.body.step(k, 0.0, g.dt)
         r.body.roll = 0.0
+        r.body.watch(k, .Some(g.eye.at), g.dt)
         if g.racers.len() == 0 { g.racers.push(r) } else { g.racers[0] = r }
         g.r.kart(mut g.f, r.body.pose(k, g.look))
         let near: f32 = if up { 5.4 } else { 4.6 }
@@ -37,6 +38,8 @@ pub fn Game.show_room(mut g: Game) {
         let k = g.stage[0].course.grid(i)
         let r = if i < g.racers.len() { g.racers[i] } else { Racer {} }
         r.body.step(k, 0.0, g.dt)
+        r.body.watch(k, .Some(g.eye.at), g.dt)
+        if g.players[i].ready && !g.players[i].bot { r.body.cheer(0.1) }
         if i < g.racers.len() { g.racers[i] = r } else { g.racers.push(r) }
         g.r.kart(mut g.f, r.body.pose(k, g.players[i].look))
     }
@@ -137,7 +140,7 @@ priv fn Game.home(mut g: Game) needs { engine.Host } {
         g.look = look_of(((driver.to_i32() + d + 8) % 8).to_u8(), ((kart.to_i32() + k + 8) % 8).to_u8())
         let one: [u8; 1] = [g.look]
         save("look", std.text.from_utf8_slice(one) ?? "")
-        if g.racers.len() > 0 { g.racers[0].body.tall.v = -3.0; g.racers[0].body.cheer(1.6) }
+        if g.racers.len() > 0 { g.racers[0].body.tall.v = -3.0; g.racers[0].body.cheer(0.9) }
     }
     let _ = col.cut_top(gap)
     let name = g.name.clone()

@@ -103,6 +103,12 @@ pub fn Ui.label(u: Ui, mut q: Vec<engine.Quad>, r: engine.Rect, s: str, size: f3
 
 pub fn Ui.button(mut u: Ui, mut q: Vec<engine.Quad>, mut i: engine.Input, id: u32, r: engine.Rect, s: str, kind: Kind) -> bool {
     let p = u.press(mut q, mut i, id, r)
+    // Enter with nothing chosen is the main button.
+    if kind is .Main && u.pick && u.focus == 0 {
+        u.pick = false
+        u.sound.cue(.Tap)
+        p.hit = true
+    }
     let fill = match kind {
         .Main => engine.blend(engine.hex(CORAL, 1.0), engine.hex(0xc9503c, 1.0), p.push)
         .Plain => engine.blend(engine.hex(GREY, 0.94), engine.hex(LINE, 0.97), p.push)

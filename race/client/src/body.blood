@@ -17,6 +17,10 @@ pub struct Body {
     pub fall: f32 = 0.0
     pub speed: f32 = 0.0
     pub hurt: f32 = 0.0
+    /// Where the driver looks, in radians to the left, and how glad they are, 0 to 1.
+    pub look: f32 = 0.0
+    pub joy: f32 = 0.0
+    pub glad: f32 = 0.0
 }
 
 /// Colours of the eight drivers, also on the map and in the lists. sRGB.
@@ -64,10 +68,26 @@ pub fn Body.step(mut b: Body, k: rules.Kart, steer: f32, dt: f32) {
     }
     b.glow = ease(b.glow, if k.boost > 0.0 { 1.0 } else { 0.0 }, 8.0, dt)
     b.hurt = std.f32.max(b.hurt - dt, 0.0)
+    b.glad = std.f32.max(b.glad - dt, 0.0)
+    b.joy = ease(b.joy, if b.glad > 0.0 && b.hurt <= 0.0 { 1.0 } else { 0.0 }, 12.0, dt)
 }
 
-/// The driver jumps in the seat: a hit landed, an item came, a rival passed.
-pub fn Body.cheer(mut b: Body, much: f32) { b.hop.v += much }
+/// A knock that lifts the kart a little.
+pub fn Body.jolt(mut b: Body, much: f32) { b.hop.v += much }
+
+/// The driver is glad for `seconds`: a hit landed, a rival was passed, the race is won.
+pub fn Body.cheer(mut b: Body, seconds: f32) { b.glad = std.f32.max(b.glad, seconds) }
+
+/// The driver turns the head to `at`, as far as a neck goes. Nothing worth a look, or a spinning kart: straight ahead.
+pub fn Body.watch(mut b: Body, k: rules.Kart, at: Option<math.Vec3>, dt: f32) {
+    let to: f32 = 0.0
+    if k.spin <= 0.0 && at is .Some(p) {
+        let off = wrap(yaw_of(p.sub(k.at)) - k.yaw)
+        // Nobody looks at what is right behind them.
+        if off.abs() < 2.3 { to = std.f32.clamp(off, -1.1, 1.1) }
+    }
+    b.look = ease(b.look, to, 7.0, dt)
+}
 
 pub fn Body.pose(b: Body, k: rules.Kart, look: u8) -> engine.KartPose {
     let at = k.at
@@ -86,6 +106,8 @@ pub fn Body.pose(b: Body, k: rules.Kart, look: u8) -> engine.KartPose {
         roll: b.roll
         tall: b.tall.x
         glow: b.glow
+        look: b.look
+        cheer: b.joy
         fade: if k.respawn > 0.0 { clamp01(k.respawn * 1.5) * 0.8 } else { 0.0 }
     }
 }
