@@ -123,7 +123,10 @@ fn Course.place_over(mut c: Course, r: Scatter) {
     let s = r.from_s
     while s < to {
         let me = c.spot(s)
+        // Not where a loop or a flight has the place of the road, nor right at its ends.
+        let ride = c.way_at(s).0 != 0 || c.way_at(s - 12.0).0 != 0 || c.way_at(s + 12.0).0 != 0
         s += r.every
+        if ride { continue }
         let scale = (me.half + 1.5) / 10.0 * r.small
         if c.it.props.len() < MAX_PROPS { c.it.props.push(Prop { model: r.model, at: me.at, yaw: yaw_of(me.ahead), scale }) }
     }

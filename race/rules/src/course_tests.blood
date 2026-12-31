@@ -89,3 +89,15 @@ test "ground finds the bridge from above and the street from below" {
         s += 7.3
     }
 }
+
+test "no arch stands across a ride" {
+    for p in move plans() {
+        let c = Course.build(move p)
+        for o in c.it.props {
+            if !is_arch(o.model) { continue }
+            for w in 1..c.ways() + 1 {
+                for a in c.way_spots(w.to_u8()) { assert a.at.distance(o.at) > a.half || (a.at.y - o.at.y).abs() > 12.0 }
+            }
+        }
+    }
+}
