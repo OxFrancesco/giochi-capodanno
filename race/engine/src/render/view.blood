@@ -119,4 +119,4 @@ pub fn Cascade.of(e: Eye, sun: math.Vec3, from: f32, to: f32, size: u32) -> Casc
 }
 
 /// How far towards the sun something may stand and still throw a shadow into the view.
-priv const SUN_ROOM: f32 = 160.0
+priv const SUN_ROOM: f32 = 260.0

@@ -1,0 +1,33 @@
+/// The flight over a course before the lights: one short shot for each thing that only this course has.
+namespace client
+
+/// One shot. It goes from `from` to `to` and looks at `look`, which moves by `drift` meanwhile.
+@derive(Copy)
+pub struct Stop { pub from: math.Vec3, pub to: math.Vec3, pub look: math.Vec3, pub drift: math.Vec3, pub up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+
+/// Along the road from `s` on, over the middle of it, where no house can stand in front of the lens.
+pub fn Stop.road(c: rules.Course, s: f32, side: f32) -> Stop {
+    let a = c.spot(s)
+    let b = c.spot(s + 90.0)
+    let from = a.at.add(a.right.scale(side * a.half * 0.7)).add(math.Vec3.new(0.0, 7.5, 0.0))
+    let to = b.at.add(b.right.scale(side * b.half * 0.25)).add(math.Vec3.new(0.0, 4.5, 0.0))
+    let look = c.spot(s + 55.0).at
+    Stop { from, to, look, drift: c.spot(s + 145.0).at.sub(look) }
+}
+
+/// What the tour of a course shows, in the order of the lap.
+pub fn stops_of(c: rules.Course) -> Vec<Stop> {
+    let long = c.length()
+    [Stop.road(c, long * 0.18, 1.0), Stop.road(c, long * 0.47, -1.0), Stop.road(c, long * 0.76, 1.0)]
+}
+
+/// `part` runs from 0 to 1 over the whole tour.
+pub fn Eye.tour(mut e: Eye, c: rules.Course, stops: [Stop], part: f32, dt: f32) {
+    if stops.len() == 0 { return }
+    let p = std.f32.clamp(part, 0.0, 0.9999) * stops.len().to_f32()
+    let n = p.to_u64()
+    let t = p - n.to_f32()
+    let s = stops[n]
+    let at = s.from.lerp(s.to, t)
+    e.show(at, s.look.add(s.drift.scale(t)), s.up, 1.0, dt)
+}

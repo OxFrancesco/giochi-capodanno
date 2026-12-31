@@ -18,7 +18,7 @@ const text = new TextDecoder("utf-8", { fatal: true });
 const str = (s: string) => { const b = utf8.encode(s); return [b.length, ...b]; };
 const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
 
-export const hello = (room: string, token: string, name: string, look = 1, version = 2) =>
+export const hello = (room: string, token: string, name: string, look = 1, version = 3) =>
   new Uint8Array([1, version, ...str(room), ...str(token), ...str(name), look]);
 export const ready = (yes: boolean) => new Uint8Array([2, yes ? 1 : 0]);
 export const set = (s: Settings) => new Uint8Array([3, s.course, s.laps, s.bots, s.level]);
@@ -58,8 +58,8 @@ class Reader {
     return { x, y, z, vx, vz, yaw, item, lap, s };
   }
 }
-// 9 place, 6 speed, 2 yaw, 2 rate, 2 up, 1 flags, 6 timers, 1 item, 1 lap, 1 gate, 2 way, 1 pace.
-const KART = 34;
+// 9 place, 6 speed, 2 yaw, 2 rate, 2 up, 1 flags, 6 timers, 1 item, 1 lap, 1 gate, 2 place on the lap, 1 pace, 1 more of up, 1 way, 1 hop.
+const KART = 37;
 
 export function read(b: Uint8Array): ToClient {
   const r = new Reader(new DataView(b.buffer, b.byteOffset, b.byteLength));
@@ -78,7 +78,7 @@ function one(r: Reader): ToClient {
       r.at += 8;
       const karts = Array.from({ length: r.u8() }, () => r.kart());
       const flying = r.u8();
-      r.at += flying * 10;
+      r.at += flying * 11;
       const happened = Array.from({ length: r.u8() }, () => {
         const who = r.u8(), kind = r.u8();
         const a = [3, 4, 7, 9, 10, 13, 14].includes(kind) ? r.u8() : 0;

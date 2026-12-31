@@ -36,6 +36,17 @@ pub struct Course {
     priv box_spots: Vec<math.Vec3>
     /// Where each box is on the road: metres along the lap, metres to the right.
     priv box_ways: Vec<(f32, f32)>
+    /// The way each box is on, and its up.
+    priv box_on: Vec<(u8, math.Vec3)>
+    /// Samples of the main road that a ride takes the place of.
+    priv covered: Vec<bool>
+    /// The rides, cut into strands and flights, and all their samples.
+    priv lanes: Vec<Lane>
+    priv track: Vec<Spot>
+    priv track_bends: Vec<f32>
+    priv lane_pads: Vec<(u8, Strip)>
+    priv lane_boxes: Vec<(u8, f32)>
+    priv planets: Vec<Planet>
 }
 
 pub fn Course.length(c: Course) -> f32 { c.roads[0].span }
@@ -65,8 +76,10 @@ pub fn Course.build(move p: Plan) -> Course {
         it: p, all, roads, line: [], bends: [], land_n: points, land_step: step
         heights: Vec.with_capacity(points * points), clear: Vec.filled(points * points, 60.0)
         cell_n: cells, road_at: [], road_items: [], solid_at: [], solid_items: [], nearest: [], holes: [], box_spots: [], box_ways: []
+        box_on: [], covered: Vec.filled(main.count, false), lanes: [], track: [], track_bends: [], lane_pads: [], lane_boxes: [], planets: []
     }
     c.open_walls()
+    c.lay_rides()
     c.raise_land()
     c.index_roads()
     c.find_line()
@@ -250,7 +263,7 @@ fn Course.find_line(mut c: Course) {
     // Straight down the middle towards a hole, over it, and where the kart lands.
     let room: Vec<f32> = [std.f32.max(c.all[i].half - 2.6, 0.0) for i in 0..n]
     for i in 0..n {
-        if !(c.all[i].surface is .Void) { continue }
+        if !(c.all[i].surface is .Void) || c.covered[i] { continue }
         for by in -60..75i64 {
             let j = road.near(i, by)
             let beyond = std.num.max(std.num.max(-28 - by, by - 40), 0).to_f32()
@@ -283,7 +296,7 @@ fn Course.find_line(mut c: Course) {
     }
     c.line = offs
     c.bends = bends
-    for i in 0..n { if c.all[i].surface is .Void && !(c.all[road.near(i, -1)].surface is .Void) { c.holes.push(i.to_f32() * road.step) } }
+    for i in 0..n { if c.all[i].surface is .Void && !c.covered[i] && !(c.all[road.near(i, -1)].surface is .Void) { c.holes.push(i.to_f32() * road.step) } }
 }
 fn Course.on_line(c: Course, offs: [f32], i: u64) -> math.Vec3 { c.all[i].at.add(c.all[i].right.scale(offs[i])) }
 
@@ -308,6 +321,17 @@ fn Course.place_boxes(mut c: Course) {
             let x = (k.to_f32() - (n - 1.0) * 0.5) * 2.9
             spots.push(me.at.add(me.right.scale(x)).add(me.up.scale(1.0)))
             ways.push((s, x))
+            c.box_on.push((0, me.up))
+        }
+    }
+    for b in c.lane_boxes {
+        let me = c.on_way(b.0, b.1)
+        for k in 0..4 {
+            if spots.len() >= 64 { break }
+            let x = (k.to_f32() - 1.5) * std.f32.min(2.9, (me.half * 2.0 - 2.4) / 3.0)
+            spots.push(me.at.add(me.right.scale(x)).add(me.up.scale(1.0)))
+            ways.push((c.lap_at(b.0, b.1), x))
+            c.box_on.push((b.0, me.up))
         }
     }
     c.box_spots = spots

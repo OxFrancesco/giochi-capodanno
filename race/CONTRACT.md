@@ -111,28 +111,36 @@ Tests are worth writing when they catch a real mistake; no smoke tests.
 Francesco's words: "The sounds are atrocious pls fix them, also add a drifting mechanism and more map gimmicks like in Super Mario Galaxy". The feeling
 is wanted, never the names, shapes, tunes or characters: everything stays our own bar-and-fruit world.
 
-### Gravity roads (`Strand`)
+### Gravity roads (rides)
 
-`Kart.at` and `Kart.vel` stay in world space for everyone, so contact, wire and drawing keep working. New: `Kart.way: u8 = 0`. 0 is the land as before;
-1 and up is a strand, a road with an up of its own at every point: a loop, a corkscrew, a ceiling, a wall, a ring around a small planet.
-On a strand `drive` works in the strand's own coordinates (metres along, metres across, height over it), with the same speeds, drift, boosts and walls,
-and gives world space back. Yaw is measured from the strand's forward. Karts enter and leave a strand by driving over its ends, or by a launcher.
-Over the edge of a strand without a wall is a fall, and the kart comes back on it.
+`Kart.at` and `Kart.vel` stay in world space for everyone, so contact, wire and drawing keep working. `Kart.way: u8 = 0`: 0 is the land as before;
+from 1 on it is a strand or a flight, with an up of its own at every point: a loop, a corkscrew, a ceiling, a ring around a small planet.
+On a strand `drive` lays the kart out flat for one tick, with the same speeds, drift, boosts and walls, and gives world space back. There `yaw` is measured
+from the strand's own forward, so never use `heading(k.yaw)` for drawing: use `Kart.stand`. Over the edge of a strand without a wall is a fall, and the
+kart comes back on it.
 
-    pub struct Turn { at: Vec3, up: Vec3, half: f32, surface: Surface }          // a knot of a strand
-    pub struct Strand { from: Join, to: Join, knots: Vec<Turn>, wall: Wall, boosts, boxes, planet: Option<Planet> }
-    pub struct Planet { at: Vec3, radius: f32, model: u16 }                      // models 200 and up
-    pub fn Course.strands(c) -> u64;   Course.strand_spots(c, i) -> [Spot]       // Spot.up may point anywhere
-    pub fn Kart.stand(k: Kart, c: Course) -> (Vec3 ahead, Vec3 up)               // for bodies, camera, particles and sound, on land too
+A course author writes a `Ride`: it takes the main road's place from `from_s` to `to_s`, as a list of moves (go, curl, bend, roll, corkscrew, around or inside a
+planet, fly, land). `Course.build` cuts it into ways: strands (to drive on) and flights (launches). The covered piece of `Course.spots` has the surface `.Void`,
+which nobody draws. Everything that asks by metres along the lap (`Course.spot`, `line`, `bend`, `box_at`, `grid`) gives the ride's place where there is one.
+
+    pub fn Course.ways(c) -> u64;  Course.way_spots(c, way) -> [Spot]        // way from 1; a metre apart; Spot.up may point anywhere
+    pub fn Course.is_flight(c, way) -> bool                                  // no road to draw: the launcher at its first spot, a dotted path at most
+    pub fn Course.way_boosts(c) -> [(u8, Strip)]                             // `s` in metres along the way
+    pub fn Course.planets(c) -> [Planet { at, radius, model, up }]           // models 200 and up, made for a radius of 10 m; `up` is the axis across the road
+    pub fn Kart.stand(k, c) -> (Vec3 ahead, Vec3 up);  Flying.stand(f, c)    // for bodies, camera, particles and sound, on land too
+    pub fn Course.way_at(c, s) -> (u8, f32);  on_way(c, way, u) -> Spot;  lap_at(c, way, u) -> f32;  further(c, s, metres) -> f32
 
 ### Launchers, fields and movers
 
-    Launcher    drive in and be fired along a curve through space to a strand or a road. The driver can lean, and do tricks for a boost.
-    Field       a ball or a box in space: low gravity, a pull towards its middle (a well to swing around), or wind.
-    Mover       something whose place is a pure function of the tick: tiles that flip or vanish on a beat, rolling things, lifts, geysers, waves.
-    pub fn Course.mover_at(c, i, tick: u32) -> MoverPose                         // the same on server and phone, so nothing about them is sent
+    Launcher    a flight. It takes the whole width of the road, so nobody misses it. The path is fixed and always lands where it should; the wheel moves the
+                kart to one side of it, and pressing drift in the air is a trick, for a longer boost on landing. Whoever would land on another kart moves over.
+    Field       a ball in space: `.Light` gravity, a `.Well` that pulls towards its middle, `.Wind`.                Course.fields(c)
+    Mover       its place is a pure function of the tick, so nothing about it is sent.                              Course.movers(c)
+                `.Tile` road that is there for part of every beat, `.Roller`, `.Tide` water over a piece of road, `.Geyser`.
+    pub fn Course.mover_at(c, i, tick: u32) -> MoverPose { at, ahead, up, on, turn }     // the same on server and phone. `on` 0 is gone, below 1 warns
 
-`drive` gets the tick: `drive(c, mut k, want, tick, mut out)`.
+`drive` gets the tick: `drive(c, mut k, want, tick, mut out)`. New happenings: `Hop` (the drift button) and `Trick`. `WIRE_VERSION` is 3: a kart has up.y, way and
+hop at its end (37 bytes), and a flying thing has its way at its end (11 bytes).
 
 Each of the four maps gets at least two signature gimmicks that fit it, on the main lap where everybody meets them, and there is a fifth map, Orbita: a
 chain of small planets in space, almost all strands and launchers. Lap time stays 60 to 90 s.

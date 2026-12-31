@@ -84,7 +84,7 @@ pub fn World.step(mut w: World, c: Course, wants: [Controls], mut out: Vec<(u8, 
         let mine = std.mem.take(mut w.heard)
         mine.clear()
         let from = w.karts[i].at
-        drive(c, mut w.karts[i], want, mut mine)
+        drive(c, mut w.karts[i], want, w.tick, mut mine)
         for h in mine {
             // Laps after the finish don't count.
             if w.done[i] != 0 && h is .Lap(_) { continue }
@@ -124,7 +124,7 @@ fn World.pace(mut w: World) {
 fn World.free_stuck(mut w: World, i: u64, want: Controls, from: math.Vec3) {
     let k = w.karts[i]
     // Where it really got to counts, not how fast it would like to go.
-    let slow = flat_gap(k.at, from) < 5.0 * DT
+    let slow = k.at.distance(from) < 5.0 * DT
     if slow && want.gas.to_i32() * want.gas.to_i32() > 900 && k.spin <= 0.0 && k.respawn <= 0.0 { w.racers[i].still += DT } else { w.racers[i].still = std.f32.max(w.racers[i].still - DT * 0.5, 0.0) }
     w.racers[i].back = std.f32.max(w.racers[i].back - DT, 0.0)
     if w.racers[i].still == 0.0 { w.racers[i].tried = false }
@@ -142,6 +142,7 @@ fn World.free_stuck(mut w: World, i: u64, want: Controls, from: math.Vec3) {
 fn World.find_room(mut w: World, c: Course, i: u64) {
     let k = w.karts[i]
     if !k.placed() { return }
+    if k.way > 0 { return w.find_room_on_way(c, i) }
     let right = math.Vec3.new(std.f32.cos(k.yaw), 0.0, -std.f32.sin(k.yaw))
     let behind = heading(k.yaw).scale(-3.2)
     for n in 0..20 {
@@ -157,6 +158,31 @@ fn World.find_room(mut w: World, c: Course, i: u64) {
         }
         if free {
             w.karts[i].at = math.Vec3.new(me.at.x, std.f32.max(p.y, me.at.y), me.at.z)
+            return
+        }
+    }
+}
+
+fn World.find_room_on_way(mut w: World, c: Course, i: u64) {
+    let k = w.karts[i]
+    let h = c.locate(k.way, k.at, c.along(k.way, k.s))
+    let mine = Flat.of(h.spot)
+    for n in 0..20 {
+        let lane = [0.0f32, 2.4, -2.4, 4.8, -4.8][n % 5]
+        let u = h.u + (n / 5).to_f32() * 3.2
+        if n != 0 && (lane.abs() > h.spot.half - 1.4 || u > c.lanes[k.way.to_u64() - 1].long - 2.0) { continue }
+        let spot = c.on_way(k.way, u)
+        let me = Kart { at: spot.at.add(spot.right.scale(if n == 0 { h.x } else { lane })).add(spot.up.scale(h.h)), ..k }
+        let free = true
+        for j in 0..w.karts.len() {
+            let o = w.karts[j]
+            if j == i || o.respawn > 0.0 && !(o.placed() && j < i) || o.at.distance(me.at) > 6.0 { continue }
+            let p = pair(me, o, mine, c.flat_at(o))
+            if (p.a.at.y - p.b.at.y).abs() < 2.5 && touch(p.a, p.b).deep > -0.1 { free = false }
+        }
+        if free {
+            w.karts[i].at = me.at
+            w.karts[i].s = c.lap_at(k.way, u)
             return
         }
     }

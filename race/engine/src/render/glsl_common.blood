@@ -18,6 +18,10 @@ layout(std140) uniform Shot {
   vec4 uWater;      // colour. w: 1 when there is water
   vec4 uTexel;      // metres per shadow texel for each map. w: 1 / shadow map size
   vec4 uLamp;       // colour of the lamps' light, black by day. w: how much the water glows by itself
+  vec4 uSpace;      // 1 out in space, how many bulbs, wells and planets
+  vec4 uBulb[4];    // place. w: 1 / reach squared
+  vec4 uBulbColor[4];
+  vec4 uBall[6];    // planets that stand in the sun's way. w: radius
 };
 """
 
@@ -41,9 +45,37 @@ uniform sampler2D uFacts;   // land: normal x and z, sunlight past the hills, op
 
 uniform sampler2D uLamps;   // land: how much light the lamps throw here
 
+#ifndef HAS_HEIGHT
+#define HAS_HEIGHT
+uniform highp sampler2D uHeight;
+#endif
+
 vec2 landUv(vec2 xz) { return xz / uLand.x + .5; }
+// Metres over the land, roughly.
+float overLand(vec3 p) { return p.y - texelFetch(uHeight, ivec2(clamp(landUv(p.xz), 0., 1.) * uLand.z), 0).r; }
+// 0 where a hill or a planet keeps the sun away. What flies high above the land is out of its shade.
+float hillSun(vec3 p) {
+  float s = mix(texture(uFacts, landUv(p.xz)).b, 1., smoothstep(10., 45., overLand(p)));
+  for (int i = 0; i < int(uSpace.w); i++) {
+    vec3 d = uBall[i].xyz - p; float R = uBall[i].w, b = dot(d, uSunDir.xyz), q = dot(d, d);
+    // behind a planet, or inside a hollow one
+    if (b > -.12 * R || q < R * R * .8) s *= smoothstep(R * .94, R * 1.04 + max(b, 0.) * .02, sqrt(max(q - b * b, 0.)));
+  }
+  return s;
+}
 // Light that comes from lamps around `p`, for a surface that looks along `n`.
-vec3 lamps(vec3 p, vec3 n) { return uLamp.rgb * texture(uLamps, landUv(p.xz)).r * (.62 + .38 * n.y); }
+vec3 lamps(vec3 p, vec3 n) {
+  if (uLamp.r < .01) return vec3(0.);
+  return uLamp.rgb * texture(uLamps, landUv(p.xz)).r * (.62 + .38 * n.y) * (1. - smoothstep(6., 14., overLand(p)));
+}
+vec3 bulbs(vec3 p, vec3 n) {
+  vec3 sum = vec3(0.);
+  for (int i = 0; i < int(uSpace.y); i++) {
+    vec3 d = uBulb[i].xyz - p; float q = dot(d, d) * uBulb[i].w;
+    if (q < 1.) sum += uBulbColor[i].rgb * (1. - q) * (1. - q) / (1. + 9. * q) * max(dot(n, d) * inversesqrt(max(dot(d, d), 1e-4)) * .75 + .25, 0.);
+  }
+  return sum;
+}
 
 float shadowIn(int i, vec3 p, vec3 n, float bend) {
   vec3 at = p + n * uTexel[i] * (1.2 + 2.2 * bend) + uSunDir.xyz * uTexel[i] * .7;
@@ -120,7 +152,7 @@ vec3 lit(Stuff s, vec3 p, vec3 n, float sun, float leaf) {
   vec2 ab = vec2(-1.04, 1.04) * a4 + q.zw;
   vec3 up = textureLod(uIrr, n, 0.).rgb;
   float horizon = clamp(1. + 1.4 * r.y, 0., 1.);
-  c += dif * (up * s.ao + lamps(p, n));
+  c += dif * (up * s.ao + lamps(p, n) + bulbs(p, n));
   c += (f0 * ab.x + ab.y) * textureLod(uEnv, r, s.rough * 5.).rgb * s.ao * horizon * mix(.55, 1., sun);
   return c + s.glow;
 }

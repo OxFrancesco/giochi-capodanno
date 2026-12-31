@@ -25,10 +25,14 @@ pub fn Game.begin(mut g: Game, to_go: f32) {
     g.go(.Race)
     g.racers.clear()
     g.karts.clear()
+    g.stands.clear()
+    g.poses.clear()
     g.was.clear()
     for p in g.players {
         g.racers.push(Racer { look: p.look })
         g.karts.push(NOBODY)
+        g.stands.push(Stand {})
+        g.poses.push(engine.KartPose { at: math.Vec3.ZERO, yaw: 0.0 })
         g.was.push(NOBODY)
     }
     g.wants = Vec.filled(g.players.len(), rules.Controls {})
@@ -52,6 +56,7 @@ pub fn Game.leave_race(mut g: Game) {
     g.world.clear()
     g.crowd.clear()
     g.sparks.clear()
+    g.skids.clear()
     g.input.racing(false)
     g.paused = false
     g.ui.sound.reset()
@@ -62,10 +67,7 @@ pub fn Game.leave_race(mut g: Game) {
 /// What the driver asks for, or the computer in a demonstration.
 priv fn Game.wanted(g: Game) -> rules.Controls {
     if g.demo {
-        let k = g.karts[g.me]
-        let to = g.stage[0].course.spot(k.s + 9.0 + k.vel.length() * 0.35).at.sub(k.at)
-        let off = wrap(yaw_of(to) - k.yaw)
-        return rules.Controls { gas: 127, steer: engine.Drive.wire(-off * 2.2), item: std.f32.fract(g.f.time * 0.4) < 0.1 }
+        return pilot(g.stage[0].course, g.karts[g.me], g.stands[g.me], std.f32.fract(g.f.time * 0.4) < 0.1)
     }
     let d = g.input.drive()
     rules.Controls { steer: engine.Drive.wire(d.steer), gas: engine.Drive.wire(d.gas), drift: d.drift, item: d.item, back: d.back }
@@ -103,7 +105,7 @@ pub fn Game.race(mut g: Game, passed: f32) needs { engine.Host } {
 priv fn Game.count_down(mut g: Game, counting: bool) {
     if g.phase is .Tour && g.to_go <= LIGHTS + 0.4 {
         g.phase = .Lights
-        g.eye.settle(g.karts[g.me])
+        g.eye.settle(g.karts[g.me].at, g.stands[g.me])
         g.eye.cut(.Chase, 1.1)
         g.input.racing(true)
     }
@@ -173,7 +175,10 @@ priv fn Game.look_alone(mut g: Game, driving: bool, part: f32) {
     let start = g.world[0].tick == 0
     if start { g.world[0].start(g.stage[0].course) }
     for i in 0..g.karts.len() {
-        g.karts[i] = if start { g.world[0].karts[i] } else { between(g.was[i], g.world[0].karts[i], if driving { part } else { 1.0 }) }
+        let now = g.world[0].karts[i]
+        let on = stand_of(g.stage[0].course, now)
+        g.stands[i] = if start || !driving { on } else { stand_of(g.stage[0].course, g.was[i]).toward(on, part) }
+        g.karts[i] = if start { now } else { between(g.was[i], g.world[0].karts[i], if driving { part } else { 1.0 }) }
     }
     g.boxes = g.world[0].boxes
 }
@@ -183,7 +188,9 @@ priv fn Game.look_room(mut g: Game, part: f32, ticks: u64) needs { engine.Host }
     g.tell_heard()
     g.crowd.look(g.stage[0].course, part, g.dt)
     for i in 0..g.karts.len() {
-        g.karts[i] = if i < g.crowd.shown.len() { g.crowd.shown[i] } else { g.stage[0].course.grid(i) }
+        let there = i < g.crowd.shown.len()
+        g.karts[i] = if there { g.crowd.shown[i] } else { g.stage[0].course.grid(i) }
+        g.stands[i] = if there { g.crowd.stands[i] } else { stand_of(g.stage[0].course, g.karts[i]) }
     }
 }
 
@@ -192,26 +199,42 @@ pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
     if i >= g.racers.len() { return }
     let k = g.karts[i]
     let own = i == g.me && !(g.phase is .Done)
-    if k.at.distance_sq(g.eye.at) < 14400.0 { show(mut g.sparks, k, h) }
+    if k.at.distance_sq(g.eye.at) < 14400.0 { show(mut g.sparks, k, g.poses[i], h) }
     let ear = g.ear()
     let heard = if own { engine.Heard {} } else { ear.hear(k.at, k.vel) }
     match h {
         .Jumped => if own { g.ui.sound.cue(.Jump) }
+        .Hop | .Trick => ()
         .Landed => {
             g.ui.sound.cue_heard(.Land, heard)
             if own { g.eye.bump(0.35); g.ui.buzz = 18 }
         }
-        .Slid => ()
-        .Charged { level } => {
-            if own { g.ui.sound.cue(engine.Cue.charged(level)); g.ui.buzz = 10 + level.to_u32() * 5 }
+        .Slid => {
+            g.ui.sound.cue_heard(.Squeal, heard)
+            if own { g.ui.buzz = 12 }
         }
-        .Burst { .. } => {
-            g.ui.sound.cue_heard(.Boost, heard)
-            if own { g.ui.buzz = 35 }
+        .Charged { level } => {
+            // Seen on every kart, heard and felt on your own.
+            g.racers[i].body.flash = 1.0
+            if own {
+                g.ui.sound.cue(engine.Cue.charged(level))
+                g.ui.buzz = 14 + level.to_u32() * 8
+                g.hud.charge_pop = 1.0
+            }
+        }
+        .Burst { level } => {
+            g.ui.sound.cue_heard(engine.Cue.burst(level), heard)
+            g.racers[i].body.boosted(level.to_f32())
+            if own {
+                g.ui.buzz = 30 + level.to_u32() * 12
+                g.eye.push(level.to_f32())
+                g.drifts = true
+            }
         }
         .Pad => {
             g.ui.sound.cue_heard(.Pad, heard)
-            if own { g.ui.buzz = 35 }
+            g.racers[i].body.boosted(2.0)
+            if own { g.ui.buzz = 35; g.eye.push(1.0) }
         }
         .Wall => {
             g.ui.sound.cue_heard(.Wall, heard)
@@ -240,7 +263,7 @@ pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
             g.ui.sound.cue_heard(.Splash, heard)
             if own { g.ui.buzz = 60 }
         }
-        .Respawned => if own { g.ui.sound.cue(.Respawn); g.eye.settle(k) }
+        .Respawned => if own { g.ui.sound.cue(.Respawn); g.eye.settle(k.at, g.stands[i]) }
         .Lap { n } => {
             if own && n > 0 && n.to_i32() < g.settings.laps.to_i32() {
                 let last = n.to_i32() == g.settings.laps.to_i32() - 1
@@ -276,7 +299,7 @@ pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
 
 pub fn Game.ear(g: Game) -> engine.Ear {
     let go = g.eye.look.sub(g.eye.at)
-    engine.Ear { at: g.eye.at, right: go.cross(math.Vec3.Y).normalize_or_zero(), vel: g.karts[g.me].vel }
+    engine.Ear { at: g.eye.at, right: go.cross(g.eye.up).normalize_or_zero(), vel: g.karts[g.me].vel }
 }
 
 /// How far around everyone is, and who is ahead of whom.
@@ -300,8 +323,9 @@ priv fn Game.measure(mut g: Game) {
     }
     // Against the road for a second: say so.
     let k = g.karts[g.me]
-    let along = ahead(k.yaw).dot(g.stage[0].course.spot(k.s).ahead)
-    let wrong = g.phase is .Drive && along < -0.35 && k.vel.dot(ahead(k.yaw)) > 3.0 && k.spin <= 0.0
+    let on = g.stands[g.me]
+    let along = on.ahead.dot(g.stage[0].course.spot(k.s).ahead)
+    let wrong = g.phase is .Drive && along < -0.35 && k.vel.dot(on.ahead) > 3.0 && k.spin <= 0.0
     g.hud.wrong = if wrong { g.hud.wrong + g.dt } else { 0.0 }
 }
 
@@ -331,21 +355,22 @@ priv fn Game.dress(mut g: Game, want: rules.Controls) {
         let steer = if i == g.me { want.steer.to_f32() / 127.0 } else { std.f32.clamp(-k.yaw_rate * 0.5, -1.0, 1.0) }
         let r = g.racers[i]
         r.level = if k.drift_side == 0 { 0 } else { rules.charge_level(k.drift_charge) }
-        r.body.step(k, steer, dt)
+        let on = g.stands[i]
+        r.body.step(k, on, steer, dt)
         let rival: Option<math.Vec3> = .None
         let best: f32 = 100.0
         for j in 0..g.karts.len() {
             let gap = g.karts[j].at.distance_sq(k.at)
             if j != i && gap < best { best = gap; rival = .Some(g.karts[j].at) }
         }
-        r.body.watch(k, rival, dt)
+        r.body.watch(k, on, rival, dt)
+        let pose = r.body.pose(k, on, r.look)
         let near = k.at.distance_sq(g.eye.at)
         if near < 10000.0 {
             r.under = g.stage[0].course.ground(k.at).surface
-            trail(mut g.sparks, mut r.body, k, r.level, r.under, dt)
+            trail(mut g.sparks, mut g.skids, mut r.body, i, k, pose, r.under, false, dt)
         }
         g.racers[i] = r
-        let pose = r.body.pose(k, r.look)
         // A rival right in front of the camera would hide the road.
         if i != g.me && g.phase is .Drive {
             let on = g.blocks(k, r.glass_on)
@@ -354,11 +379,12 @@ priv fn Game.dress(mut g: Game, want: rules.Controls) {
         } else { r.glass = 0.0 }
         g.racers[i] = r
         pose.fade = std.f32.max(pose.fade, r.glass * r.glass * (3.0 - 2.0 * r.glass) * 0.85)
+        g.poses[i] = pose
         g.r.kart(mut g.f, pose)
         if k.shield > 0.0 {
             // It blinks when it is about to go.
             let thin = if k.shield < 1.5 && std.f32.fract(k.shield * 5.0) < 0.4 { 0.7 } else { 0.0 }
-            let one = engine.Instance.at(k.at, g.f.time * 0.8, 1.0)
+            let one = engine.Instance.standing(k.at, on.up, on.turned(g.f.time * 0.8).ahead, 1.0)
             one.extra.y = thin
             g.r.model(mut g.f, engine.SHIELD_MODEL, one)
         }
@@ -368,11 +394,11 @@ priv fn Game.dress(mut g: Game, want: rules.Controls) {
     if g.alone {
         if g.world.len() > 0 {
             g.stage[0].flying(g.r, mut g.f, g.world[0].flying)
-            g.hud.behind = danger(g.world[0].flying, k)
+            g.hud.behind = danger(g.world[0].flying, k, g.stands[g.me])
         }
     } else {
         g.stage[0].flying(g.r, mut g.f, g.crowd.flying)
-        g.hud.behind = danger(g.crowd.flying, k)
+        g.hud.behind = danger(g.crowd.flying, k, g.stands[g.me])
     }
     // Something is coming from behind: a sound that gets faster as it gets closer.
     g.hud.beep -= dt
@@ -387,17 +413,19 @@ priv fn Game.aim(mut g: Game) {
     match g.phase {
         .Tour => {
             let whole = if g.alone { TOUR } else { std.f32.max(g.eye.time + g.to_go - LIGHTS, 0.5) }
-            g.eye.tour(g.stage[0].course, g.eye.time / whole, g.dt)
+            g.eye.tour(g.stage[0].course, g.stage[0].stops, g.eye.time / whole, g.dt)
         }
         .Lights | .Drive => {
-            if !(g.eye.shot is .Chase) { g.eye.settle(k); g.eye.cut(.Chase, 0.0); g.input.racing(true) }
+            if !(g.eye.shot is .Chase) { g.eye.settle(k.at, g.stands[g.me]); g.eye.cut(.Chase, 0.0); g.input.racing(true) }
             let back = !g.demo && (g.input.drive().back || g.input.pads().behind)
-            g.eye.chase(g.stage[0].course, k, back, g.dt)
-            g.f.speed = clamp01((k.vel.length() - 28.0) / 16.0) * 0.6 + (if k.boost > 0.0 { 0.4 } else { 0.0 })
+            let fire = g.racers[g.me].body.fire
+            g.eye.chase(g.stage[0].course, chased(g.stage[0].course, k, g.stands[g.me], fire), back, g.dt)
+            g.f.speed = clamp01((k.vel.length() - 28.0) / 16.0) * 0.6 + clamp01(fire) * 0.4
+            g.f.rush = clamp01(fire * 0.4)
         }
         .Done => {
             g.over += g.dt
-            g.eye.finish(g.stage[0].course, k, g.dt)
+            g.eye.finish(g.stage[0].course, k.at, g.stands[g.me], false, g.dt)
         }
     }
 }
@@ -423,11 +451,11 @@ priv fn Game.hear(mut g: Game, want: rules.Controls) {
         g.ui.sound.kart(slot.to_u8(), engine.Hum {
             speed: speed / 30.0
             gas: if slot == 0 { std.f32.max(want.gas.to_f32() / 127.0, 0.0) } else { 0.8 }
-            boost: if k.boost > 0.0 { 1.0 } else { 0.0 }
+            boost: clamp01(r.body.fire / 2.0)
             skid: if k.drift_side != 0 { clamp01(speed / 20.0) } else { clamp01(k.yaw_rate.abs() * speed * 0.012 - 0.3) }
-            charge: if k.drift_side != 0 { charge_sound(k.drift_charge) } else { 0.0 }
+            charge: if k.drift_side != 0 { std.f32.max(charge_of(k.drift_charge), 0.05) } else { 0.0 }
             air: !k.grounded
-            rough: if r.under is .Grass | .Sand | .Snow | .Dirt { 1.0 } else { 0.0 }
+            ground: match r.under { .Dirt => .Dirt, .Grass => .Grass, .Sand => .Sand, .Snow => .Snow, .Ice => .Ice, _ => .Road }
             motor: kart_of(r.look)
             heard: if slot == 0 { engine.Heard { gain: 0.8 } } else { ear.hear(k.at, k.vel) }
         })
@@ -435,21 +463,47 @@ priv fn Game.hear(mut g: Game, want: rules.Controls) {
 }
 
 /// Metres to the nearest seeker or storm that comes from behind, 0 for none.
-priv fn danger(flying: [rules.Flying], k: rules.Kart) -> f32 {
+priv fn danger(flying: [rules.Flying], k: rules.Kart, on: Stand) -> f32 {
     let best: f32 = 0.0
     for x in flying {
         if !(x.item is .Seeker | .Storm) { continue }
         let to = k.at.sub(x.at)
         let far = to.length()
-        if far > 55.0 || far < 0.5 || to.dot(ahead(k.yaw)) < far * 0.4 || to.dot(ahead(x.yaw)) < far * 0.4 { continue }
+        if far > 55.0 || far < 0.5 || to.dot(on.ahead) < far * 0.4 { continue }
         if best == 0.0 || far < best { best = far }
     }
     best
 }
 
-/// Seconds of drift as the mixer counts them: 1.0, 2.0 and 3.0 where each level is reached.
-pub fn charge_sound(c: f32) -> f32 {
-    if c < rules.CHARGE_1 { return std.f32.max(c / rules.CHARGE_1, 0.05) }
-    if c < rules.CHARGE_2 { return 1.0 + (c - rules.CHARGE_1) / (rules.CHARGE_2 - rules.CHARGE_1) }
-    2.0 + clamp01((c - rules.CHARGE_2) / (rules.CHARGE_3 - rules.CHARGE_2))
+/// Drives like somebody who has done it often: along the good line, and drifting through every bend that is worth it.
+priv fn pilot(c: rules.Course, k: rules.Kart, on: Stand, item: bool) -> rules.Controls {
+    let v = k.vel.length()
+    let far = 9.0 + v * 0.35
+    let spot = c.spot(k.s + far)
+    let to = spot.at.add(spot.right.scale(c.line(k.s + far))).sub(k.at)
+    let going = if v > 6.0 { on.bearing(k.vel) } else { 0.0 }
+    let off = wrap(on.bearing(to) - going * 0.5)
+    let steer = std.f32.clamp(-off * 2.4, -1.0, 1.0)
+    let bend = (c.bend(k.s + 10.0) + c.bend(k.s + 20.0) + c.bend(k.s + 32.0)) / 3.0
+    let drift = false
+    if k.drift_side != 0 {
+        // Bends to the left are positive, a drift to the left is -1. It lets go when the bend ends or the best level is there.
+        let side = k.drift_side.to_f32()
+        let level = rules.charge_level(k.drift_charge)
+        drift = level < 3 && (-bend * side > 0.004 || level == 0 && steer * side > 0.0) && off * side < 0.25
+        // Holding it: tighter or wider, as the way asks.
+        let edge = c.ground(k.at)
+        let over = edge.x * -side - (c.spot(k.s).half - 3.4)
+        // Close to the outer wall it turns in as far as it can.
+        steer = std.f32.clamp(side * (0.1 + clamp01(over * 0.5)) - off * 2.0, -1.0, 1.0)
+    } else if v > 18.0 && k.grounded && bend.abs() > 0.011 {
+        drift = true
+        steer = if bend > 0.0 { -1.0 } else { 1.0 }
+    }
+    rules.Controls { gas: 127, steer: engine.Drive.wire(steer), drift, item }
+}
+
+/// What the camera wants to know about a kart.
+priv fn chased(c: rules.Course, k: rules.Kart, on: Stand, fire: f32) -> Chased {
+    Chased { at: k.at, vel: k.vel, stand: on, turning: k.yaw_rate, grounded: k.grounded, drift: k.drift_side, boost: fire, spinning: k.spin > 0.0 }
 }

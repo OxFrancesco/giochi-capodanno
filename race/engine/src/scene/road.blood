@@ -201,13 +201,13 @@ priv fn spot_along(spots: [RoadSpot], s: f32) -> RoadSpot {
 /// A strip that lies on the road, a hand above it. uv: -1 to 1 across, metres along.
 priv fn strip_mesh(spots: [RoadSpot], s: f32, x: f32, half_wide: f32, long: f32) -> MeshData {
     let m = MeshData.new()
-    let steps = std.f32.ceil(long / 1.5).to_u32()
+    let steps = std.f32.ceil(long).to_u32()
     let p = Paint { color: 0xffff_ffff, mat: 0 }
     for i in 0..steps + 1 {
         let y = long * i.to_f32() / steps.to_f32()
         let at = spot_along(spots, s + y)
-        let _ = m.corner(spot_at(at, x - half_wide, 0.035), at.up, math.Vec2.new(-1.0, y), p)
-        let _ = m.corner(spot_at(at, x + half_wide, 0.035), at.up, math.Vec2.new(1.0, y), p)
+        let _ = m.corner(spot_at(at, x - half_wide, 0.05), at.up, math.Vec2.new(-1.0, y), p)
+        let _ = m.corner(spot_at(at, x + half_wide, 0.05), at.up, math.Vec2.new(1.0, y), p)
         if i > 0 {
             let a = i * 2 - 2
             m.tri(a, a + 1, a + 3)

@@ -1,4 +1,7 @@
 /// Where the picture is taken from: behind the kart, over the course before the lights, and around the winner after the line.
+///
+/// The chase camera has an up of its own. It follows the kart's up and never jumps to it: through a loop it comes a little late,
+/// so the road ahead comes into the picture before the kart is on it.
 namespace client
 
 @derive(Copy, Eq)
@@ -9,25 +12,54 @@ const BACK: f32 = 5.0
 const ABOVE: f32 = 2.15
 const AHEAD: f32 = 5.0
 const FOV: f32 = 1.12
+/// The fastest the camera's head may turn, in radians a second.
+const ROLL_MOST: f32 = 3.6
+
+/// What the chase camera needs to know about the kart this frame.
+@derive(Copy)
+pub struct Chased {
+    pub at: math.Vec3
+    pub vel: math.Vec3
+    pub stand: Stand
+    pub turning: f32 = 0.0
+    pub grounded: bool = true
+    pub drift: i8 = 0
+    /// Strength of the boost, 0 to 3.
+    pub boost: f32 = 0.0
+    pub spinning: bool = false
+    /// On a strand or in space: up is not the sky.
+    pub free: bool = false
+    /// In the air from a launcher.
+    pub flying: bool = false
+    /// Where the road will be, and how much to look at it, 0 to 1.
+    pub next: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub next_up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub mind: f32 = 0.0
+}
 
 pub struct Eye {
     pub at: math.Vec3
     pub look: math.Vec3
+    pub up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
     pub fov: f32 = FOV
     pub shot: Shot = .Stand
     /// Seconds into this shot.
     pub time: f32 = 0.0
-    /// Which way it looks along the ground. It follows the kart a little late.
-    yaw: f32 = 0.0
-    high: Spring = Spring {}
+    /// The stand of the chase camera: which way it looks along the ground, and its head.
+    pub stand: Stand = Stand {}
+    /// Metres the kart is below where the camera thinks it is, along the camera's up. Smooths bumps and landings.
+    sag: Spring = Spring {}
+    was: math.Vec3 = math.Vec3.ZERO
     far: Spring = Spring { x: BACK }
     wide: Spring = Spring { x: FOV }
     side: Spring = Spring {}
     lean: Spring = Spring {}
+    kick: Spring = Spring {}
     shake: f32 = 0.0
     /// Where the last shot ended, and how much of it is still in the picture.
     from_at: math.Vec3 = math.Vec3.ZERO
     from_look: math.Vec3 = math.Vec3.ZERO
+    from_up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
     from_fov: f32 = FOV
     blend: f32 = 0.0
     blend_time: f32 = 1.0
@@ -39,6 +71,7 @@ pub fn Eye.new() -> Eye { Eye { at: math.Vec3.new(0.0, 10.0, 0.0), look: math.Ve
 pub fn Eye.cut(mut e: Eye, shot: Shot, seconds: f32) {
     e.from_at = e.at
     e.from_look = e.look
+    e.from_up = e.up
     e.from_fov = e.fov
     e.blend = if seconds > 0.0 { 1.0 } else { 0.0 }
     e.blend_time = std.f32.max(seconds, 0.01)
@@ -47,92 +80,103 @@ pub fn Eye.cut(mut e: Eye, shot: Shot, seconds: f32) {
 }
 
 /// Puts the chase camera where it would end up, so a race does not begin with it catching up.
-pub fn Eye.settle(mut e: Eye, k: rules.Kart) {
-    e.yaw = k.yaw
-    e.high = Spring { x: k.at.y }
+pub fn Eye.settle(mut e: Eye, at: math.Vec3, s: Stand) {
+    e.stand = s
+    e.was = at
+    e.sag = Spring {}
     e.far = Spring { x: BACK }
     e.wide = Spring { x: FOV }
     e.side = Spring {}
     e.lean = Spring {}
+    e.kick = Spring {}
     e.shake = 0.0
 }
 
 pub fn Eye.bump(mut e: Eye, much: f32) { e.shake = std.f32.min(std.f32.max(e.shake, much), 1.0) }
 
-pub fn Eye.chase(mut e: Eye, c: rules.Course, k: rules.Kart, back: bool, dt: f32) {
-    let flat = math.Vec3.new(k.vel.x, 0.0, k.vel.z)
-    let speed = flat.length()
-    // Between where the kart points and where it goes, so a drift shows the side of the kart.
-    let aim = k.yaw
-    if speed > 4.0 {
-        let gone = wrap(yaw_of(flat) - k.yaw)
-        if gone.abs() < 1.4 { aim = k.yaw + gone * 0.35 }
-    }
-    if k.spin <= 0.0 { e.yaw = turn(e.yaw, aim, 1.0 - std.f32.exp(-(5.0 + speed * 0.07) * dt)) }
-    let boosted = k.boost > 0.0
-    let fast = clamp01(speed / 42.0)
-    e.high.follow(k.at.y, if k.grounded { 13.0 } else { 7.0 }, dt)
-    // Never more than this far from the kart's height, or a long fall leaves the picture.
-    e.high.x = std.f32.clamp(e.high.x, k.at.y - 1.6, k.at.y + 2.4)
-    e.far.follow(BACK + fast * 0.7 + (if boosted { 0.9 } else { 0.0 }), 5.0, dt)
-    e.wide.follow(FOV + fast * 0.1 + (if boosted { 0.2 } else { 0.0 }), if boosted { 9.0 } else { 3.5 }, dt)
-    e.side.follow(k.drift_side.to_f32() * 0.75, 4.5, dt)
-    e.lean.follow(std.f32.clamp(k.yaw_rate * 0.018, -0.05, 0.05), 5.0, dt)
-    let yaw = if back { e.yaw + PI } else { e.yaw }
-    let go = ahead(yaw)
-    let right = math.Vec3.new(-go.z, 0.0, go.x)
-    let feet = math.Vec3.new(k.at.x, e.high.x, k.at.z)
-    let at = feet.add(go.scale(-e.far.x)).add(right.scale(-e.side.x))
-    at.y += ABOVE
-    let look = feet.add(go.scale(AHEAD)).add(right.scale(e.side.x * 0.3))
-    look.y += 0.9
-    e.show(clear_of(c, at, k.at), look, e.wide.x, dt)
-}
+/// A boost of `level` begins: the camera falls back and catches up again.
+pub fn Eye.push(mut e: Eye, level: f32) { e.kick.v += 5.0 + level * 3.5 }
 
-/// A flight over the course. `part` runs from 0 to 1 over the whole tour.
-pub fn Eye.tour(mut e: Eye, c: rules.Course, part: f32, dt: f32) {
-    let shots: f32 = 3.0
-    let p = std.f32.clamp(part, 0.0, 0.9999) * shots
-    let n = std.f32.floor(p)
-    let in_shot = p - n
-    let long = c.length()
-    // Three stretches spread over the lap, each flown along for 90 m.
-    let s = long * (0.18 + n * 0.29) + in_shot * 90.0
-    let here = c.spot(s)
-    let next = c.spot(s + 55.0)
-    let out = if n == 1.0 { -1.0 } else { 1.0 }
-    // Over the road, where no house can stand in front of the lens.
-    let at = here.at.add(here.right.scale(out * here.half * (0.75 - in_shot * 0.5)))
-    at.y += 7.5 - in_shot * 3.0
-    let look = next.at
-    look.y += 1.5
-    e.show(clear_of(c, at, here.at), look, 1.0, dt)
+pub fn Eye.chase(mut e: Eye, c: rules.Course, k: Chased, back: bool, dt: f32) {
+    // ---------- the head ----------
+    // On land the horizon is level, whatever the slope. On a strand it is the road's up, and a bit of the up that comes next.
+    let goal = if k.free { k.stand.up.lerp(k.next_up, 0.35 * k.mind).try_normalize() ?? k.stand.up } else { math.Vec3.Y }
+    let angle = std.f32.acos(std.f32.clamp(e.stand.up.dot(goal), -1.0, 1.0))
+    let step = std.f32.min(angle * (1.0 - std.f32.exp(-(if k.flying { 3.0 } else if k.free { 8.0 } else { 5.0 }) * dt)), ROLL_MOST * dt)
+    let up = turn_to(e.stand.up, goal, step, e.stand.right())
+    e.stand = Stand.made(carried(e.stand.ahead, e.stand.up, up), up)
+
+    // ---------- which way ----------
+    let flat = e.stand.flat(k.vel)
+    let speed = flat.length()
+    let nose = e.stand.bearing(k.stand.ahead)
+    let aim = nose
+    if speed > 4.0 {
+        // Between where the kart points and where it goes. In a drift all the way to where it goes: then the kart is seen from
+        // the side as far as it slides. Following the nose would hide the drift.
+        let gone = wrap(e.stand.bearing(flat) - nose)
+        if gone.abs() < 1.4 { aim = nose + gone * (if k.flying { 0.9 } else if k.drift != 0 { 0.96 } else { 0.35 }) }
+    }
+    let drift = k.drift.to_f32()
+    if !k.spinning {
+        let rate = 5.0 + speed * 0.07 + (if k.free { 2.5 } else { 0.0 })
+        e.stand = e.stand.turned(wrap(aim) * (1.0 - std.f32.exp(-rate * dt)))
+    }
+
+    // ---------- how far, how wide ----------
+    let fast = clamp01(speed / 42.0)
+    let boosted = clamp01(k.boost)
+    // The camera keeps its height while the kart goes over bumps. Measured along its own up, from where the kart was.
+    let rose = k.at.sub(e.was).dot(e.stand.up)
+    if rose.abs() > 6.0 { rose = 0.0; e.sag = Spring {} }
+    e.was = k.at
+    e.sag.follow(rose, if k.free { 16.0 } else if k.grounded { 13.0 } else { 7.0 }, dt)
+    // Never more than this far from the kart, or a long fall leaves the picture.
+    e.sag.x = std.f32.clamp(e.sag.x - rose, -1.6, 2.4)
+    e.kick.follow(0.0, 6.0, dt)
+    e.far.follow(BACK + fast * 0.7 + boosted * 0.6 + k.boost * 0.15 + (if k.flying { 2.6 } else { 0.0 }), 5.0, dt)
+    e.wide.follow(FOV + fast * 0.1 + boosted * 0.14 + k.boost * 0.035 + (if k.flying { 0.16 } else { 0.0 }), if boosted > 0.0 { 11.0 } else { 3.5 }, dt)
+    e.side.follow(drift * 0.8, 4.0, dt)
+    e.lean.follow(std.f32.clamp(k.turning * 0.018 - drift * 0.02, -0.06, 0.06), 5.0, dt)
+
+    // ---------- the picture ----------
+    // In a drift a little to the outside, looking a little into the bend. Small and slow: more of it makes people sick.
+    let s = if back { e.stand.turned(PI) } else { e.stand }
+    let right = s.right()
+    let feet = k.at.add(s.up.scale(e.sag.x))
+    let at = feet.sub(s.ahead.scale(e.far.x + e.kick.x * 0.5)).sub(right.scale(e.side.x)).add(s.up.scale(ABOVE + (if k.flying { 0.8 } else { 0.0 })))
+    let look = feet.add(s.ahead.scale(AHEAD)).add(right.scale(e.side.x * 0.8)).add(s.up.scale(0.9))
+    // Where the road goes next. In a loop that is above the kart, on a small planet it is below.
+    if k.mind > 0.0 && !back {
+        let there = k.next.add(k.next_up.scale(0.8))
+        look = look.lerp(at.add((there.sub(at).try_normalize() ?? s.ahead).scale(look.sub(at).length())), 0.4 * k.mind)
+    }
+    let clear = if k.free { out_of_strands(c, at, k.at, s.up) } else { clear_of(c, at, k.at) }
+    e.show(clear, look, s.up, e.wide.x, dt)
 }
 
 /// Around the kart that has finished.
-pub fn Eye.finish(mut e: Eye, c: rules.Course, k: rules.Kart, dt: f32) {
-    let yaw = k.yaw + PI * 0.82 + e.time * 0.22
-    let at = k.at.add(ahead(yaw).scale(-5.2))
-    at.y += 1.9
-    let look = k.at
-    look.y += 0.8
-    e.show(clear_of(c, at, k.at), look, 0.95, dt)
+pub fn Eye.finish(mut e: Eye, c: rules.Course, at: math.Vec3, s: Stand, free: bool, dt: f32) {
+    let around = s.turned(PI * 0.82 + e.time * 0.22)
+    let from = at.sub(around.ahead.scale(5.2)).add(s.up.scale(1.9))
+    e.show(if free { out_of_strands(c, from, at, s.up) } else { clear_of(c, from, at) }, at.add(s.up.scale(0.8)), s.up, 0.95, dt)
 }
 
 /// Still, in front of something: the menu's turntable and the lobby.
-pub fn Eye.stand(mut e: Eye, at: math.Vec3, look: math.Vec3, fov: f32, dt: f32) { e.show(at, look, fov, dt) }
+pub fn Eye.stand_at(mut e: Eye, at: math.Vec3, look: math.Vec3, up: math.Vec3, fov: f32, dt: f32) { e.show(at, look, up, fov, dt) }
 
-priv fn Eye.show(mut e: Eye, at: math.Vec3, look: math.Vec3, fov: f32, dt: f32) {
+pub fn Eye.show(mut e: Eye, at: math.Vec3, look: math.Vec3, up: math.Vec3, fov: f32, dt: f32) {
     e.time += dt
     e.blend = std.f32.max(e.blend - dt / e.blend_time, 0.0)
     let old = 1.0 - smooth(1.0 - e.blend)
     e.at = at.lerp(e.from_at, old)
     e.look = look.lerp(e.from_look, old)
+    e.up = up.lerp(e.from_up, old).try_normalize() ?? up
     e.fov = std.f32.lerp(fov, e.from_fov, old)
 }
 
 /// The same without shake and lean, for putting names over karts.
-pub fn Eye.still(e: Eye) -> engine.Camera { engine.Camera { at: e.at, look: e.look, fov: e.fov } }
+pub fn Eye.still(e: Eye) -> engine.Camera { engine.Camera { at: e.at, look: e.look, up: e.up, fov: e.fov } }
 
 /// The engine's camera, with the shake and the lean of this moment.
 pub fn Eye.camera(mut e: Eye, dt: f32) -> engine.Camera {
@@ -140,17 +184,16 @@ pub fn Eye.camera(mut e: Eye, dt: f32) -> engine.Camera {
     let much = e.shake * e.shake * 0.16
     let t = e.time * 38.0
     let push = math.Vec3.new(std.f32.sin(t * 1.1) * much, std.f32.sin(t * 1.7 + 1.0) * much, std.f32.sin(t * 1.3 + 2.0) * much)
-    let up = math.Vec3.Y
+    let up = e.up
     if e.shot is .Chase {
-        let go = e.look.sub(e.at)
-        let right = go.cross(up).normalize_or_zero()
+        let right = e.look.sub(e.at).cross(up).normalize_or_zero()
         up = up.add(right.scale(-e.lean.x)).normalize_or_zero()
     }
     engine.Camera { at: e.at.add(push), look: e.look.add(push.scale(0.4)), up, fov: e.fov }
 }
 
 /// `at`, lifted out of the ground, and out of any hill between it and the kart.
-priv fn clear_of(c: rules.Course, at: math.Vec3, kart: math.Vec3) -> math.Vec3 {
+pub fn clear_of(c: rules.Course, at: math.Vec3, kart: math.Vec3) -> math.Vec3 {
     let out = at
     let under = c.ground(at)
     if out.y < under.y + 0.9 { out.y = under.y + 0.9 }
@@ -163,3 +206,6 @@ priv fn clear_of(c: rules.Course, at: math.Vec3, kart: math.Vec3) -> math.Vec3 {
     }
     out
 }
+
+/// The same around strands and planets. Filled in with the rules' strands.
+priv fn out_of_strands(c: rules.Course, at: math.Vec3, kart: math.Vec3, up: math.Vec3) -> math.Vec3 { at }

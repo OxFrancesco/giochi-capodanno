@@ -17,6 +17,12 @@ pub struct Body {
     pub fall: f32 = 0.0
     pub speed: f32 = 0.0
     pub hurt: f32 = 0.0
+    /// How far the drawn kart is turned to the left of where the driving says, in a drift.
+    pub slide: Spring = Spring {}
+    /// The boost that runs, 1 to 3, how much of its fire is there, and a flash that fades.
+    pub power: f32 = 0.0
+    pub fire: f32 = 0.0
+    pub flash: f32 = 0.0
     /// Where the driver looks, in radians to the left, and how glad they are, 0 to 1.
     pub look: f32 = 0.0
     pub joy: f32 = 0.0
@@ -39,21 +45,30 @@ pub fn paint_linear(look: u8) -> math.Vec4 {
 
 priv fn linear(x: f32) -> f32 { std.f32.pow(x, 2.2) }
 
-pub fn Body.step(mut b: Body, k: rules.Kart, steer: f32, dt: f32) {
-    let go = ahead(k.yaw)
-    let speed = k.vel.dot(go)
-    b.steer = ease(b.steer, steer * 0.5, 14.0, dt)
+/// Radians between where a drifting kart points and where it goes that everybody can see. What the driving does not turn, the drawing adds.
+const SLIDE: f32 = 0.5
+
+/// `on` is how the kart stands. `steer` is -1 left to 1 right.
+pub fn Body.step(mut b: Body, k: rules.Kart, on: Stand, steer: f32, dt: f32) {
+    let speed = k.vel.dot(on.ahead)
+    let climb = k.vel.dot(on.up)
+    let side = k.drift_side.to_f32()
+    // In a drift the front wheels point against it, out of the bend, and the driver works with them.
+    b.steer = ease(b.steer, if side != 0.0 { -side * 0.42 + steer * 0.2 } else { steer * 0.5 }, 14.0, dt)
     b.roll = std.f32.rem_euclid(b.roll + speed * dt / 0.32, 2.0 * PI)
-    // The body goes to the outside of the turn, and further while drifting.
-    let out = std.f32.clamp(k.yaw_rate * 0.05, -0.12, 0.12) + k.drift_side.to_f32() * -0.07
-    b.lean.bounce(out, 13.0, 0.5, dt)
+    // In a bend the body goes to the outside. In a drift the whole kart lies into it.
+    b.lean.bounce(if side != 0.0 { side * 0.15 } else { std.f32.clamp(k.yaw_rate * 0.05, -0.12, 0.12) }, if side != 0.0 { 11.0 } else { 13.0 }, 0.5, dt)
+    let slip = if side != 0.0 && speed > 6.0 { on.bearing(k.vel) * side } else { 0.0 }
+    // `slip` is how far to the left it goes of where it points, times the side: positive in a real drift to the left (-1).
+    let missing = if side != 0.0 { std.f32.clamp(SLIDE - slip.abs(), 0.0, 0.42) } else { 0.0 }
+    b.slide.bounce(-side * missing, 12.0, 0.75, dt)
     let pushed = std.f32.clamp((speed - b.speed) / std.f32.max(dt, 0.001), -40.0, 40.0)
     b.speed = speed
-    let nose = pushed * 0.0022 + (if k.boost > 0.0 { 0.07 } else { 0.0 }) + (if k.grounded { 0.0 } else { std.f32.clamp(k.vel.y * 0.012, -0.2, 0.2) })
+    let nose = pushed * 0.0022 + (if k.boost > 0.0 { 0.07 } else { 0.0 }) + (if k.grounded { 0.0 } else { std.f32.clamp(climb * 0.012, -0.2, 0.2) })
     b.pitch.bounce(nose, 14.0, 0.55, dt)
     if k.grounded && !b.grounded { b.tall.v -= std.f32.clamp(-b.fall * 0.55, 1.2, 6.0) }
     if !k.grounded && b.grounded { b.tall.v += 1.6 }
-    if !k.grounded { b.fall = k.vel.y }
+    if !k.grounded { b.fall = climb }
     b.grounded = k.grounded
     b.tall.bounce(if k.grounded { 1.0 } else { 1.05 }, 19.0, 0.38, dt)
     b.tall.x = std.f32.clamp(b.tall.x, 0.6, 1.3)
@@ -66,7 +81,10 @@ pub fn Body.step(mut b: Body, k: rules.Kart, steer: f32, dt: f32) {
         b.spun = if left < 0.02 { 0.0 } else { b.spun + std.f32.min(dt * 12.0, left) }
         if b.spun > 200.0 { b.spun = std.f32.rem_euclid(b.spun, 2.0 * PI) }
     }
-    b.glow = ease(b.glow, if k.boost > 0.0 { 1.0 } else { 0.0 }, 8.0, dt)
+    if k.boost <= 0.0 { b.power = 0.0 } else if b.power == 0.0 { b.power = 1.0 }
+    b.fire = ease(b.fire, b.power * clamp01(k.boost * 5.0), 14.0, dt)
+    b.flash = std.f32.max(b.flash - dt * 5.0, 0.0)
+    b.glow = ease(b.glow, if k.boost > 0.0 { 0.7 } else { 0.0 }, 8.0, dt)
     b.hurt = std.f32.max(b.hurt - dt, 0.0)
     b.glad = std.f32.max(b.glad - dt, 0.0)
     b.joy = ease(b.joy, if b.glad > 0.0 && b.hurt <= 0.0 { 1.0 } else { 0.0 }, 12.0, dt)
@@ -78,24 +96,29 @@ pub fn Body.jolt(mut b: Body, much: f32) { b.hop.v += much }
 /// The driver is glad for `seconds`: a hit landed, a rival was passed, the race is won.
 pub fn Body.cheer(mut b: Body, seconds: f32) { b.glad = std.f32.max(b.glad, seconds) }
 
+/// A boost of this strength begins, 1 to 3.
+pub fn Body.boosted(mut b: Body, level: f32) { b.power = std.f32.max(b.power, level) }
+
 /// The driver turns the head to `at`, as far as a neck goes. Nothing worth a look, or a spinning kart: straight ahead.
-pub fn Body.watch(mut b: Body, k: rules.Kart, at: Option<math.Vec3>, dt: f32) {
+/// In a drift the driver looks into the bend.
+pub fn Body.watch(mut b: Body, k: rules.Kart, on: Stand, at: Option<math.Vec3>, dt: f32) {
     let to: f32 = 0.0
-    if k.spin <= 0.0 && at is .Some(p) {
-        let off = wrap(yaw_of(p.sub(k.at)) - k.yaw)
+    if k.drift_side != 0 {
+        to = k.drift_side.to_f32() * -0.6
+    } else if k.spin <= 0.0 && at is .Some(p) {
+        let off = on.bearing(p.sub(k.at))
         // Nobody looks at what is right behind them.
         if off.abs() < 2.3 { to = std.f32.clamp(off, -1.1, 1.1) }
     }
     b.look = ease(b.look, to, 7.0, dt)
 }
 
-pub fn Body.pose(b: Body, k: rules.Kart, look: u8) -> engine.KartPose {
-    let at = k.at
-    at.y += std.f32.max(b.hop.x, 0.0)
+pub fn Body.pose(b: Body, k: rules.Kart, on: Stand, look: u8) -> engine.KartPose {
     engine.KartPose {
-        at
-        yaw: k.yaw + b.spun
-        up: k.up
+        at: k.at.add(on.up.scale(std.f32.max(b.hop.x, 0.0)))
+        yaw: 0.0
+        ahead: on.turned(b.spun + b.slide.x).ahead
+        up: on.up
         kart: kart_of(look)
         driver: driver_of(look)
         color: paint_linear(look)
@@ -105,9 +128,18 @@ pub fn Body.pose(b: Body, k: rules.Kart, look: u8) -> engine.KartPose {
         pitch: b.pitch.x
         roll: b.roll
         tall: b.tall.x
-        glow: b.glow
+        glow: b.glow + b.flash
+        charge: if k.drift_side != 0 { charge_of(k.drift_charge) } else { 0.0 }
+        boost: b.fire
         look: b.look
         cheer: b.joy
         fade: if k.respawn > 0.0 { clamp01(k.respawn * 1.5) * 0.8 } else { 0.0 }
     }
+}
+
+/// 1.0, 2.0 and 3.0 where each level of a drift is reached, and everything between. For light, sound and the hud alike.
+pub fn charge_of(c: f32) -> f32 {
+    if c < rules.CHARGE_1 { return c / rules.CHARGE_1 }
+    if c < rules.CHARGE_2 { return 1.0 + (c - rules.CHARGE_1) / (rules.CHARGE_2 - rules.CHARGE_1) }
+    2.0 + clamp01((c - rules.CHARGE_2) / (rules.CHARGE_3 - rules.CHARGE_2))
 }

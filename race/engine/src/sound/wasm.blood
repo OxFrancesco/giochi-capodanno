@@ -8,6 +8,15 @@ pub fn Mixer.open(rate: f32) -> u64 {
 
 pub fn Mixer.tell(handle: u64, b: [u8]) { let _ = std.hot.try_with_box_mut<Mixer, bool>(handle) { m => m.command(b) } }
 
+/// `sounds.pack`, once.
+pub fn Mixer.load_into(handle: u64, b: [u8]) { let _ = std.hot.try_with_box_mut<Mixer, bool>(handle) { m => m.load(b) } }
+
+/// See `Mixer.music`.
+pub fn Mixer.music_into(handle: u64, song: u32, total: u32, piece: [f32]) { let _ = std.hot.try_with_box_mut<Mixer, ()>(handle) { m => m.music(song, total, piece) } }
+
+/// See `Mixer.wants`.
+pub fn Mixer.wants_of(handle: u64) -> i32 { std.hot.try_with_box<Mixer, i32>(handle) { m => m.wants() } ?? -1 }
+
 /// Interleaved stereo. Silence when the number is wrong.
 pub fn Mixer.fill(handle: u64, mut out: [f32]) {
     match move std.hot.try_box_take<Mixer>(handle) {

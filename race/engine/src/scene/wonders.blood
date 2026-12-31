@@ -1,0 +1,197 @@
+/// Launchers, tiles, geysers, flames and the other things made of light. Each adds itself to the frame, every frame.
+namespace engine
+
+/// Meshes and materials that these share, made once.
+@derive(Copy)
+pub struct Tools {
+    disc: MeshId = MeshId { n: 0 }
+    ball: MeshId = MeshId { n: 0 }
+    /// A ball seen from inside, for the air around a planet.
+    shell: MeshId = MeshId { n: 0 }
+    flame: MeshId = MeshId { n: 0 }
+    jet: MeshId = MeshId { n: 0 }
+    tile: MeshId = MeshId { n: 0 }
+    ring: MeshId = MeshId { n: 0 }
+    cup: MeshId = MeshId { n: 0 }
+    plain: MaterialId = MaterialId { n: 0 }
+    glow: MaterialId = MaterialId { n: 0 }
+    flames: MaterialId = MaterialId { n: 0 }
+    portal: MaterialId = MaterialId { n: 0 }
+    path: MaterialId = MaterialId { n: 0 }
+    air: MaterialId = MaterialId { n: 0 }
+    water: MaterialId = MaterialId { n: 0 }
+    tiles: MaterialId = MaterialId { n: 0 }
+}
+
+priv const LIGHT_ONLY: u32 = 10 // FLAG_BLEND and FLAG_NO_SHADOW
+
+priv fn make_tools(mut r: Renderer) -> Tools needs { Host } {
+    let white = Paint { color: 0xffff_ffff, mat: 0 }
+    let disc = MeshData.new()
+    disc.quad(math.Vec3.new(-1.0, 0.0, 1.0), math.Vec3.new(1.0, 0.0, 1.0), math.Vec3.new(1.0, 0.0, -1.0), math.Vec3.new(-1.0, 0.0, -1.0), white)
+    let ball = MeshData.new()
+    ball.ball(put(0.0, 0.0, 0.0), 1.0, 40, white)
+    let shell = MeshData.new()
+    shell.ball(put(0.0, 0.0, 0.0), 1.0, 40, white)
+    for i in 0..shell.index.len() / 3 {
+        let a = shell.index[i * 3]
+        shell.index[i * 3] = shell.index[i * 3 + 1]
+        shell.index[i * 3 + 1] = a
+    }
+    // flames point back, along +z, and are 1 long
+    let flame = MeshData.new()
+    let back = math.Transform.from_rotation_x(1.5707964)
+    flame.lathe(back, [math.Vec2.new(0.42, 0.0), math.Vec2.new(0.62, 0.10), math.Vec2.new(0.72, 0.26), math.Vec2.new(0.62, 0.48), math.Vec2.new(0.38, 0.74), math.Vec2.new(0.02, 1.0)], 14, white)
+    along_length(mut flame, 2)
+    let jet = MeshData.new()
+    jet.lathe(put(0.0, 0.0, 0.0), [math.Vec2.new(0.80, 0.0), math.Vec2.new(0.62, 0.10), math.Vec2.new(0.55, 0.40), math.Vec2.new(0.66, 0.72), math.Vec2.new(1.05, 0.92), math.Vec2.new(1.20, 1.0)], 20, white)
+    along_length(mut jet, 1)
+    let tile = MeshData.new()
+    tile.block(put(0.0, 0.0, 0.0), math.Vec3.ONE, 0.001, 1, white)
+    let ring = MeshData.new()
+    torus(mut ring, 1.0, 0.075, 40, 10, paint(0.80, 0.82, 0.88, 0.22, 0.85, 0.0))
+    for i in 0..12 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 0.5235988)
+        ring.block(math.Transform.from_rotation_y(i.to_f32() * 0.5235988).mul(put(0.0, 0.0, 1.0)), math.Vec3.new(0.10, 0.10, 0.10), 0.03, 1, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.16, 1.0) })
+        let _ = s + c
+    }
+    // the cup that the kart drives into
+    let cup = MeshData.new()
+    cup.lathe(put(0.0, 0.0, 0.0), [
+        math.Vec2.new(2.9, -0.35), math.Vec2.new(3.05, -0.10), math.Vec2.new(2.95, 0.10), math.Vec2.new(2.55, 0.16), math.Vec2.new(2.35, 0.05), math.Vec2.new(0.0, 0.03)
+    ], 40, paint(0.10, 0.11, 0.16, 0.35, 0.7, 0.0))
+    torus(mut cup, 2.62, 0.09, 48, 8, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.16, 1.0) })
+    for i in 0..3 {
+        let t = math.Transform.from_rotation_y(i.to_f32() * 2.0943952).mul(turned(0.0, 0.45, 2.75, -0.25, 0.0, 0.0))
+        cup.block(t, math.Vec3.new(0.30, 0.65, 0.16), 0.10, 2, paint(0.80, 0.82, 0.88, 0.25, 0.8, 0.0))
+        cup.block(t.mul(put(0.0, 0.05, -0.14)), math.Vec3.new(0.10, 0.45, 0.05), 0.03, 1, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.18, 1.0) })
+    }
+    Tools {
+        disc: r.mesh(disc), ball: r.mesh(ball), shell: r.mesh(shell), flame: r.mesh(flame), jet: r.mesh(jet), tile: r.mesh(tile), ring: r.mesh(ring), cup: r.mesh(cup)
+        plain: r.material(Material { roughness: 0.4 })
+        glow: r.material(Material { look: .Glow, flags: LIGHT_ONLY })
+        flames: r.material(Material { look: .Flame, flags: LIGHT_ONLY | FLAG_TWO_SIDED })
+        portal: r.material(Material { look: .Portal, flags: LIGHT_ONLY | FLAG_TWO_SIDED })
+        path: r.material(Material { look: .Path, flags: LIGHT_ONLY | FLAG_TWO_SIDED })
+        air: r.material(Material { look: .Air, flags: LIGHT_ONLY })
+        water: r.material(Material { look: .Jet, flags: LIGHT_ONLY | FLAG_TWO_SIDED })
+        tiles: r.material(Material { look: .Tile })
+    }
+}
+
+/// Lets uv.y run from 0 to 1 along an axis: 1 is y, 2 is z.
+priv fn along_length(mut m: MeshData, axis: u32) {
+    for i in 0..m.verts.len() { m.verts[i].uv.y = if axis == 1 { m.verts[i].pos.y } else { m.verts[i].pos.z } }
+}
+
+/// A ring around the y axis.
+priv fn torus(mut m: MeshData, big: f32, small: f32, around: u32, across: u32, p: Paint) {
+    let first = m.verts.len().to_u32()
+    for i in 0..around + 1 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / around.to_f32() * 6.2831855)
+        for k in 0..across + 1 {
+            let (q, w) = std.f32.sin_cos(k.to_f32() / across.to_f32() * 6.2831855)
+            let n = math.Vec3.new(s * w, q, c * w)
+            let _ = m.corner(math.Vec3.new(s * big, 0.0, c * big).add(n.scale(small)), n, math.Vec2.new(i.to_f32() / around.to_f32(), k.to_f32() / across.to_f32()), p)
+        }
+    }
+    for i in 0..around {
+        for k in 0..across {
+            let a = first + i * (across + 1) + k
+            let b = a + across + 1
+            m.tri(a, b, b + 1)
+            m.tri(a, b + 1, a + 1)
+        }
+    }
+}
+
+/// The glow of a drift on the ground, and the flames of a boost.
+pub fn Renderer.kart_light(r: Renderer, mut f: Frame, pose: KartPose, base: math.Transform, body: math.Transform) {
+    if pose.fade > 0.95 { return }
+    if pose.charge > 0.02 && pose.over < 0.6 {
+        let c = std.f32.min(pose.charge, 3.0)
+        let whole = std.f32.floor(c)
+        // before the first level it is only a hint
+        let strong = if whole < 1.0 { 0.22 * c } else { 0.45 + 0.25 * whole }
+        let size = 1.45 + 0.22 * whole
+        let on = base.mul(put(0.0, 0.07 - pose.over, 0.1)).mul(math.Transform.from_scale(math.Vec3.new(size, 1.0, size * 1.18)))
+        let next = if whole >= 3.0 { 1.0 } else { c - whole }
+        f.add(r.tools.disc, r.tools.glow, Instance { tint: drift_color(std.f32.max(whole, 1.0).to_u8()).extend(1.0), extra: math.Vec4.new(next, pose.fade, strong, 0.0), ..Instance.of(on) })
+    }
+    if pose.boost > 0.02 {
+        let b = std.f32.min(pose.boost, 3.0)
+        let c = flame_color(b)
+        let shake = 0.90 + 0.10 * std.f32.sin(f.time * 61.0 + pose.at.x)
+        let long = (0.55 + 0.42 * b) * shake
+        let wide = 0.17 + 0.045 * b
+        for w in [-1.0f32, 1.0] {
+            let at = body.mul(put(w * 0.28, 0.47, 1.12)).mul(math.Transform.from_scale(math.Vec3.new(wide, wide, long)))
+            f.add(r.tools.flame, r.tools.flames, Instance { tint: c.extend(1.0), extra: math.Vec4.new(b, pose.fade, w * 0.37, 0.0), ..Instance.of(at) })
+        }
+        if b > 2.01 {
+            // the strongest has a third flame in the middle
+            let at = body.mul(put(0.0, 0.40, 1.05)).mul(math.Transform.from_scale(math.Vec3.new(wide * 1.5, wide * 1.2, long * 1.15)))
+            f.add(r.tools.flame, r.tools.flames, Instance { tint: c.extend(1.0), extra: math.Vec4.new(b, pose.fade, 0.71, 0.0), ..Instance.of(at) })
+        }
+    }
+}
+
+priv const LAUNCH: math.Vec3 = math.Vec3 { x: 0.10, y: 0.80, z: 1.0 }
+priv const LAUNCH_HOT: math.Vec3 = math.Vec3 { x: 1.0, y: 0.50, z: 0.08 }
+
+/// The model of a launcher in a pack. Its foot stands on the road, and it fires along -z and up.
+pub const LAUNCHER_MODEL: u32 = 41
+
+/// A launcher on the ground at `at`. `ahead` is the way it fires. `charge` runs from 0 to 1 while it draws the kart in, `flash` from 1 to 0 after the shot.
+pub fn Renderer.launcher(r: Renderer, mut f: Frame, at: math.Vec3, up: math.Vec3, ahead: math.Vec3, charge: f32, flash: f32) {
+    let c = std.f32.clamp(charge, 0.0, 1.0)
+    let k = std.f32.clamp(flash, 0.0, 1.0)
+    let color = LAUNCH.lerp(LAUNCH_HOT, c)
+    let foot = standing(at, up, ahead)
+    let glow = 0.6 + 2.2 * c + 5.0 * k
+    // the parts that take the tint are the ones that glow, so a stronger tint is a brighter light
+    let one = Instance { tint: color.scale(glow).extend(1.0), ..Instance.of(foot) }
+    if r.has_model(LAUNCHER_MODEL) { r.model(mut f, LAUNCHER_MODEL, one) } else { f.add(r.tools.cup, r.tools.plain, one) }
+    let eye = foot.mul(put(0.0, 0.22, 0.0)).mul(math.Transform.from_scale(math.Vec3.new(2.5, 1.0, 2.5)))
+    f.add(r.tools.disc, r.tools.portal, Instance { tint: color.extend(1.0), extra: math.Vec4.new(c, 0.0, k, 0.0), ..Instance.of(eye) })
+    // four rings show the way. They come closer and turn faster while it charges, and jump apart with the shot
+    let way = ahead.try_normalize() ?? up
+    let side = way.cross(up).try_normalize() ?? foot.x_axis
+    let frame = math.Transform.from_cols(side, way, side.cross(way), at)
+    for i in 0..4 {
+        let n = i.to_f32()
+        let beat = std.f32.max(std.f32.sin(f.time * (3.0 + 9.0 * c) - n * 0.9), 0.0)
+        let far = 1.7 + n * (1.45 - 0.55 * c) + k * k * (2.0 + n * 3.0)
+        let size = (2.3 - n * 0.26) * (1.0 - 0.10 * c + 0.45 * k)
+        let ring = frame.mul(put(0.0, far, 0.0)).mul(math.Transform.from_rotation_y(f.time * (0.7 + 4.0 * c) * (if i % 2 == 0 { 1.0 } else { -1.0 }))).mul(math.Transform.from_scale(math.Vec3.splat(size)))
+        f.add(r.tools.ring, r.tools.plain, Instance { tint: color.scale(0.30 + beat * (0.6 + 1.2 * c) + 3.0 * k).extend(1.0), extra: math.Vec4.new(0.0, k * 0.6, 0.0, 0.0), ..Instance.of(ring) })
+    }
+    f.bulbs.push(Bulb { at: at.add(up.scale(1.6)), reach: 16.0 + 14.0 * k, color: color.scale(0.8 + 2.4 * c + 9.0 * k) })
+}
+
+/// A piece of road that flips or vanishes. `half` is half its size across, up and along. `warn` runs from 0 to 1 until it goes, `fade` from 0 to 1 while it goes.
+pub fn Renderer.tile(r: Renderer, mut f: Frame, stand: math.Transform, half: math.Vec3, warn: f32, fade: f32, color: math.Vec3) {
+    if fade >= 1.0 { return }
+    let shake = if warn > 0.55 { (warn - 0.55) * 0.05 * std.f32.sin(f.time * 47.0 + stand.translation.x) } else { 0.0 }
+    let at = stand.mul(put(shake, 0.0, 0.0)).mul(math.Transform.from_scale(half))
+    f.add(r.tools.tile, r.tools.tiles, Instance { tint: color.extend(1.0), extra: math.Vec4.new(std.f32.clamp(warn, 0.0, 1.0), fade, half.x, half.z), ..Instance.of(at) })
+}
+
+/// A column of water, steam or lava. `power` 0 to 1 is how high it stands now, `warn` 0 to 1 how close it is to breaking out.
+/// `Sparks.geyser` adds the steam at its foot and the drops at its top. A colour above 1 glows, as lava does.
+pub fn Renderer.geyser(r: Renderer, mut f: Frame, at: math.Vec3, up: math.Vec3, radius: f32, tall: f32, power: f32, warn: f32, color: math.Vec3) {
+    let foot = standing(at, up, math.Vec3.X)
+    let hot = std.f32.clamp(std.f32.max(color.x, std.f32.max(color.y, color.z)) - 1.0, 0.0, 1.0)
+    let plain = color.scale(1.0 / std.f32.max(std.f32.max(color.x, std.f32.max(color.y, color.z)), 1.0))
+    if warn > 0.02 || power > 0.02 {
+        // a ring on the ground says where it will be
+        let size = radius * 1.9
+        let on = foot.mul(put(0.0, 0.08, 0.0)).mul(math.Transform.from_scale(math.Vec3.new(size, 1.0, size)))
+        f.add(r.tools.disc, r.tools.glow, Instance { tint: plain.lerp(math.Vec3.ONE, 0.2).extend(1.0), extra: math.Vec4.new(std.f32.max(warn, power), 0.0, 0.5 + warn, 0.0), ..Instance.of(on) })
+    }
+    if power < 0.02 { return }
+    let shake = 1.0 + 0.05 * std.f32.sin(f.time * 23.0 + at.x)
+    let at_ = foot.mul(math.Transform.from_scale(math.Vec3.new(radius * shake, tall * power, radius * shake)))
+    f.add(r.tools.jet, r.tools.water, Instance { tint: plain.extend(1.0), extra: math.Vec4.new(power, 0.0, hot, 0.0), ..Instance.of(at_) })
+    if hot > 0.1 { f.bulbs.push(Bulb { at: at.add(up.scale(tall * power * 0.5)), reach: tall * 1.4, color: plain.scale(5.0 * power) }) }
+}

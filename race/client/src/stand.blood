@@ -1,0 +1,70 @@
+/// Which way is up. On land it is the sky, on a strand it is whatever the road says.
+namespace client
+
+/// Where something points and which way its head is. Both of length 1, at a right angle.
+@derive(Copy)
+pub struct Stand { pub ahead: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: -1.0 }, pub up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 } }
+
+/// How a kart stands in the world. The only place that asks the rules about it.
+pub fn stand_of(c: rules.Course, k: rules.Kart) -> Stand { Stand.made(ahead(k.yaw), k.up) }
+
+/// A stand from any two directions. `up` counts, `ahead` is bent to fit it.
+pub fn Stand.made(ahead: math.Vec3, up: math.Vec3) -> Stand {
+    let u = up.try_normalize() ?? math.Vec3.Y
+    let a = ahead.sub(u.scale(ahead.dot(u))).try_normalize() ?? any_side(u)
+    Stand { ahead: a, up: u }
+}
+
+/// Some direction at a right angle to `u`.
+priv fn any_side(u: math.Vec3) -> math.Vec3 {
+    let a = if u.x.abs() < 0.8 { math.Vec3.X } else { math.Vec3.Z }
+    a.sub(u.scale(a.dot(u))).normalize_or_zero()
+}
+
+pub fn Stand.right(s: Stand) -> math.Vec3 { s.ahead.cross(s.up) }
+
+/// `t` of the way from `a` to `b`.
+pub fn Stand.toward(a: Stand, b: Stand, t: f32) -> Stand { Stand.made(a.ahead.lerp(b.ahead, t), a.up.lerp(b.up, t)) }
+
+/// The same, turned to the left by `angle` about its own up.
+pub fn Stand.turned(s: Stand, angle: f32) -> Stand {
+    let (sin, cos) = std.f32.sin_cos(angle)
+    Stand { ahead: s.ahead.scale(cos).sub(s.right().scale(sin)), up: s.up }
+}
+
+/// How far to the left of where it points `to` lies, seen from above its head. 0 when `to` is straight up or down.
+pub fn Stand.bearing(s: Stand, to: math.Vec3) -> f32 {
+    let x = to.dot(s.right())
+    let z = to.dot(s.ahead)
+    if x * x + z * z < 1.0e-8 { 0.0 } else { std.f32.atan2(-x, z) }
+}
+
+/// `v` without its part along the head.
+pub fn Stand.flat(s: Stand, v: math.Vec3) -> math.Vec3 { v.sub(s.up.scale(v.dot(s.up))) }
+
+/// `from` turned towards `to` by at most `most` radians. Exactly opposite, it goes over `side`, so it never has to guess.
+pub fn turn_to(from: math.Vec3, to: math.Vec3, most: f32, side: math.Vec3) -> math.Vec3 {
+    let c = std.f32.clamp(from.dot(to), -1.0, 1.0)
+    let angle = std.f32.acos(c)
+    if angle <= most || angle < 0.0001 { return to }
+    let way = to.sub(from.scale(c))
+    // Nearly opposite there is no shortest way.
+    if way.length_sq() < 0.0004 { way = side.sub(from.scale(side.dot(from))) }
+    let w = way.try_normalize() ?? any_side(from)
+    let (sin, cos) = std.f32.sin_cos(most)
+    from.scale(cos).add(w.scale(sin)).normalize_or_zero()
+}
+
+/// `v` carried along by the turn that takes `from` to `to`.
+pub fn carried(v: math.Vec3, from: math.Vec3, to: math.Vec3) -> math.Vec3 { math.Quat.from_rotation_arc(from, to).mul_vec3(v) }
+
+/// A place or a direction that slides back to nothing on a spring, starting as softly as it stops.
+@derive(Copy)
+pub struct Slide { pub x: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub v: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+pub fn Slide.ease(mut s: Slide, speed: f32, dt: f32) {
+    let fade = std.f32.exp(-speed * dt)
+    let push = s.v.add(s.x.scale(speed)).scale(dt)
+    s.x = s.x.add(push).scale(fade)
+    s.v = s.v.sub(push.scale(speed)).scale(fade)
+}

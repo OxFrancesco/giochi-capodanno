@@ -1,7 +1,7 @@
 /// One picture: what to draw for each view, the targets it is drawn into, and the passes in order.
 namespace engine
 
-priv const SHOT_FLOATS: u64 = 124
+priv const SHOT_FLOATS: u64 = 184
 
 /// The renderer aims here, about 60 pictures a second.
 priv const SLOW_MS: f32 = 18.8
@@ -52,6 +52,11 @@ priv fn gather(mut seen: Seen, meshes: [MeshState], m: Material, mesh: u32, mate
         } else {
             // shadows are soft enough for the rougher mesh
             let away = std.f32.max(far - b.w, 0.0)
+            if near.whole {
+                let o = math.Vec3.new(rows[i].row0.w, rows[i].row1.w, rows[i].row2.w)
+                away = std.f32.max(o.distance(eye) - math.Vec3.new(rows[i].row0.x, rows[i].row1.x, rows[i].row2.x).length(), 0.0)
+            }
+            if away < near.nearest { continue }
             seen.picked.push(math.Vec2.new(i.to_f32(), if texel > 0.018 && near.next != 0 && away < near.from { near.from } else { away }))
         }
     }
@@ -123,6 +128,8 @@ pub struct Screen {
     many_depth: u32 = 0
     samples: u32 = 0
     done: Step = Step {}
+    /// Half the size, for what bends the picture behind it.
+    copy: Step = Step {}
     bloom: [Step; 6] = [Step {}, Step {}, Step {}, Step {}, Step {}, Step {}]
     steps: u64 = 0
 }
@@ -184,6 +191,7 @@ pub fn Screen.make(mut s: Screen, w: u32, h: u32, scale: f32, hdr: u32, q: Quali
         }
     }
     s.done = step_of(GL_RGBA8, s.w, s.h)
+    s.copy = step_of(hdr, std.num.max(s.w / 2, 4), std.num.max(s.h / 2, 4))
     let most: u64 = if q == .Low { 4 } else { 6 }
     let bw = s.w / 2
     let bh = s.h / 2
@@ -210,6 +218,8 @@ pub fn Screen.drop(mut s: Screen) needs { Host } {
     }
     Host.gl_delete(2, s.done.target)
     Host.gl_delete(1, s.done.texture)
+    Host.gl_delete(2, s.copy.target)
+    Host.gl_delete(1, s.copy.texture)
     for i in 0..s.steps {
         Host.gl_delete(2, s.bloom[i].target)
         Host.gl_delete(1, s.bloom[i].texture)
@@ -285,6 +295,11 @@ pub fn Renderer.make_arrays(mut r: Renderer) needs { Host } {
     Host.gl_attrib(1, 4, GL_FLOAT, false, 56, 16, 1)
     Host.gl_attrib(2, 4, GL_FLOAT, false, 56, 32, 1)
     Host.gl_attrib(3, 2, GL_FLOAT, false, 56, 48, 1)
+    r.mark_array = Host.gl_vertex_array()
+    Host.gl_bind_vertex_array(r.mark_array)
+    Host.gl_bind_buffer(GL_ARRAY, r.mark_buffer)
+    for i in 0..5u32 { Host.gl_attrib(i, 4, GL_FLOAT, false, 80, i * 16, 1) }
+    Host.gl_bind_buffer(GL_ARRAY, r.float_buffer)
     r.quad_array = Host.gl_vertex_array()
     Host.gl_bind_vertex_array(r.quad_array)
     for i in 0..7u32 { Host.gl_attrib(i, 4, GL_FLOAT, false, 120, i * 16, 1) }
@@ -437,7 +452,7 @@ pub fn Renderer.put_shot(mut r: Renderer, f: Frame, e: Eye) needs { Host } {
     put4(mut r.shot, 92, l.ambient.extend(std.f32.max(l.fog_far, 1.0)))
     put4(mut r.shot, 96, l.fog.extend(90.0))
     put4(mut r.shot, 100, math.Vec4.new(cascade_end(r.level, 0), cascade_end(r.level, 1), cascade_end(r.level, 2), n.to_f32()))
-    put4(mut r.shot, 104, math.Vec4.new(r.ground.size, r.sea, r.ground.cells.to_f32(), if r.baked.land != 0 { 1.0 } else { 0.0 }))
+    put4(mut r.shot, 104, math.Vec4.new(r.ground.size, r.sea, if r.ground.on { r.ground.cells.to_f32() } else { 0.0 }, if r.baked.land != 0 { 1.0 } else { 0.0 }))
     put4(mut r.shot, 108, math.Vec4.new(r.screen.w.to_f32(), r.screen.h.to_f32(), 1.0 / r.screen.w.to_f32(), 1.0 / r.screen.h.to_f32()))
     put4(mut r.shot, 112, r.palette.water.extend(if r.void { 0.0 } else { 1.0 }))
     put4(mut r.shot, 116, math.Vec4.new(r.cascades[0].texel, r.cascades[1].texel, r.cascades[2].texel, 1.0 / r.shadow_size.to_f32()))
@@ -446,8 +461,55 @@ pub fn Renderer.put_shot(mut r: Renderer, f: Frame, e: Eye) needs { Host } {
     let w = r.palette.water
     let lava: f32 = if w.x > 0.45 && w.x > w.z * 3.0 { 1.0 } else { 0.0 }
     put4(mut r.shot, 120, math.Vec4.new(1.45 * dark, 0.92 * dark, 0.48 * dark, lava))
+    let lit = put_bulbs(mut r.shot, f.bulbs, e.at)
+    // the six planets nearest to the camera throw a shadow
+    let balls: u64 = 0
+    let done: f32 = -1.0
+    while balls < 6 && balls < r.shades.len() {
+        let best: f32 = 1.0e9
+        let pick: u64 = 0
+        for i in 0..r.shades.len() {
+            let d = r.shades[i].truncate().distance(e.at) - r.shades[i].w + 1000.0
+            if d > done && d < best {
+                best = d
+                pick = i
+            }
+        }
+        if best > 1.0e8 { break }
+        done = best
+        put4(mut r.shot, 160 + balls * 4, r.shades[pick])
+        balls += 1
+    }
+    put4(mut r.shot, 124, math.Vec4.new(l.space, lit.to_f32(), f.wells.len().to_f32(), balls.to_f32()))
     Host.gl_bind_buffer(GL_UNIFORMS, r.shot_buffer)
     Host.gl_put_floats(GL_UNIFORMS, r.shot, GL_DYNAMIC)
+}
+
+/// The four bulbs that matter most from here. Answers how many there are.
+priv fn put_bulbs(mut shot: Vec<f32>, bulbs: [Bulb], eye: math.Vec3) -> u32 {
+    let taken: [u64; 4] = [9999, 9999, 9999, 9999]
+    let n: u64 = 0
+    while n < 4 {
+        let best: u64 = 9999
+        let most: f32 = 0.0
+        for i in 0..bulbs.len() {
+            if i == taken[0] || i == taken[1] || i == taken[2] { continue }
+            let b = bulbs[i]
+            let reach = std.f32.max(b.reach, 0.1)
+            let much = (b.color.x + b.color.y + b.color.z) * reach / (reach + b.at.distance(eye))
+            if much > most {
+                most = much
+                best = i
+            }
+        }
+        if best == 9999 { break }
+        taken[n] = best
+        let b = bulbs[best]
+        put4(mut shot, 128 + n * 4, b.at.extend(1.0 / std.f32.max(b.reach * b.reach, 0.01)))
+        put4(mut shot, 144 + n * 4, b.color.extend(0.0))
+        n += 1
+    }
+    n.to_u32()
 }
 
 // ---- drawing ----
@@ -462,6 +524,22 @@ priv fn shader_for(m: Material) -> u64 {
         .ItemBox => S_ITEMBOX
         .Shield => S_SHIELD
         .Contact => S_CONTACT
+        .Strand => S_STRAND
+        .Planet | .Sea | .Flesh => S_PLANET
+        .Glow | .Flame | .Path | .Portal | .Air | .Jet => S_GLOW
+        .Tile => S_TILE
+    }
+}
+
+/// Which of the things that share a shader this is, in `uKind.w`.
+priv fn mode_of(l: Look) -> f32 {
+    match l {
+        .Sea | .Flame => 1.0
+        .Flesh | .Path => 2.0
+        .Portal => 3.0
+        .Air => 4.0
+        .Jet => 5.0
+        _ => 0.0
     }
 }
 
@@ -495,12 +573,12 @@ pub fn Renderer.draw_batches(mut r: Renderer, from: u64, to: u64, light: Option<
             set4(s.color, m.color.x, m.color.y, m.color.z, m.color.w)
             set4(s.pbr, m.roughness, m.metal, m.emission, 0.0)
             let open = m.flags & FLAG_TWO_SIDED != 0
-            set4(s.kind, if m.flags & FLAG_CUT != 0 { 1.0 } else { 0.0 }, if m.normal.n != 0 { 1.0 } else { 0.0 }, if open { 1.0 } else { 0.0 }, 0.0)
+            set4(s.kind, if m.flags & FLAG_CUT != 0 { 1.0 } else { 0.0 }, if m.normal.n != 0 { 1.0 } else { 0.0 }, if open { 1.0 } else { 0.0 }, mode_of(m.look))
             if open != two_sided {
                 two_sided = open
                 if open { Host.gl_disable(GL_CULL) } else { Host.gl_enable(GL_CULL) }
             }
-            let lift = light is .None && (m.look == .Road || m.look == .Boost || m.look == .Contact)
+            let lift = light is .None && (m.look == .Road || m.look == .Boost || m.look == .Contact || m.look == .Glow)
             if light is .None && lift != lifted {
                 lifted = lift
                 if lift { Host.gl_enable(GL_OFFSET) } else { Host.gl_disable(GL_OFFSET) }
@@ -573,7 +651,7 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
 
     let e = Eye.of(f.camera, r.w.to_f32() / r.h.to_f32())
     let sun = up_sun(f.light.sun_dir)
-    let same = f.light.sun_dir == r.light.sun_dir && f.light.sun == r.light.sun && f.light.fog == r.light.fog && f.light.ambient == r.light.ambient
+    let same = f.light.sun_dir == r.light.sun_dir && f.light.sun == r.light.sun && f.light.fog == r.light.fog && f.light.ambient == r.light.ambient && f.light.space == r.light.space
     if !same { r.sky_done = false }
     if r.ground.on && (r.ground.facts == 0 || f.light.sun_dir != r.light.sun_dir) {
         if r.ground.facts != 0 { Host.gl_delete(1, r.ground.facts) }
@@ -666,6 +744,7 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
         Host.gl_enable(GL_CULL)
     }
     Host.gl_depth_mask(false)
+    r.draw_marks(f)
     r.draw_batches(blend_from, blend_to, .None)
     if r.screen.many != 0 {
         Host.gl_bind_framebuffer(GL_READ, r.screen.many)
@@ -675,10 +754,19 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
         Host.gl_invalidate(GL_READ, GL_DEPTH_AT)
     }
     Host.gl_disable(GL_DEPTH)
+    if f.wells.len() > 0 && r.seen_well(f, e) {
+        // a small copy of the picture to bend
+        let c = r.screen.copy
+        Host.gl_bind_framebuffer(GL_READ, r.screen.world)
+        Host.gl_bind_framebuffer(GL_WRITE, c.target)
+        Host.gl_blit(sw, sh, c.w, c.h, GL_CLEAR_COLOR, GL_LINEAR.to_u32())
+    }
+    Host.gl_bind_framebuffer(GL_FRAMEBUFFER, r.screen.over)
+    Host.gl_bind_texture(T_DEPTH, GL_2D, r.screen.depth)
+    Host.gl_disable(GL_CULL)
+    r.draw_wells(f, e)
+    r.draw_specks(f, e)
     if f.particles.len() > 0 {
-        Host.gl_bind_framebuffer(GL_FRAMEBUFFER, r.screen.over)
-        Host.gl_bind_texture(T_DEPTH, GL_2D, r.screen.depth)
-        Host.gl_disable(GL_CULL)
         Host.gl_bind_vertex_array(r.particle_array)
         Host.gl_bind_buffer(GL_ARRAY, r.float_buffer)
         Host.gl_put_particles(GL_ARRAY, f.particles, GL_STREAM)
@@ -689,14 +777,78 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
         set4(s.a, NEAR * FAR / (FAR - NEAR), FAR / (FAR - NEAR), 0.0, 0.0)
         Host.gl_draw_arrays(GL_STRIP, 0, 4, f.particles.len().to_u32())
         r.stats.draws += 1
-        Host.gl_bind_texture(T_DEPTH, GL_2D, white)
-        Host.gl_enable(GL_CULL)
     }
+    if r.level != .Low {
+        Host.gl_bind_vertex_array(r.empty_array)
+        Host.gl_use(r.shaders.all[S_FLARE].id)
+        Host.gl_draw_arrays(GL_STRIP, 0, 4, 7)
+        r.stats.draws += 1
+    }
+    Host.gl_bind_texture(T_DEPTH, GL_2D, white)
     Host.gl_disable(GL_BLEND)
-    Host.gl_disable(GL_CULL)
     r.finish(f)
     r.draw_quads(f)
     r.pace.cpu += (Host.host_now() - began).to_f32()
+}
+
+/// Skid marks: one draw call for all of them.
+pub fn Renderer.draw_marks(mut r: Renderer, f: Frame) needs { Host } {
+    let n = f.marks.len()
+    if n == 0 { return }
+    Host.gl_enable(GL_OFFSET)
+    Host.gl_polygon_offset(-1.0, -16.0)
+    Host.gl_disable(GL_CULL)
+    Host.gl_bind_vertex_array(r.mark_array)
+    Host.gl_bind_buffer(GL_ARRAY, r.mark_buffer)
+    Host.gl_put_instances(GL_ARRAY, f.marks, GL_STREAM)
+    Host.gl_use(r.shaders.all[S_MARK].id)
+    Host.gl_draw_arrays(GL_STRIP, 0, 4, n.to_u32())
+    Host.gl_enable(GL_CULL)
+    Host.gl_disable(GL_OFFSET)
+    r.stats.draws += 1
+    r.stats.triangles += n.to_u32() * 2
+}
+
+pub fn Renderer.seen_well(r: Renderer, f: Frame, e: Eye) -> bool {
+    for w in f.wells { if w.strength > 0.01 && e.planes.ball(w.at, w.radius) { return true } }
+    false
+}
+
+pub fn Renderer.draw_wells(mut r: Renderer, f: Frame, e: Eye) needs { Host } {
+    if f.wells.len() == 0 { return }
+    let s = r.shaders.all[S_WELL]
+    Host.gl_use(s.id)
+    Host.gl_bind_vertex_array(r.empty_array)
+    Host.gl_bind_texture(T_BASE, GL_2D, r.screen.copy.texture)
+    set4(s.c, NEAR * FAR / (FAR - NEAR), FAR / (FAR - NEAR), 0.0, 0.0)
+    for w in f.wells {
+        if w.strength <= 0.01 || !e.planes.ball(w.at, w.radius) { continue }
+        set4(s.a, w.at.x, w.at.y, w.at.z, w.radius)
+        set4(s.b, 0.0, 0.0, 0.0, w.strength)
+        set4(s.color, w.color.x, w.color.y, w.color.z, 1.0)
+        Host.gl_draw_arrays(GL_STRIP, 0, 4, 1)
+        r.stats.draws += 1
+    }
+}
+
+pub fn Renderer.draw_specks(mut r: Renderer, f: Frame, e: Eye) needs { Host } {
+    if f.fields.len() == 0 { return }
+    let s = r.shaders.all[S_SPECK]
+    Host.gl_use(s.id)
+    Host.gl_bind_vertex_array(r.empty_array)
+    let share: f32 = match r.level { .Low => 0.35, .Medium => 0.7, .High => 1.0 }
+    for x in f.fields {
+        if !e.planes.ball(x.at, x.half.length()) || x.at.distance(e.at) > 300.0 + x.half.length() { continue }
+        let room = x.half.x * x.half.y * x.half.z
+        let n = std.f32.clamp(std.f32.pow(std.f32.max(room, 1.0), 0.62) * 1.6, 40.0, 700.0) * share
+        set4(s.a, x.at.x, x.at.y, x.at.z, if x.ball { 1.0 } else { 0.0 })
+        set4(s.b, x.half.x, x.half.y, x.half.z, n)
+        set4(s.c, x.drift.x, x.drift.y, x.drift.z, match x.kind { .Low => 0.0, .Pull => 1.0, .Wind => 2.0 })
+        set4(s.color, x.color.x, x.color.y, x.color.z, 1.0)
+        Host.gl_draw_arrays(GL_STRIP, 0, 4, n.to_u32())
+        r.stats.draws += 1
+        r.stats.triangles += n.to_u32() * 2
+    }
 }
 
 /// One triangle over the whole target.
@@ -795,7 +947,7 @@ pub fn Renderer.finish(mut r: Renderer, f: Frame) needs { Host } {
     Host.gl_viewport(0, 0, r.screen.w.to_i32(), r.screen.h.to_i32())
     Host.gl_bind_texture(T_BASE, GL_2D, r.screen.color)
     Host.gl_bind_texture(T_BLOOM, GL_2D, if n > 0 { r.screen.bloom[0].texture } else { r.textures[0].gl })
-    set4(fin.a, if n > 0 { 0.16 } else { 0.0 }, std.f32.clamp(f.speed, 0.0, 1.0), 0.42, r.w.to_f32() / r.h.to_f32())
+    set4(fin.a, if n > 0 { 0.16 + 0.10 * std.f32.clamp(f.rush, 0.0, 1.0) } else { 0.0 }, std.f32.clamp(f.speed, 0.0, 1.0), 0.42, r.w.to_f32() / r.h.to_f32())
     set4(fin.b, f.wash.x, f.wash.y, f.wash.z, f.wash.w)
     Host.gl_draw_arrays(GL_TRIANGLES, 0, 3, 1)
     let smooth = r.shaders.all[S_SMOOTH]

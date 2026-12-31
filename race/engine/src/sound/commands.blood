@@ -20,17 +20,30 @@ pub enum Cue {
     /// A homing item is behind you.
     Warning,
     Lap, LastLap, Finish, Won,
+    /// The little jump that begins a drift, and the tyres as the slide begins.
+    Hop, Squeal,
+    /// The boost after a drift, by the level that was reached.
+    Burst1, Burst2, Burst3,
+    /// Driving into wood or stone. `Wall` is a rail.
+    WallWood, WallStone,
+    /// A launcher that pulls itself tight, and the shot.
+    Charge, Launch,
+    /// A tile that flips or goes away.
+    Tile,
+    /// The crowd: a cheer at the start, and the long one at the finish.
+    Cheer, Crowd,
 }
 
-pub const CUES: u64 = 41
+pub const CUES: u64 = 53
 
 /// Every cue, at its number on the wire.
-pub const CUE_LIST: [Cue; 41] = [
+pub const CUE_LIST: [Cue; 53] = [
     .Tap, .Back, .Toggle, .Ready, .Join, .Light, .Go, .Jump, .Trick, .Land, .Wall, .Bump, .Boost, .Pad, .Charged1, .Charged2, .Charged3, .Splash,
     .Respawn, .Box, .Roll, .Got, .UseFizz, .UseTriple, .UseCork, .UseSeeker, .UseSpill, .UseBubble, .UseStorm, .HitFizz, .HitTriple, .HitCork,
     .HitSeeker, .HitSpill, .HitBubble, .HitStorm, .Warning, .Lap, .LastLap, .Finish, .Won,
+    .Hop, .Squeal, .Burst1, .Burst2, .Burst3, .WallWood, .WallStone, .Charge, .Launch, .Tile, .Cheer, .Crowd,
 ]
-pub const SONG_LIST: [Song; 5] = [.Lobby, .Lagoon, .Volcano, .Glacier, .Skyline]
+pub const SONG_LIST: [Song; 6] = [.Lobby, .Lagoon, .Volcano, .Glacier, .Skyline, .Orbita]
 
 /// The sound of using item number `item`, as `rules.Item` counts them (1 is the first real item).
 pub fn Cue.used(item: u8) -> Cue {
@@ -46,18 +59,29 @@ pub fn Cue.hit(item: u8) -> Cue {
     }
 }
 
+/// The boost after a drift of `level` (1 to 3).
+pub fn Cue.burst(level: u8) -> Cue {
+    if level <= 1 { .Burst1 } else if level == 2 { .Burst2 } else { .Burst3 }
+}
+
 /// The sound of a drift that reached `level` (1 to 3).
 pub fn Cue.charged(level: u8) -> Cue {
     if level <= 1 { .Charged1 } else if level == 2 { .Charged2 } else { .Charged3 }
 }
 
 @derive(Copy, Eq, Show)
-pub enum Song { Lobby, Lagoon, Volcano, Glacier, Skyline }
+pub enum Song { Lobby, Lagoon, Volcano, Glacier, Skyline, Orbita }
 
 /// The song of course number `course`.
 pub fn Song.of(course: u8) -> Song {
-    match course { 0 => .Lagoon, 1 => .Volcano, 2 => .Glacier, 3 => .Skyline, _ => .Lobby }
+    match course { 0 => .Lagoon, 1 => .Volcano, 2 => .Glacier, 3 => .Skyline, 4 => .Orbita, _ => .Lobby }
 }
+
+/// What rolls under the tyres.
+@derive(Copy, Eq, Show)
+pub enum Rolling { Road, Dirt, Grass, Sand, Snow, Ice }
+
+pub const ROLLING_LIST: [Rolling; 6] = [.Road, .Dirt, .Grass, .Sand, .Snow, .Ice]
 
 /// Everything the engine, the tyres and the drift of one kart need. Send it every frame, for your own kart and up to three others.
 @derive(Copy, Eq, Show)
@@ -74,8 +98,13 @@ pub struct Hum {
     pub charge: f32 = 0.0
     /// In the air: the motor spins free and the tyres are silent.
     pub air: bool = false
-    /// Loose ground: 0 road, 1 grass or sand or snow.
+    /// Loose ground: 0 road, 1 grass or sand or snow. `ground` says it better: this only counts while that is `.Road`.
     pub rough: f32 = 0.0
+    pub ground: Rolling = .Road
+    /// How near a gravity well is, 0 to 1.
+    pub well: f32 = 0.0
+    /// In the flight of a launcher, 0 to 1.
+    pub flight: f32 = 0.0
     /// Which motor, 0 to 7. Give every kart look its own.
     pub motor: u8 = 0
     /// From `Ear.hear`.
@@ -148,6 +177,9 @@ pub fn Commands.kart(mut c: Commands, slot: u8, h: Hum) {
     c.out.push_byte(sound.unit(h.heard.gain))
     c.out.push_byte(sound.signed(h.heard.pan))
     c.out.push_byte(sound.ratio(h.heard.pitch))
+    c.out.push_byte(sound.ground_number(h.ground))
+    c.out.push_byte(sound.unit(h.well))
+    c.out.push_byte(sound.unit(h.flight))
 }
 
 /// Nobody is in `slot` any more: its motor fades out.
@@ -159,6 +191,12 @@ pub fn Commands.quiet(mut c: Commands, slot: u8) {
 /// Starts a song from its beginning. The one that plays fades out first. Sending the song that already plays does nothing.
 pub fn Commands.song(mut c: Commands, s: Song) {
     c.out.push_byte(sound.C_SONG)
+    c.out.push_byte(sound.song_number(s))
+}
+
+/// This song comes soon: its file is fetched now, so that it starts without a wait. `song` alone works too.
+pub fn Commands.prepare(mut c: Commands, s: Song) {
+    c.out.push_byte(sound.C_PREPARE)
     c.out.push_byte(sound.song_number(s))
 }
 

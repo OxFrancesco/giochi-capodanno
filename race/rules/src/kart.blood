@@ -51,8 +51,13 @@ pub struct Kart {
     pub pace: f32 = 1.0
     /// Seconds since this kart left the course. After a few it is put back.
     pub lost: f32 = 0.0
+    /// 0 is the land and its roads. From 1 on it is a strand or a flight (`Course.way_spots`), and `yaw` is measured from its own direction:
+    /// use `Kart.stand` to know where the kart points.
+    pub way: u8 = 0
+    /// The drift button: -1 while it is up, then the seconds left in which the wheel can still pick a side.
+    pub hop: f32 = -1.0
 }
 
 /// Things that happened to a kart in a tick. The phone turns them into sound, sparks and vibration.
 @derive(Copy, Eq, Show)
-pub enum Happening { Jumped, Landed, Slid, Charged { level: u8 }, Burst { level: u8 }, Pad, Wall, Bumped { other: u8 }, Box, Used { item: Item }, Hit { by: u8, item: Item }, Splash, Respawned, Lap { n: i16 }, Finished { place: u8 } }
+pub enum Happening { Jumped, Hop, Trick, Landed, Slid, Charged { level: u8 }, Burst { level: u8 }, Pad, Wall, Bumped { other: u8 }, Box, Used { item: Item }, Hit { by: u8, item: Item }, Splash, Respawned, Lap { n: i16 }, Finished { place: u8 } }

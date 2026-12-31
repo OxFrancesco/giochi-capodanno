@@ -22,6 +22,7 @@ pub fn think(c: Course, w: World, i: u8, level: u8) -> Controls {
     let l = std.num.min(level, 2).to_u64()
     let k = w.karts[me]
     if k.respawn > 0.0 { return Controls { gas: 127 } }
+    if k.way > 0 { return think_on_way(c, w, me, l) }
     let v = std.f32.sqrt(k.vel.x * k.vel.x + k.vel.z * k.vel.z)
     let dice = noise.Noise { seed: w.root }
     let who = i.to_i32()
@@ -50,36 +51,20 @@ pub fn think(c: Course, w: World, i: u8, level: u8) -> Controls {
     }
 
     // ---------- the wheel ----------
-    let way = if v > 6.0 { wrap_half(yaw_of(k.vel) - k.yaw, TURN) } else { 0.0 }
-    let off = wrap_half(yaw_of(to.sub(k.at)) - k.yaw - way * 0.45, TURN)
     let far = std.f32.max(flat_gap(to, k.at), 4.0)
-    let most = std.f32.max(most_turn(v), 0.4)
-    let rate = if off.abs() > 1.4 { (if off > 0.0 { 9.0f32 } else { -9.0 }) } else { 2.2 * std.f32.max(v, 6.0) * std.f32.sin(off) / far }
-    let steer = limit(-rate / most, -1.0, 1.0)
-
-    // ---------- drifting through long bends ----------
     let near_bend = c.bend(k.s + 8.0)
     let bend = (near_bend + c.bend(k.s + 16.0) + c.bend(k.s + 26.0) + c.bend(k.s + 36.0)) * 0.25
-    let drift = false
-    if road == 0 && k.grounded && !c.hole_ahead(k.s, 60.0) {
-        if k.drift_side != 0 {
-            let side = k.drift_side.to_f32()
-            // Bends to the left are positive, and a drift to the left is -1.
-            // The widest a drift can go is still a bend: when even that is too tight, it lets go.
-            let charged = charge_level(k.drift_charge)
-            let holds = steer * side > (if charged > 0 { 0.32 } else { 0.16 }) && (-bend * side > 0.004 || -near_bend * side > 0.012)
-            drift = holds && charged < 3 && off.abs() < 0.9
-            if drift { steer = side * limit((steer * side - 0.86) / (if steer * side > 0.86 { 0.62 } else { 0.66 }), -1.0, 1.0) }
-        } else if v > 17.0 && bend.abs() > 0.013 && near_bend * bend > 0.0 && chance_of(dice, who, piece, 4) < DRIFTS[l] && steer * (if bend > 0.0 { -1.0f32 } else { 1.0 }) > 0.25 {
-            drift = true
-        }
-    }
+    let free = road == 0 && !c.hole_ahead(k.s, 60.0)
+    let wheel = steer_for(k, v, yaw_of(to.sub(k.at)), yaw_of(k.vel), far, near_bend, bend, free, chance_of(dice, who, piece, 4) < DRIFTS[l])
+    let steer = wheel.steer
+    let drift = wheel.drift
+    let off = wheel.off
     if !k.grounded && k.vel.y > 3.5 { drift = chance_of(dice, who, piece, 5) < TRICKS[l] }
 
     // ---------- the pedal ----------
     let gas = SPEED[l]
     let sharp = std.f32.max(std.f32.max(near_bend.abs(), c.bend(k.s + v * 0.5).abs()), c.bend(k.s + v * 0.9).abs())
-    let can = most * (if k.drift_side != 0 { 1.35 } else { 1.0 }) / std.f32.max(sharp, 0.001)
+    let can = std.f32.max(most_turn(v), 0.4) * (if k.drift_side != 0 { 1.35 } else { 1.0 }) / std.f32.max(sharp, 0.001)
     if road == 0 && v > can * 0.94 + 1.0 { gas = if v > can + 7.0 { -0.5 } else { 0.0 } }
     if off.abs() > 1.2 && v > 12.0 { gas = 0.0 }
     // Far in front of everyone they take it easy.
@@ -90,6 +75,107 @@ pub fn think(c: Course, w: World, i: u8, level: u8) -> Controls {
     }
     let item = !w.racers[me].held && w.should_use(c, me, l, dice, bend)
     Controls { steer: (steer * 127.0).to_i8(), gas: (gas * 127.0).to_i8(), drift, item, back: k.item is .Cork && w.place(i) == 1 }
+}
+
+@derive(Copy)
+struct Wheel { steer: f32, drift: bool, off: f32 }
+
+/// The wheel and the drift button for going towards `aim`, on the land and laid out flat on a strand. `go` is where the kart goes now.
+priv fn steer_for(k: Kart, v: f32, aim: f32, go: f32, far: f32, near_bend: f32, bend: f32, free: bool, starts: bool) -> Wheel {
+    // In a drift only the path counts, and not where the nose points.
+    let way = if v > 6.0 { wrap_half(go - k.yaw, TURN) } else { 0.0 }
+    let off = wrap_half(aim - k.yaw - way * (if k.drift_side != 0 { 1.0 } else { 0.45 }), TURN)
+    let most = std.f32.max(most_turn(v), 0.4)
+    let rate = if off.abs() > 1.4 { (if off > 0.0 { 9.0f32 } else { -9.0 }) } else { 2.2 * std.f32.max(v, 6.0) * std.f32.sin(off) / far }
+    let steer = limit(-rate / most, -1.0, 1.0)
+    if !free { return Wheel { steer, drift: false, off } }
+    if k.drift_side != 0 {
+        let side = k.drift_side.to_f32()
+        // Bends to the left are positive, and a drift to the left is -1. The widest a drift can go is still a bend: when even that is too
+        // tight, it lets go.
+        let charged = charge_level(k.drift_charge)
+        let holds = !k.grounded || steer * side > (if charged > 0 { 0.32 } else { 0.16 }) && (-bend * side > 0.004 || -near_bend * side > 0.012)
+        if !(holds && charged < 3 && off.abs() < 0.9) { return Wheel { steer, drift: false, off } }
+        let tight = side * limit((steer * side - 0.86) / (if steer * side > 0.86 { 0.62 } else { 0.66 }), -1.0, 1.0)
+        return Wheel { steer: tight, drift: true, off }
+    }
+    let into = steer * (if bend > 0.0 { -1.0f32 } else { 1.0 })
+    let drift = k.grounded && v > 17.0 && bend.abs() > 0.013 && near_bend * bend > 0.0 && starts && into > 0.25
+    Wheel { steer, drift, off }
+}
+
+/// On a strand or in a flight.
+priv fn think_on_way(c: Course, w: World, me: u64, l: u64) -> Controls {
+    let k = w.karts[me]
+    let dice = noise.Noise { seed: w.root }
+    let who = me.to_i32()
+    let lane = c.lanes[k.way.to_u64() - 1]
+    let h = c.locate(k.way, k.at, c.along(k.way, k.s))
+    let piece = (k.lap.to_i32() + 2) * 1000 + k.way.to_i32() * 50 + (h.u / 45.0).to_i32()
+    let gas = (SPEED[l] * 127.0).to_i8()
+    let wander = (chance_of(dice, who, piece, 1) - 0.5) * 2.0
+    if lane.flight {
+        let x = wander * std.f32.max(h.spot.half - 3.0, 0.0)
+        let trick = h.u > lane.long * 0.35 && h.u < lane.long * 0.7 && chance_of(dice, who, piece / 50, 5) < TRICKS[l]
+        return Controls { steer: (limit((x - h.x) * 0.5, -1.0, 1.0) * 127.0).to_i8(), gas, drift: trick }
+    }
+    if w.racers[me].back > 0.0 { return Controls { gas: -127, steer: (k.yaw * 90.0).to_i8() } }
+    let v = k.vel.length()
+    let look = std.f32.min(6.0 + v * 0.3, 17.0)
+    let u = h.u + look
+    let to = if u < lane.long { c.on_way(k.way, u) } else { c.spot(c.further(k.s, look)) }
+    let x = wander * WOBBLE[l]
+    let greedy = chance_of(dice, who, piece, 2) < GREEDY[l]
+    if greedy { for p in c.lane_pads { if p.0 == k.way && p.1.s + 2.0 > u && p.1.s < u + 30.0 { x = p.1.x } } }
+    x = w.make_room(me, x)
+    if greedy && k.item is .None { x = c.want_box(w, k, u, x) }
+    x = w.avoid_on_way(c, me, h.u, x, to.half, chance_of(dice, who, piece, 3) < WATCHES[l])
+    let over = h.x.abs() - (to.half - 2.2)
+    if over > 0.0 { x -= limit(over * 2.0, 0.0, to.half) * (if h.x > 0.0 { 1.0f32 } else { -1.0 }) }
+    x = limit(x, 2.2 - to.half, to.half - 2.2)
+    let f = Flat.of(h.spot)
+    let aim = f.into(to.at.add(to.right.scale(x)).sub(k.at))
+    let go_to = f.into(k.vel)
+    let far = std.f32.max(std.f32.sqrt(aim.x * aim.x + aim.z * aim.z), 4.0)
+    let near_bend = c.way_bend(k.way, h.u + 6.0)
+    let bend = (near_bend + c.way_bend(k.way, h.u + 14.0) + c.way_bend(k.way, h.u + 24.0)) / 3.0
+    let wheel = steer_for(k, v, yaw_of(aim), yaw_of(go_to), far, near_bend, bend, h.u + 12.0 < lane.long, chance_of(dice, who, piece, 4) < DRIFTS[l])
+    let item = !w.racers[me].held && w.should_use(c, me, l, dice, bend)
+    Controls { steer: (wheel.steer * 127.0).to_i8(), gas, drift: wheel.drift, item, back: k.item is .Cork && w.place(me.to_u8()) == 1 }
+}
+fn Course.way_bend(c: Course, way: u8, u: f32) -> f32 {
+    let l = c.lanes[way.to_u64() - 1]
+    c.track_bends[l.first + limit(u / l.step, 0.0, (l.count - 1).to_f32()).to_u64()]
+}
+/// An item box on this strand, just ahead of `u`.
+fn Course.want_box(c: Course, w: World, k: Kart, u: f32, x: f32) -> f32 {
+    let best = x
+    let least: f32 = 1.0e9
+    for b in 0..c.box_ways.len() {
+        if c.box_on[b].0 != k.way || w.boxes & (1u64 << b) == 0 { continue }
+        let d = c.along(k.way, c.box_ways[b].0) - u
+        if d < -6.0 || d > 30.0 { continue }
+        let cost = (c.box_ways[b].1 - x).abs()
+        if cost < least { least = cost; best = c.box_ways[b].1 }
+    }
+    best
+}
+/// Around puddles on a strand, and to the side of a storm.
+fn World.avoid_on_way(w: World, c: Course, me: u64, u: f32, x: f32, half: f32, sees: bool) -> f32 {
+    if !sees { return x }
+    let k = w.karts[me]
+    for i in 0..w.flying.len() {
+        let f = w.flying[i]
+        if f.item is .Storm && w.flights[i].by.to_u64() != me {
+            let d = wrap_half(k.s - w.flights[i].s, c.length())
+            if d > -5.0 && d < 60.0 { return if x < 0.0 { 1.9 - half } else { half - 1.9 } }
+        }
+        if !(f.item is .Spill) || f.way != k.way { continue }
+        let q = c.locate(k.way, f.at, u)
+        if q.u < u + 1.0 || q.u > u + 30.0 || (q.x - x).abs() > 2.6 { continue }
+        return if q.x > 0.0 { q.x - 3.0 } else { q.x + 3.0 }
+    }
+    x
 }
 
 /// The road to follow: 0 for the main one, or a shortcut that this driver takes in this lap.
@@ -185,9 +271,10 @@ fn World.avoid(w: World, c: Course, me: u64, x: f32, half: f32) -> f32 {
 /// Past a slower kart instead of into it.
 fn World.make_room(w: World, me: u64, x: f32) -> f32 {
     let k = w.karts[me]
+    if k.way > 0 { return x }
     let ahead = heading(k.yaw)
     for j in 0..w.karts.len() {
-        if j == me { continue }
+        if j == me || w.karts[j].way > 0 { continue }
         let o = w.karts[j]
         let dx = o.at.x - k.at.x
         let dz = o.at.z - k.at.z

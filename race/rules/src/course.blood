@@ -165,6 +165,9 @@ pub struct Plan {
     pub patches: Vec<Patch> = []
     /// Rules that add to `props` and `solids` when the course is built.
     pub scatter: Vec<Scatter> = []
+    pub rides: Vec<Ride> = []
+    pub fields: Vec<Field> = []
+    pub movers: Vec<Mover> = []
 }
 
 /// A sample of the finished centre line, evenly spaced.

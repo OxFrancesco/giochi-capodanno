@@ -40,6 +40,10 @@ pub fn cue_strikes(c: engine.Cue) -> Vec<Strike> {
     let boom = Patch { a: .Sine, bend: 22.0, bend_time: 0.09, noise: 1.0, noise_time: 0.25, pass: .Low, cut: 900.0, sweep: 2.0, sweep_time: 0.1, decay: 0.55, release: 0.2, drive: 0.9, gain: 1.0, room: 0.2 }
     let bubble = Patch { a: .Sine, bend: -9.0, bend_time: 0.05, slide: 30.0, decay: 0.08, release: 0.03, gain: 0.5, room: 0.18 }
     match c {
+        .Hop | .Squeal | .Tile => cue_strikes(.Jump),
+        .Burst1 | .Burst2 | .Burst3 | .Charge | .Launch => cue_strikes(.Boost),
+        .WallWood | .WallStone => cue_strikes(.Wall),
+        .Cheer | .Crowd => [],
         .Tap => [Strike { at: 0.0, patch: chime(0.09), key: 84.0, hold: 0.04, gain: 0.55 }],
         .Back => [Strike { at: 0.0, patch: chime(0.1), key: 76.0, hold: 0.04, gain: 0.55 }],
         .Toggle => [Strike { at: 0.0, patch: chime(0.07), key: 81.0, hold: 0.03, gain: 0.5 }, Strike { at: 0.05, patch: chime(0.09), key: 88.0, hold: 0.04, gain: 0.5 }],

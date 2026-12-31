@@ -16,18 +16,9 @@ const ONE_TOUCH: u32 = 20
 @derive(Copy)
 pub struct Said { pub seq: u32, pub want: rules.Controls }
 
-/// How far what is drawn of a kart is from where it is now, and the last correction in metres.
+/// How far what is drawn of a kart is from where it is now, in place, direction and head, and the last correction in metres.
 @derive(Copy)
-pub struct Slip { pub at: math.Vec3 = math.Vec3.ZERO, pub vel: math.Vec3 = math.Vec3.ZERO, pub yaw: Spring = Spring {}, pub fixed: f32 = 0.0, pub count: u32 = 0 }
-
-/// Back to nothing on a spring. A correction is never a kick: the kart starts to slide as softly as it stops.
-pub fn Slip.ease(mut s: Slip, speed: f32, dt: f32) {
-    let fade = std.f32.exp(-speed * dt)
-    let push = s.vel.add(s.at.scale(speed)).scale(dt)
-    s.at = s.at.add(push).scale(fade)
-    s.vel = s.vel.sub(push.scale(speed)).scale(fade)
-    s.yaw.follow(0.0, speed + 3.0, dt)
-}
+pub struct Slip { pub at: Slide = Slide {}, pub go: Slide = Slide {}, pub up: Slide = Slide {}, pub fixed: f32 = 0.0, pub count: u32 = 0 }
 
 /// What somebody else seems to be doing.
 @derive(Copy)
@@ -49,6 +40,7 @@ pub struct Crowd {
     was: Vec<rules.Kart>
     /// As they are drawn.
     pub shown: Vec<rules.Kart>
+    pub stands: Vec<Stand>
     /// The same before two of them were kept apart.
     drawn: Vec<rules.Kart>
     pub slips: Vec<Slip>
@@ -82,7 +74,7 @@ pub struct Crowd {
 pub fn Crowd.new() -> Crowd {
     let n = rules.MAX_RACERS
     Crowd {
-        me: 0, now: Vec.with_capacity<rules.Kart>(n), was: Vec.with_capacity<rules.Kart>(n), shown: Vec.with_capacity<rules.Kart>(n), drawn: Vec.with_capacity<rules.Kart>(n)
+        me: 0, now: Vec.with_capacity<rules.Kart>(n), was: Vec.with_capacity<rules.Kart>(n), shown: Vec.with_capacity<rules.Kart>(n), stands: Vec.with_capacity<Stand>(n), drawn: Vec.with_capacity<rules.Kart>(n)
         slips: Vec.with_capacity<Slip>(n), guesses: Vec.with_capacity<Guess>(n), said: Vec.with_capacity<rules.Kart>(n)
         pending: Vec.with_capacity<Said>(PENDING + 1), felt: Vec.with_capacity<u32>(n), flying: Vec.with_capacity<rules.Flying>(64), flights: Vec.with_capacity<Flight>(64)
         heard: Vec.with_capacity<(u8, rules.Happening)>(256), scrap: Vec.with_capacity<rules.Happening>(64), touches: Vec.with_capacity<(u8, rules.Happening)>(512)
@@ -93,6 +85,7 @@ pub fn Crowd.clear(mut w: Crowd) {
     w.now.clear()
     w.was.clear()
     w.shown.clear()
+    w.stands.clear()
     w.drawn.clear()
     w.slips.clear()
     w.guesses.clear()
@@ -134,12 +127,12 @@ priv fn Crowd.advance(mut w: Crowd, c: rules.Course, want: rules.Controls, ahead
     for i in 0..w.now.len() {
         w.scrap.clear()
         if i == w.me && !home {
-            rules.drive(c, mut w.now[i], want, mut w.scrap)
+            rules.drive(c, mut w.now[i], want, tick, mut w.scrap)
             if live { for h in w.scrap { if w.heard.len() < 200 { w.heard.push((i.to_u8(), h)) } } }
             continue
         }
         if ahead > STOP { continue }
-        rules.drive(c, mut w.now[i], w.guesses[i].controls(c, w.now[i], ahead), mut w.scrap)
+        rules.drive(c, mut w.now[i], w.guesses[i].controls(c, w.now[i], ahead), tick, mut w.scrap)
         if ahead > TRUST {
             // Slower and slower, not all at once.
             let slow = 1.0 - std.f32.min((ahead - TRUST).to_f32() * 0.01, 0.08)
@@ -180,6 +173,7 @@ pub fn Crowd.correct(mut w: Crowd, c: rules.Course, karts: [rules.Kart], flying:
         w.now.clear()
         w.was.clear()
         w.shown.clear()
+        w.stands.clear()
         w.drawn.clear()
         w.slips.clear()
         w.guesses.clear()
@@ -190,6 +184,7 @@ pub fn Crowd.correct(mut w: Crowd, c: rules.Course, karts: [rules.Kart], flying:
             w.now.push(k)
             w.was.push(k)
             w.shown.push(k)
+            w.stands.push(stand_of(c, k))
             w.drawn.push(k)
             w.said.push(k)
             w.slips.push(Slip {})
@@ -222,24 +217,29 @@ pub fn Crowd.correct(mut w: Crowd, c: rules.Course, karts: [rules.Kart], flying:
         w.slips[i].count += 1
         if i == w.me && far > w.worst { w.worst = far }
         if far > JUMP || k.respawn > 0.0 && far > 3.0 {
-            w.slips[i].at = math.Vec3.ZERO
-            w.slips[i].vel = math.Vec3.ZERO
-            w.slips[i].yaw = Spring {}
+            w.slips[i].at = Slide {}
+            w.slips[i].go = Slide {}
+            w.slips[i].up = Slide {}
             w.was[i] = k
             continue
         }
         // The last drawing was `part` of the way from `was` to `now`. From the same place on the new way there, whatever is
         // missing to that drawing becomes slip, so the picture does not see the correction.
         let drawn = between(w.was[i], before, w.part)
+        let drawn_stand = stand_of(c, w.was[i]).toward(stand_of(c, before), w.part)
         w.was[i] = k
         w.was[i].at = k.at.sub(k.vel.scale(rules.DT))
         w.was[i].yaw = k.yaw - k.yaw_rate * rules.DT
         let new = between(w.was[i], k, w.part)
-        w.slips[i].at = w.slips[i].at.add(drawn.at.sub(new.at))
-        w.slips[i].yaw.x = wrap(w.slips[i].yaw.x + wrap(drawn.yaw - new.yaw))
+        let new_stand = stand_of(c, w.was[i]).toward(stand_of(c, k), w.part)
+        let l = w.slips[i]
+        l.at.x = l.at.x.add(drawn.at.sub(new.at))
+        l.go.x = l.go.x.add(drawn_stand.ahead.sub(new_stand.ahead))
+        l.up.x = l.up.x.add(drawn_stand.up.sub(new_stand.up))
         // The same for the speed: what is drawn goes on as fast as it went, and turns towards the truth from there.
-        w.slips[i].vel = w.slips[i].vel.add(before.vel.sub(k.vel))
-        w.slips[i].yaw.v += before.yaw_rate - k.yaw_rate
+        l.at.v = l.at.v.add(before.vel.sub(k.vel))
+        l.go.v = l.go.v.sub(new_stand.right().scale(before.yaw_rate - k.yaw_rate))
+        w.slips[i] = l
     }
 }
 
@@ -250,12 +250,16 @@ pub fn Crowd.look(mut w: Crowd, c: rules.Course, part: f32, dt: f32) {
     for i in 0..n {
         let s = w.slips[i]
         // Your own kart is seldom wrong and should answer quickly. The others are guesses, so they may take their time.
-        s.ease(if i == w.me { 8.0 } else { 5.5 }, dt)
+        let speed: f32 = if i == w.me { 8.0 } else { 5.5 }
+        s.at.ease(speed, dt)
+        s.go.ease(speed + 3.0, dt)
+        s.up.ease(speed + 3.0, dt)
         w.slips[i] = s
         let k = between(w.was[i], w.now[i], part)
-        k.at = k.at.add(s.at)
-        k.yaw += s.yaw.x
+        k.at = k.at.add(s.at.x)
         w.shown[i] = k
+        let on = stand_of(c, w.was[i]).toward(stand_of(c, w.now[i]), part)
+        w.stands[i] = Stand.made(on.ahead.add(s.go.x), on.up.add(s.up.x))
     }
     // Two karts that slide to their places at their own pace must not slide through each other. Whatever this moves stays in the slip.
     w.touches.clear()
@@ -266,11 +270,11 @@ pub fn Crowd.look(mut w: Crowd, c: rules.Course, part: f32, dt: f32) {
         w.shown[i].vel = w.drawn[i].vel
         let far = moved.length()
         if far < 0.0001 { continue }
-        w.slips[i].at = w.slips[i].at.add(moved)
+        w.slips[i].at.x = w.slips[i].at.x.add(moved)
         // And it stops sliding into the other one.
         let out = moved.scale(1.0 / far)
-        let into = w.slips[i].vel.dot(out)
-        if into < 0.0 { w.slips[i].vel = w.slips[i].vel.sub(out.scale(into)) }
+        let into = w.slips[i].at.v.dot(out)
+        if into < 0.0 { w.slips[i].at.v = w.slips[i].at.v.sub(out.scale(into)) }
     }
     for i in 0..w.flights.len() {
         let f = w.flights[i]
@@ -318,13 +322,13 @@ priv fn rolling(s: rules.Surface) -> f32 {
 priv fn guess(c: rules.Course, a: rules.Kart, b: rules.Kart, since: f32, old: Guess) -> Guess {
     // The kart follows the wheel with a delay, so the change tells where the wheel is.
     let turn = b.yaw_rate
-    let along = b.vel.dot(ahead(b.yaw))
+    let along = b.vel.dot(stand_of(c, b).ahead)
     let full = rules.TOP * std.f32.max(b.pace, 0.5) * rolling(c.ground(b.at).surface)
     let gas = if since > 0.0 { old.gas } else { clamp01(along / full + 0.1) }
     if since > 0.0 {
         let done = 1.0 - std.f32.exp(-(if b.drift_side != 0 { 8.0 } else { 12.0 }) * since)
         turn = std.f32.clamp(a.yaw_rate + (b.yaw_rate - a.yaw_rate) / done, -4.0, 4.0)
-        let from = a.vel.dot(ahead(a.yaw))
+        let from = a.vel.dot(stand_of(c, a).ahead)
         let lost = (from - along) / since
         // A crash, a spin, a boost or a flight says nothing about the pedal, so what was guessed before still holds.
         let tells = lost < 55.0 && lost > -45.0 && b.grounded && a.grounded && b.spin <= 0.0 && b.boost <= 0.0 && a.boost <= 0.0 && b.respawn <= 0.0
@@ -345,7 +349,7 @@ priv fn guess(c: rules.Course, a: rules.Kart, b: rules.Kart, since: f32, old: Gu
 
 /// The controls for the tick `ahead` ticks after the snapshot.
 priv fn Guess.controls(g: Guess, c: rules.Course, k: rules.Kart, ahead: u32) -> rules.Controls {
-    let v = k.vel.dot(client.ahead(k.yaw))
+    let v = k.vel.dot(stand_of(c, k).ahead)
     // From the wheel as it was to the bend as it is here, the further from the snapshot the more.
     let trust = g.road * clamp01(ahead.to_f32() / 12.0)
     let turn = std.f32.lerp(g.turn, v * c.bend(k.s + v * 0.1), trust)

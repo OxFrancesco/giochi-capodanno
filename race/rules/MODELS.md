@@ -56,5 +56,36 @@ after building (the list from `plans()` only has the few placed by hand).
 | 166 | gantry | over the road, 1.5 deep | motorway gantry with glowing arrows | Skyline |
 | 167 | parked van | 2.2 x 2.4 x 5 | delivery van, lights on | Skyline |
 
+## Second round
+
+Planets are placed by `Course.planets`: `at`, `radius`, and `up`, the axis across the road, which is the model's +Y. Make them with a radius of exactly 10 m
+and the origin in the middle; they are scaled by radius / 10. The road is a flat belt around the equator, 0.35 m above it, so keep the equator smooth
+(6 m to each side) and put the interesting things towards the poles.
+
+| id | name | size | look | where |
+|---|---|---|---|---|
+| 200 | orange planet | radius 10 | a peeled-looking orange, dimpled skin, one leaf and a tiny tree at a pole | Orbita |
+| 201 | plum planet | radius 10 | deep violet plum with frost, craters. Rings are road, not part of the model | Orbita |
+| 202 | hollow melon | inside radius 10, wall 0.8 | a hollow shell, dark green stripes outside, red with glowing seeds inside. Open belt 3 m wide on one side, where karts fly in and out | Orbita |
+| 203 | split pomegranate | radius 10 | cut in two halves along the plane through the axis, 5 m apart, ruby seeds glowing in the cut faces | Orbita |
+| 204 | lemon planet | radius 10 | lemon with small hills like zest, a paper umbrella at each pole | Orbita |
+| 205 | the whirl | radius 10 | a dark drain in space: black middle of radius 2, a flat swirl of coffee and cream around it, glowing rim | Orbita |
+| 206 | lava rock | radius 10 | black rock floating in the air, glowing cracks, drips | Volcano |
+| 207 | ice planet | radius 10 | a ball of blue ice, snow at the poles, a frozen fir tree inside | Glacier |
+| 210 | launcher | opening 14 wide, 7 high, 9 long | the neck of a big soda bottle on a cradle, lying along -Z. Origin on the road where the flight begins. Scaled by half road width / 7 | Skyline, Orbita |
+| 211 | waterspout | radius 9, 55 high | a turning column of water, wider at the top. Origin at sea level | Lagoon |
+| 212 | crater smoke | radius 14, 70 high | a slow column of smoke lit from below | Volcano |
+| 213 | landing ring | radius 9 | thin glowing ring, stands across the end of a flight | all |
+| 220 | tile | 2 x 0.6 x 2 | a slab, top at the origin. Scaled to the mover: `half` across, `long` along. Glows at its edges, red when it is about to go | Volcano |
+| 221 | snowball | radius 1 | a rolling ball of snow with twigs in it, scaled to the mover's `half` | Glacier |
+| 222 | keg | radius 1, 2.6 wide | a wooden keg on its side, iron hoops, scaled to `half` | Skyline |
+| 223 | geyser | 4 x 1 x 4 | a vent in the road, scaled to `half` / 2 | Volcano |
+| 230 | frozen wave | tube radius 13, 80 long | a breaking wave of ice, curled into a tube that is open at one side. Along -Z, origin at the bottom of the tube at its start | Glacier |
+| 231 | cork rock | 6 x 9 x 6 | a cork floating in space, with dust and a small crater | Orbita |
+| 232 | ice cube rock | 7 x 7 x 7 | a big ice cube with bubbles inside | Orbita |
+| 233 | straw satellite | 14 x 3 x 3 | striped straws tied together, two solar panels of lime slices | Orbita |
+| 234 | lantern buoy | 1.4 x 3 x 1.4 | a floating lamp in warm light, on both sides of the road | Orbita |
+| 235 | sugar comet | 5 x 5 x 14 | a lump of sugar with a glittering tail along +Z | Orbita |
+
 Not models: the road, its walls, the pillars of bridges, boosts, ramps, water and lava. The renderer makes those from `Course.spots`,
 `Spot.wall`, `Spot.bridge`, `Plan.sea` and `Plan.pools`. On Volcano the "water" is lava.

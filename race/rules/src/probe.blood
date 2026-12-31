@@ -82,11 +82,24 @@ fn Course.probe(c: Course, at: math.Vec3) -> Probe {
         out.normal = a.up.lerp(c.all[c.after(top)].up, top_t)
         out.surface = a.surface
         if top < c.roads[0].count { c.on_strip(top, top_t, at, mut out) }
-    } else {
-        out.normal = math.Vec3.new(-ground.1, 1.0, -ground.2).normalize_or_zero()
-        out.surface = c.made_of(at.x, at.z, ground.0, ground.1 * ground.1 + ground.2 * ground.2)
-    }
+    } else { c.bare(at, mut out) }
     out
+}
+/// The land alone.
+fn Course.bare(c: Course, at: math.Vec3, mut out: Probe) {
+    let ground = c.slope(at.x, at.z)
+    out.on = false
+    out.y = ground.0
+    out.normal = math.Vec3.new(-ground.1, 1.0, -ground.2).normalize_or_zero()
+    out.surface = c.made_of(at.x, at.z, ground.0, ground.1 * ground.1 + ground.2 * ground.2)
+}
+/// `probe`, with the tiles that are gone in this tick and the tide.
+fn Course.under(c: Course, at: math.Vec3, tick: u32) -> Probe {
+    let p = c.probe(at)
+    if !p.on || c.it.movers.is_empty() || p.near >= c.roads[0].count { return p }
+    let s = c.s_of(p.near, p.t)
+    if c.gone(s, p.x, tick) { c.bare(at, mut p) } else if c.flooded(s, p.y, tick) { p.surface = .Water }
+    p
 }
 
 /// Far from every road: goes along the road from a sample that is roughly near to the one that is nearest.
@@ -146,8 +159,10 @@ pub fn Course.ground(c: Course, at: math.Vec3) -> Ground {
     Ground { y: p.y, normal: p.normal, surface: p.surface, s: c.s_of(p.near, p.t), x: p.x, road: c.road_of(p.near).to_u8() }
 }
 
-/// A place on the main road. `s` may be below 0 or more than a lap.
+/// A place on the lap, also where a ride has taken the main road's place. `s` may be below 0 or more than a lap.
 pub fn Course.spot(c: Course, s: f32) -> Spot {
+    let w = c.way_at(s)
+    if w.0 > 0 { return c.on_way(w.0, w.1) }
     let r = c.roads[0]
     let k = std.f32.rem_euclid(s, r.span) / r.step
     let i = std.num.min(k.to_u64(), r.count - 1)

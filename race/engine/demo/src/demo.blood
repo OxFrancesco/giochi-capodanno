@@ -13,6 +13,10 @@ priv struct Show {
     /// Above 0: time moves by this much each frame, so pictures repeat exactly.
     steady: f32
     allocs: u64
+    skids: engine.Skids
+    /// The second scene, once it was asked for.
+    orbit: Vec<Orbit>
+    light: engine.Light
 }
 
 priv const N: noise.Noise = noise.Noise { seed: 9 }
@@ -90,7 +94,7 @@ pub fn demo_open(w: f32, h: f32, dpr: f32) -> u64 needs { engine.Host } {
     plant(mut r, spots)
     engine.Host.host_log("renderer ${(made - began).to_u32()} ms, course ${(landed - made).to_u32()} ms, lap ${length.to_u32()} m")
     let camera = engine.Camera { at: math.Vec3.new(0.0, 20.0, 0.0), look: math.Vec3.ZERO }
-    std.hot.box_new(Show { r: move r, f: engine.Frame.new(camera, light), sparks: engine.Sparks.new(1200), spots: move spots, length, last: 0.0, clock: 0.0, view: 0, steady: 0.0, allocs: 0 })
+    std.hot.box_new(Show { r: move r, f: engine.Frame.new(camera, light), sparks: engine.Sparks.new(1600), spots: move spots, length, last: 0.0, clock: 0.0, view: 0, steady: 0.0, allocs: 0, skids: engine.Skids.new(1200), orbit: [], light })
 }
 
 priv fn plant(mut r: engine.Renderer, spots: [engine.RoadSpot]) {
@@ -119,7 +123,15 @@ priv fn plant(mut r: engine.Renderer, spots: [engine.RoadSpot]) {
 @export("demo_set")
 pub fn demo_set(handle: u64, view: u32, quality: u32, clock: f32, steady: f32) needs { engine.Host } {
     std.hot.with_box_mut(handle) { mut s: Show =>
+        if view >= 20 && s.orbit.len() == 0 {
+            s.r.clear_course()
+            let began = engine.Host.host_now()
+            s.orbit.push(Orbit.build(mut s.r))
+            engine.Host.host_log("orbit ${(engine.Host.host_now() - began).to_u32()} ms")
+        }
         s.view = view
+        s.skids.clear()
+        s.sparks.clear()
         s.clock = clock
         s.steady = steady
         s.r.fix_scale(steady > 0.0)
@@ -171,6 +183,15 @@ priv fn Show.picture(mut s: Show, dt: f32) needs { engine.Host } {
     let t = s.clock
     s.f.clear()
     s.f.time = t
+    if s.orbit.len() > 0 {
+        s.orbit[0].picture(s.r, mut s.f, mut s.sparks, mut s.skids, s.view, t, dt)
+        s.sparks.step(dt)
+        s.skids.step(dt)
+        s.sparks.fill(mut s.f)
+        s.skids.fill(mut s.f)
+        s.r.draw(mut s.f)
+        return
+    }
     let lead = t * 27.0
     for i in 0..12u32 {
         let k = i.to_f32()
@@ -185,23 +206,17 @@ priv fn Show.picture(mut s: Show, dt: f32) needs { engine.Host } {
         let pose = engine.KartPose {
             at, yaw, up: p.up, kart: (i % 8).to_u8(), driver: (i * 3 % 8).to_u8(), color: colors[(i % 6).to_u64()]
             steer: -slide * 0.8 + std.f32.cos(t * 0.55 + k * 1.9) * -0.1, lean: slide * 0.16, pitch: if boost { 0.05 } else { 0.0 }, roll: way / 0.34, glow: 0.0
+            charge: if drift { std.f32.min(std.f32.rem_euclid(t * 0.7 + k, 3.5), 3.0) } else { 0.0 }, boost: if boost { 1.0 + (i / 5).to_f32() } else { 0.0 }
         }
         s.r.kart(mut s.f, pose)
         if i == 3 { s.r.model(mut s.f, engine.SHIELD_MODEL, engine.Instance.at(at, yaw, 1.0)) }
         let back = math.Vec3.new(std.f32.sin(yaw), 0.0, std.f32.cos(yaw))
         let vel = p.ahead.scale(27.0)
-        let side = back.cross(math.Vec3.Y)
         if drift {
-            for n in 0..2 {
-                let w = at.add(back.scale(0.8)).add(side.scale(if n == 0 { -0.6 } else { 0.6 })).add(math.Vec3.new(0.0, 0.08, 0.0))
-                s.sparks.burst(.Sparks, w, vel.scale(0.5), 2, math.Vec4.new(1.0, 0.75, 0.3, 1.0))
-                s.sparks.burst(.Smoke, w, vel.scale(0.15), 1, math.Vec4.new(0.9, 0.9, 0.92, 0.5))
-            }
+            s.sparks.drift(pose, vel, -1.0, dt)
+            s.skids.drift(i.to_u64(), pose, 0.8)
         }
-        if boost {
-            s.sparks.burst(.Flame, at.add(back.scale(1.25)).add(side.scale(0.3)).add(math.Vec3.new(0.0, 0.5, 0.0)), vel.scale(0.8), 2, math.Vec4.ONE)
-            s.sparks.burst(.Flame, at.add(back.scale(1.25)).sub(side.scale(0.3)).add(math.Vec3.new(0.0, 0.5, 0.0)), vel.scale(0.8), 2, math.Vec4.ONE)
-        }
+        s.sparks.boost(pose, vel, dt)
         if i == 7 { s.sparks.burst(.Dust, at.add(back.scale(0.9)), vel.scale(0.2), 1, math.Vec4.new(0.5, 0.38, 0.24, 0.6)) }
     }
     for row in 0..9 {
@@ -212,7 +227,9 @@ priv fn Show.picture(mut s: Show, dt: f32) needs { engine.Host } {
         }
     }
     s.sparks.step(dt)
+    s.skids.step(dt)
     s.sparks.fill(mut s.f)
+    s.skids.fill(mut s.f)
     let me = along(s.spots, s.length, lead - 2.0)
     let front = along(s.spots, s.length, lead + 8.0)
     s.f.speed = 0.0

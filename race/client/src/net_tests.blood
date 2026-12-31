@@ -28,7 +28,7 @@ priv fn drive_late(n: u64, late: u64, ticks: u64) -> (f32, f32) {
     w.correct(c, karts, [], 1, 0, false, 0)
     for t in 0..ticks {
         let wants: Vec<rules.Controls> = [rival(i, t) for i in 0..n]
-        for i in 0..n { rules.drive(c, mut karts[i], wants[i], mut scrap) }
+        for i in 0..n { rules.drive(c, mut karts[i], wants[i], 1, mut scrap) }
         rules.bump(c, mut karts, mut touches)
         scrap.clear()
         touches.clear()

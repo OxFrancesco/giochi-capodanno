@@ -122,7 +122,7 @@ test "a warm race allocates nothing" {
     let before = std.perf.heap_allocs()
     for t in 0..3000u64 {
         mine.clear()
-        drive(c, mut k, Controls { gas: 127, steer: (t % 200).to_i8(), drift: t % 90 > 30 }, mut mine)
+        drive(c, mut k, Controls { gas: 127, steer: (t % 200).to_i8(), drift: t % 90 > 30 }, 1, mut mine)
     }
     assert std.perf.heap_allocs() == before
 }
@@ -161,14 +161,14 @@ test "drifting charges, and letting go gives a boost" {
     let c = Course.build(lagoon())
     let k = c.grid(0)
     let out: Vec<Happening> = []
-    for t in 0..120 { drive(c, mut k, Controls { gas: 127 }, mut out) }
+    for t in 0..120 { drive(c, mut k, Controls { gas: 127 }, 1, mut out) }
     assert k.vel.length() > 25.0 && k.vel.length() < 43.0
     k.boost = 0.0
     out.clear()
-    for t in 0..80 { drive(c, mut k, Controls { gas: 127, steer: 60, drift: true }, mut out) }
+    for t in 0..80 { drive(c, mut k, Controls { gas: 127, steer: 60, drift: true }, 1, mut out) }
     assert out.contains(.Slid) && out.contains(.Charged(1))
     assert k.drift_side == 1
-    drive(c, mut k, Controls { gas: 127 }, mut out)
+    drive(c, mut k, Controls { gas: 127 }, 1, mut out)
     assert k.boost > 0.6 && k.drift_side == 0
 }
 
@@ -177,7 +177,7 @@ test "whoever drives into the water comes back on the road" {
     let k = Kart { at: c.spot(460.0).at, yaw: 0.0, vel: math.Vec3.ZERO, up: math.Vec3.Y, s: 460.0, gate: 3, lap: 0 }
     k.at = k.at.add(c.spot(460.0).right.scale(16.0))
     let out: Vec<Happening> = []
-    for t in 0..400 { drive(c, mut k, Controls {}, mut out) }
+    for t in 0..400 { drive(c, mut k, Controls {}, 1, mut out) }
     assert out.contains(.Splash) && out.contains(.Respawned)
     let g = c.ground(k.at)
     assert g.surface is .Road | .Boost && g.x.abs() < 3.0 && (k.at.y - g.y).abs() < 0.1 && (k.s - 460.0).abs() < 8.0
@@ -188,7 +188,7 @@ test "cutting half of the lap brings you back to the gate you missed" {
     let far = c.spot(1200.0)
     let k = Kart { at: far.at, yaw: yaw_of(far.ahead), vel: math.Vec3.ZERO, up: math.Vec3.Y, s: 100.0, gate: 1, lap: 0 }
     let out: Vec<Happening> = []
-    for t in 0..400 { drive(c, mut k, Controls { gas: 10 }, mut out) }
+    for t in 0..400 { drive(c, mut k, Controls { gas: 10 }, 1, mut out) }
     assert out.contains(.Respawned) && k.gate <= 2 && k.s < 200.0
 }
 

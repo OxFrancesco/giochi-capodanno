@@ -193,7 +193,7 @@ priv fn land_bounds(tall: [f32], n: u64) -> Vec<math.Vec2> {
 }
 
 /// What is left of `LandMade` while driving.
-pub struct Ground {
+pub struct LandState {
     on: bool
     cells: u32
     size: f32
@@ -205,7 +205,7 @@ pub struct Ground {
 }
 
 /// Chooses the patches for this camera: small ones near, big ones far. Four floats each: corner x and z, side, end of its range.
-pub fn Ground.pick(g: Ground, e: Eye, reach: f32, mut out: Vec<f32>) {
+pub fn LandState.pick(g: LandState, e: Eye, reach: f32, mut out: Vec<f32>) {
     let level: u32 = 0
     let side = g.cells / PATCH
     let from: u64 = 0
@@ -217,7 +217,7 @@ pub fn Ground.pick(g: Ground, e: Eye, reach: f32, mut out: Vec<f32>) {
     g.split(e, reach, level, from, 0, 0, mut out)
 }
 
-pub fn Ground.split(g: Ground, e: Eye, reach: f32, level: u32, from: u64, x: u64, z: u64, mut out: Vec<f32>) {
+pub fn LandState.split(g: LandState, e: Eye, reach: f32, level: u32, from: u64, x: u64, z: u64, mut out: Vec<f32>) {
     let side: f32 = g.size * (PATCH << level).to_f32() / g.cells.to_f32()
     let count = (g.cells / PATCH >> level).to_u64()
     let b = g.bounds[from + z * count + x]

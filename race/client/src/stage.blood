@@ -10,7 +10,8 @@ pub struct Stage {
     wide: f32
     /// Up on the map, and how big the outline is on it.
     pub size: math.Vec2
-    pub time: f32 = 0.0
+    /// What the camera shows before the lights.
+    pub stops: Vec<Stop>
 }
 
 priv fn look_of_road(s: rules.Spot) -> engine.RoadLook {
@@ -107,7 +108,8 @@ pub fn Stage.build(mut r: engine.Renderer, index: u8) -> Stage needs { engine.Ho
     let wide = std.f32.max(hi.x - lo.x, hi.y - lo.y)
     let middle = lo.add(hi).scale(0.5)
     for i in 0..outline.len() { outline[i] = outline[i].sub(middle).scale(1.0 / wide) }
-    Stage { course, index, outline, middle, wide, size: hi.sub(lo).scale(1.0 / wide) }
+    let stops = stops_of(course)
+    Stage { course, index, stops, outline, middle, wide, size: hi.sub(lo).scale(1.0 / wide) }
 }
 
 /// A place in the world as a place on the outline.

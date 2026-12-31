@@ -1,0 +1,476 @@
+/// Roads with an up of their own, and flights between them. A `Ride` takes the place of a piece of the main road: it is written as a list of
+/// moves, like instructions for walking, from where it leaves the road to where it comes back.
+namespace rules
+
+/// One instruction. Lengths in metres, angles in radians. "Up" and "right" are the kart's own, wherever it hangs at that moment.
+@derive(Copy)
+pub enum Move {
+    Go { long: f32 }
+    /// The road curls up in front: a loop is a whole turn. `side` metres to the right in all, so it doesn't meet itself.
+    Curl { radius: f32, turn: f32, side: f32 }
+    /// A bend, to the left when `turn` is positive. The road leans into it by `lean` and climbs `climb` metres.
+    Bend { radius: f32, turn: f32, lean: f32, climb: f32 }
+    /// Straight on, while the road turns around its own middle line.
+    Roll { long: f32, turn: f32 }
+    /// A corkscrew along the inside of a tube.
+    Barrel { radius: f32, long: f32, turn: f32 }
+    /// Around the outside of a small planet, over its top.
+    Around { radius: f32, turn: f32, side: f32, model: u16 }
+    /// Around the inside of a hollow one.
+    Inside { radius: f32, turn: f32, side: f32, model: u16 }
+    /// Fired through space, to a place `long` ahead, `up` above and `side` to the right. There the road goes on, turned by `turn` to the left,
+    /// by `dip` nose up and by `roll` to the right. The path rises `high` above the straight way.
+    Fly { long: f32, up: f32, side: f32, turn: f32, dip: f32, roll: f32, high: f32 }
+    /// Fired back to the main road, where the ride ends. Only as the last one.
+    Land { high: f32 }
+    /// From here on.
+    Wide { half: f32 }
+    Floor { surface: Surface }
+    Walls { wall: Wall }
+    /// A boost strip and a row of item boxes, right here.
+    Pad { x: f32, half_wide: f32 }
+    Boxes
+}
+
+/// Takes the main road's place from `from_s` to `to_s`. If the last move isn't `.Land`, the road curves back to the main one by itself.
+pub struct Ride { pub from_s: f32, pub to_s: f32, pub moves: Vec<Move>, pub wall: Wall = .Both }
+
+/// A round thing a ride goes around or through. `up` is the axis across the road. Models from 200 are made for a radius of 10 metres.
+@derive(Copy)
+pub struct Planet { pub at: math.Vec3, pub radius: f32, pub model: u16, pub up: math.Vec3 }
+
+/// One piece of a ride: a strand to drive on, or a flight. `Kart.way` is its number plus 1.
+@derive(Copy)
+struct Lane {
+    /// Its samples in `Course.track`.
+    first: u64
+    count: u64
+    step: f32
+    long: f32
+    /// The part of the lap it stands for.
+    from_s: f32
+    span: f32
+    flight: bool
+    /// The ways before and after it, 0 for the main road.
+    prev: u8
+    next: u8
+}
+
+/// About the metres between two samples of a strand.
+priv const LANE_STEP: f32 = 1.0
+
+@derive(Copy)
+struct Frame { at: math.Vec3, ahead: math.Vec3, up: math.Vec3 }
+fn Frame.right(f: Frame) -> math.Vec3 { f.ahead.cross(f.up) }
+
+priv fn turned(v: math.Vec3, axis: math.Vec3, angle: f32) -> math.Vec3 {
+    let sc = std.f32.sin_cos(angle)
+    v.scale(sc.1).add(axis.cross(v).scale(sc.0)).add(axis.scale(axis.dot(v) * (1.0 - sc.1)))
+}
+fn Frame.pitch(f: Frame, angle: f32) -> Frame { let r = f.right(); Frame { ahead: turned(f.ahead, r, angle), up: turned(f.up, r, angle), ..f } }
+fn Frame.turn(f: Frame, angle: f32) -> Frame { Frame { ahead: turned(f.ahead, f.up, angle), ..f } }
+fn Frame.roll(f: Frame, angle: f32) -> Frame { Frame { up: turned(f.up, f.ahead, angle), ..f } }
+fn Frame.walk(f: Frame, by: math.Vec3) -> Frame { Frame { at: f.at.add(by), ..f } }
+
+/// Writes rides as it walks.
+struct Walker {
+    now: Frame
+    half: f32
+    surface: Surface = .Road
+    wall: Wall
+    line: Vec<Spot> = []
+    pads: Vec<Strip> = []
+    boxes: Vec<f32> = []
+    far: f32 = 0.0
+}
+fn Walker.mark(mut w: Walker, at: math.Vec3, up: math.Vec3) {
+    if !w.line.is_empty() { w.far += at.distance(w.line[w.line.len() - 1].at) }
+    w.line.push(Spot { at, ahead: w.now.ahead, right: math.Vec3.X, up, half: w.half, surface: w.surface, bridge: true, wall: w.wall })
+}
+
+/// Turns the plan's rides into lanes. The main road gets a gap where they are.
+fn Course.lay_rides(mut c: Course) {
+    let rides = std.mem.take(mut c.it.rides)
+    let road = c.roads[0]
+    for r in rides {
+        let i0 = (r.from_s / road.step).to_u64() % road.count
+        let i1 = (r.to_s / road.step).to_u64() % road.count
+        let a = c.all[i0]
+        let z = c.all[i1]
+        let from = i0.to_f32() * road.step
+        let span = std.f32.rem_euclid(i1.to_f32() * road.step - from, road.span)
+        let i = i0
+        while i != i1 {
+            c.all[i].surface = .Void
+            c.covered[i] = true
+            i = (i + 1) % road.count
+        }
+        let w = Walker { now: Frame { at: a.at, ahead: a.ahead, up: a.up }, half: a.half, wall: r.wall }
+        let end = Frame { at: z.at, ahead: z.ahead, up: z.up }
+        let first = c.lanes.len()
+        w.mark(a.at, a.up)
+        let landed = false
+        for m in r.moves {
+            match m {
+                .Fly { long, up, side, turn, dip, roll, high } => {
+                    let s = w.now
+                    let to = Frame { at: s.at.add(s.ahead.scale(long)).add(s.up.scale(up)).add(s.right().scale(side)), ..s }.turn(turn).pitch(dip).roll(roll)
+                    c.finish_lane(mut w)
+                    c.fly(s, to, w.half, w.half, high)
+                    w.now = to
+                    w.mark(to.at, to.up)
+                }
+                .Land(high) => {
+                    let s = w.now
+                    c.finish_lane(mut w)
+                    c.fly(s, end, w.half, z.half, high)
+                    landed = true
+                }
+                _ => c.walk_move(mut w, m)
+            }
+        }
+        if !landed {
+            w.home(end, z.half)
+            c.finish_lane(mut w)
+        }
+        // The lap goes on evenly along all of them.
+        let all: f32 = 0.0
+        for n in first..c.lanes.len() { all += c.lanes[n].long }
+        let done: f32 = 0.0
+        let last = c.lanes.len() - 1
+        for n in first..c.lanes.len() {
+            let l = c.lanes[n]
+            c.lanes[n].from_s = std.f32.rem_euclid(from + span * done / all, road.span)
+            c.lanes[n].span = span * l.long / all
+            c.lanes[n].prev = if n == first { 0 } else { n.to_u8() }
+            c.lanes[n].next = if n == last { 0 } else { (n + 2).to_u8() }
+            done += l.long
+        }
+    }
+    c.it.rides = move rides
+    c.bend_lanes()
+}
+
+fn Course.walk_move(mut c: Course, mut w: Walker, m: Move) {
+    match m {
+        .Go(long) => {
+            let n = parts(long)
+            for i in 0..n {
+                w.now = w.now.walk(w.now.ahead.scale(long / n.to_f32()))
+                w.mark(w.now.at, w.now.up)
+            }
+        }
+        .Curl { radius, turn, side } => w.curl(radius, turn, side)
+        .Around { radius, turn, side, model } => {
+            let axis = w.now.right()
+            c.planets.push(Planet { at: w.now.at.sub(w.now.up.scale(radius)).add(axis.scale(side * 0.5)), radius: radius - 0.35, model, up: axis })
+            w.curl(radius, -turn, side)
+        }
+        .Inside { radius, turn, side, model } => {
+            let axis = w.now.right()
+            // The shell is outside of the road's edges.
+            let shell = std.f32.sqrt(radius * radius + w.half * w.half) + 0.6
+            c.planets.push(Planet { at: w.now.at.add(w.now.up.scale(radius)).add(axis.scale(side * 0.5)), radius: shell, model, up: axis })
+            w.curl(radius, turn, side)
+        }
+        .Bend { radius, turn, lean, climb } => {
+            let n = parts(radius * turn.abs())
+            let by = turn / n.to_f32()
+            let up = w.now.up
+            for i in 0..n {
+                let t = (i + 1).to_f32() / n.to_f32()
+                let f = w.now.turn(by * 0.5)
+                f = f.walk(f.ahead.scale(2.0 * radius * std.f32.sin(by.abs() * 0.5))).walk(up.scale(climb * (ease(t) - ease(i.to_f32() / n.to_f32()))))
+                w.now = f.turn(by * 0.5)
+                // Into the bend, growing and fading at its ends.
+                let much = ease(std.f32.min(t, 1.0 - t) * 4.0) * lean * (if turn > 0.0 { -1.0f32 } else { 1.0 })
+                w.mark(w.now.at, w.now.roll(much).up)
+            }
+        }
+        .Roll { long, turn } => {
+            let n = parts(long)
+            let start = w.now
+            for i in 0..n {
+                let t = (i + 1).to_f32() / n.to_f32()
+                w.now = start.walk(start.ahead.scale(long * t)).roll(turn * ease(t))
+                w.mark(w.now.at, w.now.up)
+            }
+        }
+        .Barrel { radius, long, turn } => {
+            let n = parts(long + radius * turn.abs())
+            let start = w.now
+            let axis = start.at.add(start.up.scale(radius))
+            for i in 0..n {
+                let t = (i + 1).to_f32() / n.to_f32()
+                let f = start.roll(turn * ease(t))
+                w.now = Frame { at: axis.add(start.ahead.scale(long * t)).sub(f.up.scale(radius)), ..f }
+                w.mark(w.now.at, w.now.up)
+            }
+        }
+        .Wide(half) => { w.half = half }
+        .Floor(surface) => { w.surface = surface }
+        .Walls(wall) => { w.wall = wall }
+        .Pad { x, half_wide } => w.pads.push(Strip { s: w.far, x, half_wide, long: 7.0 })
+        .Boxes => w.boxes.push(w.far)
+        _ => {}
+    }
+}
+/// Pieces of about half a metre.
+priv fn parts(long: f32) -> u64 { std.f32.max(std.f32.ceil(long * 2.0), 2.0).to_u64() }
+
+fn Walker.curl(mut w: Walker, radius: f32, turn: f32, side: f32) {
+    let n = parts(radius * turn.abs())
+    let by = turn / n.to_f32()
+    let axis = w.now.right()
+    for i in 0..n {
+        let f = w.now.pitch(by * 0.5)
+        f = f.walk(f.ahead.scale(2.0 * radius * std.f32.sin(by.abs() * 0.5)))
+        w.now = f.pitch(by * 0.5).walk(axis.scale(side * (ease((i + 1).to_f32() / n.to_f32()) - ease(i.to_f32() / n.to_f32()))))
+        w.mark(w.now.at, w.now.up)
+    }
+}
+
+/// Curves over to where the main road goes on.
+fn Walker.home(mut w: Walker, to: Frame, half: f32) {
+    let a = w.now
+    let far = a.at.distance(to.at)
+    if far < 0.5 { return }
+    let n = parts(far * 1.1)
+    let from_half = w.half
+    for i in 0..n {
+        let t = (i + 1).to_f32() / n.to_f32()
+        w.half = mix(from_half, half, ease(t))
+        w.mark(hermite(a, to, far, t), a.up.lerp(to.up, ease(t)).normalize_or_zero())
+    }
+    w.now = to
+}
+priv fn hermite(a: Frame, b: Frame, pull: f32, t: f32) -> math.Vec3 {
+    let u = 1.0 - t
+    let k = pull / 3.0
+    let p1 = a.at.add(a.ahead.scale(k))
+    let p2 = b.at.sub(b.ahead.scale(k))
+    a.at.scale(u * u * u).add(p1.scale(3.0 * u * u * t)).add(p2.scale(3.0 * u * t * t)).add(b.at.scale(t * t * t))
+}
+
+/// The path of a launch.
+fn Course.fly(mut c: Course, a: Frame, b: Frame, from_half: f32, to_half: f32, high: f32) {
+    let far = a.at.distance(b.at)
+    let n = parts(far)
+    let line: Vec<Spot> = []
+    let up = a.up.add(b.up).normalize_or_zero()
+    for i in 0..n + 1 {
+        let t = i.to_f32() / n.to_f32()
+        line.push(Spot {
+            at: hermite(a, b, far, t).add(up.scale(high * 4.0 * t * (1.0 - t))), ahead: a.ahead, right: math.Vec3.X
+            up: a.up.lerp(b.up, ease(t)).normalize_or_zero(), half: mix(from_half, to_half, t), surface: .Void, bridge: true, wall: .None
+        })
+    }
+    c.add_lane(line, true, a.ahead, b.ahead)
+}
+
+/// Makes a strand of what the walker has walked since the last flight.
+fn Course.finish_lane(mut c: Course, mut w: Walker) {
+    let line = std.mem.take(mut w.line)
+    if line.len() > 3 && w.far > 2.0 {
+        let start = (line[1].at.sub(line[0].at)).normalize_or_zero()
+        c.add_lane(line, false, start, w.now.ahead)
+        let way = c.lanes.len().to_u8()
+        for p in w.pads { c.lane_pads.push((way, p)) }
+        for b in w.boxes { c.lane_boxes.push((way, b)) }
+    }
+    w.pads.clear()
+    w.boxes.clear()
+    w.far = 0.0
+}
+
+fn Course.add_lane(mut c: Course, move line: Vec<Spot>, flight: bool, start: math.Vec3, end: math.Vec3) {
+    let n = line.len()
+    if !flight {
+        // Where one move goes over into the next, the bend begins softly.
+        let next: Vec<math.Vec3> = [p.at for p in line]
+        for round in 0..10 {
+            for i in 1..n - 1 { next[i] = line[i].at.lerp(line[i - 1].at.add(line[i + 1].at).scale(0.5), 0.5) }
+            for i in 1..n - 1 { line[i].at = next[i] }
+        }
+    }
+    let far: Vec<f32> = Vec.with_capacity(n)
+    far.push(0.0)
+    for i in 1..n { far.push(far[i - 1] + line[i].at.distance(line[i - 1].at)) }
+    let long = far[n - 1]
+    let count = std.f32.max(std.f32.round(long / LANE_STEP), 3.0).to_u64() + 1
+    let step = long / (count - 1).to_f32()
+    let first = c.track.len()
+    let j: u64 = 0
+    for i in 0..count {
+        let s = i.to_f32() * step
+        while j + 2 < n && far[j + 1] < s { j += 1 }
+        let a = line[j]
+        let b = line[j + 1]
+        let t = limit((s - far[j]) / std.f32.max(far[j + 1] - far[j], 0.0001), 0.0, 1.0)
+        c.track.push(Spot { at: a.at.lerp(b.at, t), up: a.up.lerp(b.up, t), half: mix(a.half, b.half, t), ..a })
+    }
+    for i in 0..count {
+        let p = c.track[first + (if i == 0 { 0 } else { i - 1 })].at
+        let q = c.track[first + std.num.min(i + 1, count - 1)].at
+        let ahead = if i == 0 { start } else if i == count - 1 { end } else { q.sub(p).normalize_or_zero() }
+        let me = c.track[first + i]
+        let up = me.up.sub(ahead.scale(me.up.dot(ahead))).normalize_or_zero()
+        c.track[first + i].ahead = ahead
+        c.track[first + i].up = up
+        c.track[first + i].right = ahead.cross(up)
+    }
+    c.lanes.push(Lane { first, count, step, long, from_s: 0.0, span: 1.0, flight, prev: 0, next: 0 })
+}
+
+/// How much each strand bends to its own left, for the computer drivers.
+fn Course.bend_lanes(mut c: Course) {
+    for i in 0..c.track.len() { c.track_bends.push(0.0) }
+    for l in c.lanes {
+        for i in 0..l.count {
+            let a = c.track[l.first + (if i < 5 { 0 } else { i - 5 })]
+            let b = c.track[l.first + std.num.min(i + 5, l.count - 1)]
+            let me = c.track[l.first + i]
+            c.track_bends[l.first + i] = -b.ahead.sub(a.ahead).dot(me.right) / (std.num.min(i + 5, l.count - 1) - (if i < 5 { 0 } else { i - 5 })).to_f32() / l.step
+        }
+    }
+}
+
+// ---------- for everybody ----------
+
+/// How many ways there are besides the land. `Kart.way` goes from 1 to this.
+pub fn Course.ways(c: Course) -> u64 { c.lanes.len() }
+/// The samples of way `way` (from 1), about a metre apart. `up` points anywhere. A flight has the surface `.Void`: there is nothing to draw but its path.
+pub fn Course.way_spots(c: Course, way: u8) -> [Spot] {
+    let l = c.lanes[way.to_u64() - 1]
+    c.track[l.first..l.first + l.count]
+}
+pub fn Course.is_flight(c: Course, way: u8) -> bool { way > 0 && c.lanes[way.to_u64() - 1].flight }
+pub fn Course.planets(c: Course) -> [Planet] { c.planets }
+/// Boost strips on strands: the way, and the strip with `s` in metres along that way.
+pub fn Course.way_boosts(c: Course) -> [(u8, Strip)] { c.lane_pads }
+
+/// Where something is on a strand: metres along, to the right, and above it, and the road there.
+@derive(Copy)
+struct Here { u: f32, x: f32, h: f32, spot: Spot }
+
+/// Finds a place on way `way` near `u` metres along it. Before its start and after its end `u` goes on straight.
+fn Course.locate(c: Course, way: u8, at: math.Vec3, u: f32) -> Here {
+    let l = c.lanes[way.to_u64() - 1]
+    let i = limit(u / l.step, 0.0, (l.count - 2).to_f32()).to_u64()
+    for tries in 0..60 {
+        let a = c.track[l.first + i]
+        let b = c.track[l.first + i + 1]
+        if at.sub(a.at).dot(a.ahead) < 0.0 && i > 0 {
+            i -= 1
+            // Just behind this one but not before the next: stay, or it would go back and forth.
+            if at.sub(c.track[l.first + i + 1].at).dot(c.track[l.first + i + 1].ahead) >= 0.0 { break }
+        } else if at.sub(b.at).dot(b.ahead) > 0.0 && i + 2 < l.count { i += 1 } else { break }
+    }
+    let a = c.track[l.first + i]
+    let b = c.track[l.first + i + 1]
+    let da = at.sub(a.at).dot(a.ahead)
+    let db = at.sub(b.at).dot(b.ahead)
+    let long = da - db
+    let t = if da < 0.0 { da / l.step } else if db > 0.0 { 1.0 + db / l.step } else if long > 0.0001 { da / long } else { 0.0 }
+    let spot = lane_spot(a, b, t, l.step)
+    let from = at.sub(spot.at)
+    Here { u: (i.to_f32() + t) * l.step, x: from.dot(spot.right), h: from.dot(spot.up), spot }
+}
+priv fn lane_spot(a: Spot, b: Spot, t: f32, step: f32) -> Spot {
+    let k = limit(t, 0.0, 1.0)
+    let ahead = a.ahead.lerp(b.ahead, k).normalize_or_zero()
+    let up = a.up.lerp(b.up, k)
+    up = up.sub(ahead.scale(up.dot(ahead))).normalize_or_zero()
+    Spot { at: a.at.lerp(b.at, k).add(ahead.scale((t - k) * step)), ahead, up, right: ahead.cross(up), half: mix(a.half, b.half, k), ..a }
+}
+/// The road of way `way`, `u` metres along it.
+pub fn Course.on_way(c: Course, way: u8, u: f32) -> Spot {
+    let l = c.lanes[way.to_u64() - 1]
+    let k = u / l.step
+    let i = limit(k, 0.0, (l.count - 2).to_f32()).to_u64()
+    lane_spot(c.track[l.first + i], c.track[l.first + i + 1], k - i.to_f32(), l.step)
+}
+
+/// The way that takes this place of the lap, and metres along it. Way 0 is the main road.
+pub fn Course.way_at(c: Course, s: f32) -> (u8, f32) {
+    let lap = c.roads[0].span
+    for n in 0..c.lanes.len() {
+        let l = c.lanes[n]
+        let d = std.f32.rem_euclid(s - l.from_s, lap)
+        if d < l.span { return ((n + 1).to_u8(), d / l.span * l.long) }
+    }
+    (0, 0.0)
+}
+/// The place on the lap of `u` metres along a way.
+pub fn Course.lap_at(c: Course, way: u8, u: f32) -> f32 {
+    let l = c.lanes[way.to_u64() - 1]
+    std.f32.rem_euclid(l.from_s + l.span * limit(u / l.long, 0.0, 1.0), c.roads[0].span)
+}
+/// The other way around: `u` for a place on the lap that is on this way or close to it.
+fn Course.along(c: Course, way: u8, s: f32) -> f32 {
+    let l = c.lanes[way.to_u64() - 1]
+    wrap_half(s - l.from_s, c.roads[0].span) / l.span * l.long
+}
+/// The place on the lap `far` real metres after `s`. On a ride the lap counts metres of another length.
+pub fn Course.further(c: Course, s: f32, far: f32) -> f32 {
+    let lap = c.roads[0].span
+    let left = far
+    let now = s
+    for tries in 0..12 {
+        let w = c.way_at(now)
+        if w.0 == 0 {
+            // To the start of the next ride, if one is in the way.
+            let next = left
+            for l in c.lanes {
+                let d = std.f32.rem_euclid(l.from_s - now, lap)
+                if d < next { next = d }
+            }
+            now = std.f32.rem_euclid(now + next + 0.001, lap)
+            left -= next + 0.001
+        } else {
+            let l = c.lanes[w.0.to_u64() - 1]
+            let room = l.long - w.1
+            let go = std.f32.min(left, room)
+            now = std.f32.rem_euclid(now + go / l.long * l.span + (if go == room { 0.001f32 } else { 0.0 }), lap)
+            left -= go
+        }
+        if left <= 0.0 { break }
+    }
+    now
+}
+
+/// Where a kart points and where its up is, in the world. For bodies, cameras, sparks and sound, on the land as well.
+pub fn Kart.stand(k: Kart, c: Course) -> (math.Vec3, math.Vec3) { stand_of(c, k.way, k.at, k.s, k.yaw, k.up) }
+/// The same for what is on the road or in the air.
+pub fn Flying.stand(f: Flying, c: Course) -> (math.Vec3, math.Vec3) {
+    if f.way == 0 || f.way.to_u64() > c.lanes.len() { return (heading(f.yaw), math.Vec3.Y) }
+    let u = c.nearest_on(f.way, f.at)
+    let h = c.locate(f.way, f.at, u)
+    (points(h.spot, f.yaw), h.spot.up)
+}
+priv fn stand_of(c: Course, way: u8, at: math.Vec3, s: f32, yaw: f32, up: math.Vec3) -> (math.Vec3, math.Vec3) {
+    if way == 0 || way.to_u64() > c.lanes.len() {
+        let h = heading(yaw)
+        return (h.sub(up.scale(h.dot(up))).normalize_or_zero(), up)
+    }
+    let h = c.locate(way, at, c.along(way, s))
+    (points(h.spot, yaw), h.spot.up)
+}
+/// `yaw` on a strand is measured from the strand's own direction, to the left.
+fn points(s: Spot, yaw: f32) -> math.Vec3 {
+    let sc = std.f32.sin_cos(yaw)
+    s.ahead.scale(sc.1).sub(s.right.scale(sc.0))
+}
+/// The nearest sample of a way, in metres along it, without knowing anything.
+fn Course.nearest_on(c: Course, way: u8, at: math.Vec3) -> f32 {
+    let l = c.lanes[way.to_u64() - 1]
+    let best: f32 = 1.0e12
+    let found: u64 = 0
+    let i: u64 = 0
+    while i < l.count {
+        let d = at.distance_sq(c.track[l.first + i].at)
+        if d < best { best = d; found = i }
+        i += 2
+    }
+    found.to_f32() * l.step
+}

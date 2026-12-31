@@ -24,7 +24,15 @@ priv const S_UP: u64 = 19
 priv const S_FINISH: u64 = 20
 priv const S_SMOOTH: u64 = 21
 priv const S_QUAD: u64 = 22
-priv const S_COUNT: u64 = 23
+priv const S_STRAND: u64 = 23
+priv const S_PLANET: u64 = 24
+priv const S_GLOW: u64 = 25
+priv const S_TILE: u64 = 26
+priv const S_MARK: u64 = 27
+priv const S_WELL: u64 = 28
+priv const S_SPECK: u64 = 29
+priv const S_FLARE: u64 = 30
+priv const S_COUNT: u64 = 31
 
 /// Where each uniform that is not in `Shot` lives. -1 when the shader does not have it.
 @derive(Copy)
@@ -53,11 +61,18 @@ pub struct Shaders { all: Vec<Shader>, quality: Quality, settled: bool }
 priv fn level_of(q: Quality) -> u32 { match q { .Low => 0, .Medium => 1, .High => 2 } }
 
 priv fn compile(q: Quality, defines: str, vertex: [str], fragment: [str]) -> u32 needs { Host } {
-    let top = "#version 300 es\n#define QUALITY ${level_of(q)}\n$defines$GLSL_HEAD"
+    let top = "#version 300 es\n#define QUALITY ${level_of(q)}\n$defines$GLSL_HEAD\n"
     let v = top.clone()
-    for i in 0..vertex.len() { v.push(vertex[i]) }
+    // a part ends without a new line, and `#` has to start one
+    for i in 0..vertex.len() {
+        v.push(vertex[i])
+        v.push("\n")
+    }
     let f = move top
-    for i in 0..fragment.len() { f.push(fragment[i]) }
+    for i in 0..fragment.len() {
+        f.push(fragment[i])
+        f.push("\n")
+    }
     Host.gl_program(v, f)
 }
 
@@ -68,7 +83,7 @@ priv fn mesh_shader(q: Quality, defines: str) -> u32 needs { Host } {
 /// Starts every shader. The browser compiles them at the same time.
 pub fn Shaders.new(q: Quality) -> Shaders needs { Host } {
     let none = ""
-    let ids: [u32; 23] = [
+    let ids: [u32; 31] = [
         mesh_shader(q, "#define LOOK_SOLID\n")
         mesh_shader(q, "#define LOOK_LEAVES\n")
         compile(q, none, [GLSL_SHOT, GLSL_MESH_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_MESH_IN, GLSL_ROAD_FS])
@@ -83,7 +98,7 @@ pub fn Shaders.new(q: Quality) -> Shaders needs { Host } {
         compile(q, none, [GLSL_SHOT, GLSL_HEIGHT, GLSL_LAND_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_LAND_FS])
         compile(q, none, [GLSL_SHOT, GLSL_NOISE, GLSL_HEIGHT, GLSL_GRASS_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_GRASS_FS])
         compile(q, none, [GLSL_SHOT, GLSL_WATER_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_HEIGHT, GLSL_WATER_FS])
-        compile(q, none, [GLSL_SKY_VS], [GLSL_SHOT, GLSL_ENV, GLSL_SKY_FS])
+        compile(q, none, [GLSL_SKY_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_ENV, GLSL_SKY_FS])
         compile(q, none, [GLSL_FULL_VS], [GLSL_SHOT, GLSL_FACE, GLSL_SKY_MAKE_FS])
         compile(q, none, [GLSL_FULL_VS], [GLSL_FACE, GLSL_SKY_BLUR_FS])
         compile(q, none, [GLSL_SHOT, GLSL_PARTICLE_VS], [GLSL_SHOT, GLSL_PARTICLE_FS])
@@ -92,6 +107,14 @@ pub fn Shaders.new(q: Quality) -> Shaders needs { Host } {
         compile(q, none, [GLSL_FULL_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_FINISH_FS])
         compile(q, none, [GLSL_FULL_VS], [GLSL_SMOOTH_FS])
         compile(q, none, [GLSL_QUAD_VS], [GLSL_QUAD_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_MESH_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_MESH_IN, GLSL_STRAND_FS])
+        compile(q, "#define RAW_EXTRA\n#define WITH_CENTRE\n", [GLSL_SHOT, GLSL_MESH_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_MESH_IN, GLSL_PLANET_FS])
+        compile(q, "#define RAW_EXTRA\n#define WITH_CENTRE\n", [GLSL_SHOT, GLSL_MESH_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_MESH_IN, GLSL_GLOW_FS])
+        compile(q, "#define RAW_EXTRA\n", [GLSL_SHOT, GLSL_MESH_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_MESH_IN, GLSL_TILE_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_MARK_VS], [GLSL_SHOT, GLSL_MARK_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_WELL_VS], [GLSL_SHOT, GLSL_WELL_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_NOISE, GLSL_SPECK_VS], [GLSL_SHOT, GLSL_SPECK_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_FLARE_VS], [GLSL_SHOT, GLSL_FLARE_FS])
     ]
     let all: Vec<Shader> = Vec.with_capacity<Shader>(S_COUNT)
     for i in 0..S_COUNT { all.push(Shader { id: ids[i], color: -1, pbr: -1, kind: -1, light: -1, a: -1, b: -1, c: -1, d: -1, e: -1 }) }
@@ -162,7 +185,11 @@ pub fn Shaders.settle(mut s: Shaders) needs { Host } {
             at.b = Host.gl_uniform(id, "uWash")
         } else if i == S_QUAD {
             at.a = Host.gl_uniform(id, "uPage")
-        } else if i >= S_DOWN {
+        } else if i == S_WELL || i == S_SPECK {
+            at.a = Host.gl_uniform(id, "uAt")
+            at.b = Host.gl_uniform(id, "uTo")
+            at.c = Host.gl_uniform(id, if i == S_WELL { "uLens" } else { "uGo" })
+        } else if i >= S_DOWN && i <= S_SMOOTH {
             at.a = Host.gl_uniform(id, "uStep")
         }
         s.all[i] = at

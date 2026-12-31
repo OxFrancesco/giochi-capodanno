@@ -11,6 +11,7 @@ pub enum Word {
     Lap, WrongWay, LastLap, Go, Again, Leave, NoTime, StillRacing
     Loading, Connecting, Reconnecting, Elsewhere, NoRoom, FullRoom, FullServer, OldPage, RaceOn, NoServer
     HowTouch, HowKeys, HowPad
+    DriftTouch, DriftKeys, DriftPad, LetGo
     GoOn, Music, Sounds, Tilt, On, Off
 }
 
@@ -56,6 +57,10 @@ priv fn italian(w: Word) -> str {
         .Tilt => "Sterzo a inclinazione"
         .On => "Sì"
         .Off => "No"
+        .DriftTouch => "Tieni premuto a destra mentre sterzi per derapare"
+        .DriftKeys => "Tieni premuto spazio mentre sterzi per derapare"
+        .DriftPad => "Tieni premuto RB mentre sterzi per derapare"
+        .LetGo => "Lascia per lo scatto"
         .HowTouch => "Sterza a sinistra, derapa a destra"
         .HowKeys => "Frecce per guidare, spazio per derapare, E per l'oggetto"
         .HowPad => "Levetta e A per guidare, RB per derapare, X per l'oggetto"
@@ -102,6 +107,10 @@ priv fn english(w: Word) -> str {
         .Tilt => "Tilt steering"
         .On => "On"
         .Off => "Off"
+        .DriftTouch => "Hold the right side while you steer to drift"
+        .DriftKeys => "Hold space while you steer to drift"
+        .DriftPad => "Hold RB while you steer to drift"
+        .LetGo => "Let go for the boost"
         .HowTouch => "Steer on the left, drift on the right"
         .HowKeys => "Arrows to drive, space to drift, E for the item"
         .HowPad => "Stick and A to drive, RB to drift, X for the item"

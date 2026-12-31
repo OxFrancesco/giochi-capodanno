@@ -2,7 +2,7 @@ namespace engine
 
 test "every command comes out as it went in" {
     for i in 0..CUES { assert sound.cue_number(CUE_LIST[i]) == i.to_u8() }
-    for i in 0..5 { assert sound.song_number(SONG_LIST[i]) == i.to_u8() }
+    for i in 0..6 { assert sound.song_number(SONG_LIST[i]) == i.to_u8() }
     for i in 0..256 {
         assert sound.unit(sound.from_unit(i.to_u8())) == i.to_u8()
         assert sound.ratio(sound.from_ratio(i.to_u8())) == i.to_u8() || i > 254
@@ -32,7 +32,7 @@ test "whatever arrives, the sound stays a number between -1 and 1" (seed: u64) {
         let n = ((sound.hiss(mut s) + 1.0) * 20.0).to_u64()
         for k in 0..n { b.push(if k == 0 { ((sound.hiss(mut s) + 1.0) * 5.4).to_u8() } else { ((sound.hiss(mut s) + 1.0) * 127.9).to_u8() }) }
         // Half are real commands with random numbers, so all the voices and motors get used.
-        if turn % 2 == 0 { b = [2, (turn % 4).to_u8(), 7, 255, 255, 255, 255, 255, 255, 255, ((sound.hiss(mut s) + 1.0) * 127.0).to_u8(), 255, 1, (turn % 41).to_u8(), 255, 0, 255] }
+        if turn % 2 == 0 { b = [2, (turn % 4).to_u8(), 7, 255, 255, 255, 255, 255, 255, 255, ((sound.hiss(mut s) + 1.0) * 127.0).to_u8(), 255, 1, 255, 255, 1, (turn % 41).to_u8(), 255, 0, 255] }
         let _ = m.command(b)
         m.render(mut out)
         for x in out {

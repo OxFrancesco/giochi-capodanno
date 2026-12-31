@@ -10,6 +10,7 @@ pub const C_HURRY: u8 = 6
 pub const C_VOLUME: u8 = 7
 pub const C_PAUSE: u8 = 8
 pub const C_RESET: u8 = 9
+pub const C_PREPARE: u8 = 10
 
 pub fn cue_number(c: engine.Cue) -> u8 {
     for i in 0..engine.CUES { if engine.CUE_LIST[i] == c { return i.to_u8() } }
@@ -17,7 +18,12 @@ pub fn cue_number(c: engine.Cue) -> u8 {
 }
 
 pub fn song_number(s: engine.Song) -> u8 {
-    for i in 0..5 { if engine.SONG_LIST[i] == s { return i.to_u8() } }
+    for i in 0..6 { if engine.SONG_LIST[i] == s { return i.to_u8() } }
+    0
+}
+
+pub fn ground_number(g: engine.Rolling) -> u8 {
+    for i in 0..6 { if engine.ROLLING_LIST[i] == g { return i.to_u8() } }
     0
 }
 

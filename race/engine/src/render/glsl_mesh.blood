@@ -20,6 +20,9 @@ out vec4 vMat;
 out vec3 vTint;
 out vec4 vExtra;
 out vec3 vLocal;
+#ifdef WITH_CENTRE
+flat out vec4 vCentre;
+#endif
 #ifdef DEPTH
 uniform mat4 uLightProj;
 #endif
@@ -35,11 +38,19 @@ void main() {
   p += n * sin(t * 4.1 + dot(aPos, vec3(3.1, 2.3, 4.7))) * .018 * min(up, 1.);
 #endif
   vPos = p; vNormal = n; vUv = aUv; vColor = aColor; vTint = aTint.rgb; vLocal = aPos;
-  vMat = aMat; vExtra = vec4(aExtra.xyz, dot(aMat, vec4(1.)) > 0. ? 1. : 0.);
+  vMat = aMat;
+#ifdef RAW_EXTRA
+  vExtra = aExtra;
+#else
+  vExtra = vec4(aExtra.xyz, dot(aMat, vec4(1.)) > 0. ? 1. : 0.);
+#endif
 #ifdef DEPTH
   gl_Position = uLightProj * vec4(p, 1.);
 #else
   gl_Position = uViewProj * vec4(p, 1.);
+#endif
+#ifdef WITH_CENTRE
+  vCentre = vec4(aRow0.w, aRow1.w, aRow2.w, length(vec3(aRow0.x, aRow1.x, aRow2.x)));
 #endif
 }
 """
@@ -119,8 +130,7 @@ void main() {
   float alpha = tex.a * uColor.a;
   s.glow = s.base * (uPbr.z + (own ? vMat.b * 10. : 0.) + vExtra.x);
   float sun = sunlight(vPos, n), leaf = 0.;
-  vec4 facts = texture(uFacts, landUv(vPos.xz));
-  sun *= mix(.10, 1., facts.b);
+  sun *= mix(.10, 1., hillSun(vPos));
 #ifdef LOOK_LEAVES
   leaf = 1.;
   s.base *= tone;
@@ -248,8 +258,7 @@ void main() {
     s.base = c;
     n = normalize(n + vec3(mid.r - .5 + (fine.r - .5) * close, 0., mid.g - .5 + (fine.g - .5) * close) * (kind == 4 ? .05 : .45));
   }
-  vec4 facts = texture(uFacts, landUv(vPos.xz));
-  float sun = sunlight(vPos, n) * mix(.06, 1., facts.b);
+  float sun = sunlight(vPos, n) * mix(.06, 1., hillSun(vPos));
   vec3 c = lit(s, vPos, n, sun, 0.);
   oColor = vec4(foggy(c, vPos), 1.);
 }

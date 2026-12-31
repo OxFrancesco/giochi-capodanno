@@ -37,6 +37,7 @@ pub struct Game {
     pub f: engine.Frame
     pub input: engine.Input
     pub sparks: engine.Sparks
+    pub skids: engine.Skids
     pub ui: Ui
     pub page: engine.Page
     pub dpr: f32
@@ -108,6 +109,9 @@ pub struct Game {
     pub happened: Vec<(u8, rules.Happening)>
     pub mine: Vec<rules.Happening>
     pub karts: Vec<rules.Kart>
+    /// How each of them stands, and how it was drawn last.
+    pub stands: Vec<Stand>
+    pub poses: Vec<engine.KartPose>
     pub racers: Vec<Racer>
     pub me: u64 = 0
     pub phase: Phase = .Tour
@@ -130,6 +134,9 @@ pub struct Game {
     /// Has finished a race on this device, so nobody has to say how to drive.
     pub knows: bool = false
     pub knew: bool = false
+    /// Has let go of a charged drift on this device, so nobody has to say how.
+    pub drifts: bool = false
+    pub drifted: bool = false
     /// Parts of the screen where the browser wants its call inside the tap itself, not a frame later.
     pub hot: Vec<Hot>
     pub slowest: f32 = 0.0
@@ -153,13 +160,13 @@ pub fn Game.new(w: f32, h: f32, dpr: f32) -> Game needs { engine.Host } {
     f.draws.reserve(512)
     let r = engine.Renderer.new((w * dpr).to_u32(), (h * dpr).to_u32(), if std.f32.min(w, h) < 600.0 { .Medium } else { .High })
     let g = Game {
-        r: move r, f: move f, input: engine.Input.new(w, h), sparks: engine.Sparks.new(1600), ui: Ui.new()
+        r: move r, f: move f, input: engine.Input.new(w, h), sparks: engine.Sparks.new(2400), skids: engine.Skids.new(700), ui: Ui.new()
         page: engine.Page { w, h }, dpr, eye: Eye.new(), stage: [], players: []
         out: std.bytes.Bytes.with_capacity(512), crowd: Crowd.new(), last: Vec.with_capacity<rules.Controls>(40)
         world: []
         was: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), wants: Vec.with_capacity<rules.Controls>(rules.MAX_RACERS)
         happened: Vec.with_capacity<(u8, rules.Happening)>(64), mine: Vec.with_capacity<rules.Happening>(32)
-        karts: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), racers: Vec.with_capacity<Racer>(rules.MAX_RACERS), hud: Hud {}, hot: Vec.with_capacity<Hot>(8), mouse: w >= 1000.0, light_work: std.f32.min(w, h) < 600.0
+        karts: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), stands: Vec.with_capacity<Stand>(rules.MAX_RACERS), poses: Vec.with_capacity<engine.KartPose>(rules.MAX_RACERS), racers: Vec.with_capacity<Racer>(rules.MAX_RACERS), hud: Hud {}, hot: Vec.with_capacity<Hot>(8), mouse: w >= 1000.0, light_work: std.f32.min(w, h) < 600.0
     }
     g.remember()
     engine.Host.host_fetch(1, "packs/common.pack")
@@ -177,6 +184,8 @@ priv fn Game.remember(mut g: Game) needs { engine.Host } {
     g.sounds = load("sounds") != "0"
     g.knows = load("knows") == "1"
     g.knew = g.knows
+    g.drifts = load("drifts") == "1"
+    g.drifted = g.drifts
     g.volume()
     g.ui.sound.song(.Lobby)
     let address = address_now()
@@ -270,6 +279,7 @@ priv fn Game.build_if_needed(mut g: Game) -> bool needs { engine.Host } {
     let index = g.settings.course
     g.stage.clear()
     g.sparks.clear()
+    g.skids.clear()
     g.stage.push(Stage.build(mut g.r, index))
     g.veil = 1.0
     g.dressed = false
@@ -320,6 +330,7 @@ pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
     g.f.points = math.Vec2.new(g.page.w, g.page.h)
     g.f.wash = math.Vec4.ZERO
     g.f.speed = 0.0
+    g.f.rush = 0.0
     g.keep_link()
     let racing = g.screen is .Race
     if g.awake != racing {
@@ -330,6 +341,10 @@ pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
         g.knew = true
         save("knows", "1")
     }
+    if g.drifts && !g.drifted {
+        g.drifted = true
+        save("drifts", "1")
+    }
     let built = g.build_if_needed()
     if g.stage.len() > 0 {
         let light = light_of(g.stage[0].course.plan().mood)
@@ -338,6 +353,8 @@ pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
         if g.screen is .Race { g.race(real) } else { g.show_room() }
         g.sparks.step(g.dt)
         g.sparks.fill(mut g.f)
+        g.skids.step(g.dt)
+        g.skids.fill(mut g.f)
         g.f.camera = g.eye.camera(g.dt)
     } else {
         g.f.wash = math.Vec4.new(0.006, 0.007, 0.009, 1.0)

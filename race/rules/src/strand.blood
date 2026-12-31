@@ -1,0 +1,199 @@
+/// Driving on strands and flying between them. A kart on a strand is laid out flat for the length of a tick: right is +X, over the road is +Y
+/// and forward is -Z, as on the land. So the wheels, the walls and the other karts work the same wherever up is.
+namespace rules
+
+/// Metres a kart may be beyond a free edge before it falls.
+priv const OVER_EDGE: f32 = 0.35
+/// Metres a second in a flight, and just before landing.
+pub const FLIGHT: f32 = 58.0
+priv const TOUCHDOWN: f32 = 44.0
+/// How fast the wheel moves a kart sideways in a flight.
+priv const LEAN: f32 = 9.0
+
+/// Seen from a place on a strand. `Flat.LAND` is the world itself.
+@derive(Copy)
+struct Flat { at: math.Vec3, right: math.Vec3, up: math.Vec3, back: math.Vec3 }
+const Flat.LAND: Flat = Flat { at: math.Vec3.ZERO, right: math.Vec3.X, up: math.Vec3.Y, back: math.Vec3.Z }
+fn Flat.of(s: Spot) -> Flat { Flat { at: s.at, right: s.right, up: s.up, back: s.ahead.neg() } }
+fn Flat.into(f: Flat, v: math.Vec3) -> math.Vec3 { math.Vec3.new(v.dot(f.right), v.dot(f.up), v.dot(f.back)) }
+fn Flat.out(f: Flat, v: math.Vec3) -> math.Vec3 { f.right.scale(v.x).add(f.up.scale(v.y)).add(f.back.scale(v.z)) }
+
+/// The way that begins or ends where a kart on the land is about to be, and metres along it.
+fn Course.entry(c: Course, k: Kart) -> Option<(u8, f32)> {
+    let next = k.at.add(k.vel.scale(DT))
+    for n in 0..c.lanes.len() {
+        let l = c.lanes[n]
+        for end in 0..2 {
+            if end == 0 && l.prev != 0 || end == 1 && (l.next != 0 || l.flight) { continue }
+            let a = c.track[l.first + (if end == 0 { 0 } else { l.count - 1 })]
+            if a.at.distance_sq(next) > 400.0 { continue }
+            let to = next.sub(a.at)
+            let d = to.dot(a.ahead) * (if end == 0 { 1.0f32 } else { -1.0 })
+            if d < 0.0 || d > 3.0 || to.dot(a.right).abs() > a.half + 1.0 || to.dot(a.up).abs() > 5.0 { continue }
+            return .Some(((n + 1).to_u8(), if end == 0 { k.at.sub(a.at).dot(a.ahead) } else { l.long + k.at.sub(a.at).dot(a.ahead) }))
+        }
+    }
+    .None
+}
+
+/// From the land onto a way.
+fn step_on(c: Course, mut k: Kart, way: u8, u: f32) {
+    let h = c.locate(way, k.at, u)
+    k.way = way
+    k.yaw = wrap_half(k.yaw - yaw_of(h.spot.ahead), TURN)
+    k.s = c.lap_at(way, h.u)
+    if k.grounded {
+        // Where the two meet they have the same height, up to a hair.
+        k.at = h.spot.at.add(h.spot.right.scale(h.x))
+    }
+}
+/// And back.
+priv fn step_off(c: Course, mut k: Kart, h: Here) {
+    let p = points(h.spot, k.yaw)
+    k.way = 0
+    k.yaw = yaw_of(p)
+    k.s = c.lap_at_end(h)
+    let g = c.probe(k.at.add(math.Vec3.new(0.0, 0.5, 0.0)))
+    if k.grounded && g.on { k.at.y = g.y }
+    k.up = h.spot.up
+}
+fn Course.lap_at_end(c: Course, h: Here) -> f32 {
+    // The nearest sample of the main road knows better than the way that ends here.
+    let p = c.probe(h.spot.at)
+    c.s_of(p.near, p.t)
+}
+
+/// One tick on a strand.
+fn ride_on(c: Course, mut k: Kart, want: Controls, tick: u32, mut out: Vec<Happening>) {
+    let l = c.lanes[k.way.to_u64() - 1]
+    if l.flight { return fly_on(c, mut k, want, l, mut out) }
+    let here = c.locate(k.way, k.at, c.along(k.way, k.s))
+    let f = Flat.of(here.spot)
+    let surface = here.spot.surface
+    if k.grounded { for p in c.lane_pads { if p.0 == k.way && here.u >= p.1.s && here.u <= p.1.s + p.1.long && (here.x - p.1.x).abs() <= p.1.half_wide { surface = .Boost } } }
+    k.vel = f.into(k.vel)
+    let (light, push) = c.pull(k.at)
+    let bend = k.yaw
+    go(mut k, want, if k.grounded { surface } else { Surface.Road }, math.Vec3.Y, -bend, true, mut out)
+    // Over the road.
+    let high = std.f32.max(here.h, 0.0)
+    if k.grounded { k.vel.y = 0.0; high = 0.0 } else {
+        k.vel.y = std.f32.max(k.vel.y - GRAVITY * light * DT, -45.0)
+        high += k.vel.y * DT
+        if high <= 0.0 { land_on(mut k, 0.0, want, mut out); high = 0.0 }
+    }
+    let heavy = if k.grounded { 0.6f32 } else { 1.0 }
+    let flat = f.into(push)
+    let go_x = k.vel.x + flat.x * heavy
+    let go_z = k.vel.z + flat.z * heavy
+    let was = here.spot
+    let next = c.locate(k.way, here.spot.at.add(f.right.scale(here.x + go_x * DT)).sub(f.back.scale(-go_z * DT)), here.u - go_z * DT)
+    // The way a kart points and goes is carried over to the new piece of road, without turning around its up.
+    let p = points(was, k.yaw)
+    let g = Flat.of(next.spot)
+    k.yaw = wrap_half(yaw_of(g.into(p)), TURN)
+    let v = f.out(math.Vec3.new(k.vel.x, 0.0, k.vel.z))
+    let fast = v.length()
+    let on = g.into(v)
+    let kept = std.f32.sqrt(on.x * on.x + on.z * on.z)
+    let k_v = if kept > 0.001 { fast / kept } else { 0.0 }
+    k.vel = math.Vec3.new(on.x * k_v, k.vel.y, on.z * k_v)
+    let x = next.x
+    let u = next.u
+    // Walls: whoever is on the road stays on it, however fast.
+    let to = if x > 0.0 { 1.0f32 } else { -1.0 }
+    if has_wall(next.spot, x > 0.0) {
+        let deep = x.abs() - (next.spot.half - reach_of(k.yaw, math.Vec3.X))
+        if deep > 0.0 {
+            let before = next.spot.half - reach_of(k.yaw, math.Vec3.X) - here.x.abs()
+            // Turning its tail into the wall moves it over softly.
+            x -= to * (if k.vel.x * to <= 0.0 && before < 0.0 { std.f32.min(deep, 0.12) } else { deep })
+            glance(mut k, math.Vec3.new(-to, 0.0, 0.0), mut out)
+        }
+    } else if x.abs() > next.spot.half + OVER_EDGE {
+        k.vel = g.out(math.Vec3.new(to * 5.0, 0.0, k.vel.z * 0.5))
+        k.at = next.spot.at.add(next.spot.right.scale(x)).add(next.spot.up.scale(high))
+        k.s = c.lap_at(k.way, u)
+        fall(mut k)
+        return
+    }
+    // The start of a strand that comes after a flight has nothing behind it.
+    if u < 0.0 && l.prev != 0 {
+        u = 0.0
+        k.vel.z = std.f32.min(k.vel.z, 0.0)
+        next = c.locate(k.way, c.on_way(k.way, 0.0).at, 0.0)
+    }
+    k.at = next.spot.at.add(next.spot.right.scale(x)).add(next.spot.up.scale(high))
+    k.up = next.spot.up
+    k.vel = Flat.of(next.spot).out(k.vel)
+    k.s = c.lap_at(k.way, u)
+    let end = Here { u, x, h: high, spot: next.spot }
+    if u < 0.0 { step_off(c, mut k, end) } else if u >= l.long { over(c, mut k, l, end, mut out) }
+}
+
+/// Past the end of a way, onto the next one.
+priv fn over(c: Course, mut k: Kart, l: Lane, h: Here, mut out: Vec<Happening>) {
+    if l.next == 0 { return step_off(c, mut k, h) }
+    let more = h.u - l.long
+    let n = c.lanes[l.next.to_u64() - 1]
+    k.way = l.next
+    k.s = c.lap_at(k.way, more)
+    if n.flight { lift_off(mut k, mut out) }
+}
+fn lift_off(mut k: Kart, mut out: Vec<Happening>) {
+    k.grounded = false
+    k.trick = false
+    k.drift_side = 0
+    k.drift_charge = 0.0
+    k.yaw_rate = 0.0
+    out.push(.Jumped)
+}
+
+/// One tick of a flight. The path is fixed, so it always ends where it should. The wheel moves the kart to one side of it.
+priv fn fly_on(c: Course, mut k: Kart, want: Controls, l: Lane, mut out: Vec<Happening>) {
+    if k.grounded { lift_off(mut k, mut out) }
+    let here = c.locate(k.way, k.at, c.along(k.way, k.s))
+    let v = k.vel.dot(here.spot.ahead)
+    let left = l.long - here.u
+    v = std.f32.max(v + ((if left < 30.0 { TOUCHDOWN } else { FLIGHT }) - v) * near(3.2), 14.0)
+    let steer = if k.spin > 0.0 { 0.0 } else { limit(want.steer.to_f32() / 127.0, -1.0, 1.0) }
+    let side = k.vel.dot(here.spot.right)
+    side += (steer * LEAN - side) * near(6.0)
+    let u = here.u + v * DT
+    let spot = c.on_way(k.way, u)
+    let room = std.f32.max(spot.half - 1.5, 0.5)
+    let x = here.x + side * DT
+    if x.abs() > room {
+        // Wherever it was fired from, it comes back over the road before it lands.
+        let to = if x > 0.0 { room } else { -room }
+        x = to + (x - to) * (1.0 - near(6.0))
+        if side * x > 0.0 { side = 0.0 }
+    }
+    if left < 6.0 { x = limit(x, -room, room) }
+    let high = here.h * (1.0 - near(5.0))
+    // A trick, once in every flight.
+    if !want.drift { k.hop = -1.0 } else if k.hop < 0.0 {
+        k.hop = 0.0
+        if !k.trick && k.spin <= 0.0 { k.trick = true; out.push(.Trick) }
+    }
+    k.yaw += (-side / LEAN * 0.25 - k.yaw) * near(5.0)
+    k.at = spot.at.add(spot.right.scale(x)).add(spot.up.scale(high))
+    k.vel = spot.ahead.scale(v).add(spot.right.scale(side))
+    k.up = spot.up
+    k.s = c.lap_at(k.way, u)
+    if u < l.long { return }
+    let done = Here { u, x, h: high, spot }
+    if l.next == 0 {
+        k.grounded = true
+        step_off(c, mut k, done)
+    } else {
+        k.way = l.next
+        k.s = c.lap_at(k.way, u - l.long)
+        k.grounded = true
+    }
+    out.push(.Landed)
+    k.boost = std.f32.max(k.boost, if k.trick { 1.2 } else { 0.4 })
+    if k.trick { out.push(.Burst(1)) }
+    k.trick = false
+    if want.drift { k.hop = PICK }
+}

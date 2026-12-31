@@ -21,6 +21,10 @@ pub struct Hud {
     pub all_in: bool = false
     /// Metres to something that comes from behind, 0 for nothing, and seconds to the next warning.
     pub behind: f32 = 0.0
+    /// The charge of the drift next to the kart: how much of it is there, what it showed last, and the pop of a new level.
+    pub charge_in: f32 = 0.0
+    pub charge_seen: f32 = 0.0
+    pub charge_pop: f32 = 0.0
     pub beep: f32 = 0.0
 }
 
@@ -42,6 +46,7 @@ pub fn Game.race_screen(mut g: Game) needs { engine.Host } {
     }
     g.hud.place_pop = ease(g.hud.place_pop, 0.0, 6.0, g.dt)
     g.hud.lap_pop = ease(g.hud.lap_pop, 0.0, 4.0, g.dt)
+    g.hud.charge_pop = ease(g.hud.charge_pop, 0.0, 7.0, g.dt)
     if g.phase is .Done {
         g.scratch.clear()
         place_name(g.lang, std.num.max(g.racers[g.me].place, 1), mut g.scratch)
@@ -75,6 +80,7 @@ pub fn Game.race_screen(mut g: Game) needs { engine.Host } {
 
     g.map(engine.Rect.new(page.right() - (if up { 104.0 } else { 112.0 }), page.y, if up { 104.0 } else { 112.0 }, if up { 104.0 } else { 112.0 }))
     if !g.paused { g.slot(page, k) }
+    if !g.touching() { g.charge_at_kart(k) }
     // The interface comes in with the chase camera, not in one frame.
     if g.phase is .Lights { engine.shift(mut g.f.quads, q0, clamp01(g.eye.time * 2.5), 0.0, 0.0, 1.0, 0.0, 0.0) }
 
@@ -99,25 +105,24 @@ pub fn Game.race_screen(mut g: Game) needs { engine.Host } {
     } else if g.hud.shout_left > 0.0 {
         g.hud.shout_left -= g.dt
         if g.hud.shout is .Some(w) { g.shout(say(g.lang, w), y, clamp01(g.hud.shout_left * 4.0)) }
+    } else if !g.paused {
+        g.teach(k, y)
     }
 }
 
 /// Who the other people are, over their karts. Bots go without.
 priv fn Game.names(mut g: Game) {
     if g.alone { return }
-    let see = engine.Eye.of(g.eye.still(), g.page.w / std.f32.max(g.page.h, 1.0)).view_proj
     for i in 0..g.racers.len() {
         if i == g.me || i >= g.players.len() || g.players[i].bot { continue }
         let far = g.karts[i].at.distance(g.eye.at)
         if far > 70.0 || far < 3.0 { continue }
-        let at = g.karts[i].at.add(math.Vec3.new(0.0, 2.1, 0.0))
-        let p = see.mul_vec4(at.extend(1.0))
-        if p.w < 0.5 { continue }
+        let .Some(p) = g.on_page(g.karts[i].at.add(g.stands[i].up.scale(2.1))) else { continue }
         let st = over(std.f32.clamp(230.0 / far, 12.0, 18.0), .Center)
         st.even = false
         st.color.w = clamp01((70.0 - far) / 20.0)
         st.outline_color.w = 0.85 * st.color.w
-        engine.text(mut g.f.quads, g.ui.font, g.players[i].name, (p.x / p.w * 0.5 + 0.5) * g.page.w, (0.5 - p.y / p.w * 0.5) * g.page.h, st)
+        engine.text(mut g.f.quads, g.ui.font, g.players[i].name, p.x, p.y, st)
     }
 }
 
@@ -182,9 +187,11 @@ priv fn Game.slot(mut g: Game, page: engine.Rect, k: rules.Kart) {
         // How far the drift is charged, in the colour of its sparks.
         if k.drift_side != 0 {
             let level = rules.charge_level(k.drift_charge)
-            let part = clamp01(charge_sound(k.drift_charge) - level.to_f32())
-            let c = charge_paint(std.num.min(level + 1, 3))
-            engine.progress_ring(mut g.f.quads, at.mid_x(), at.mid_y(), at.w * 0.5, 6.0, if level > 2 { 1.0 } else { part }, engine.hex(c, 1.0), engine.hex(charge_paint(level), if level > 0 { 1.0 } else { 0.0 }))
+            let part = clamp01(charge_of(k.drift_charge) - level.to_f32())
+            let ring = at.scaled(1.0 + 0.12 * g.hud.charge_pop)
+            let back = charge_paint(level)
+            back.w = if level > 0 { 1.0 } else { 0.0 }
+            engine.progress_ring(mut g.f.quads, ring.mid_x(), ring.mid_y(), ring.w * 0.5, 7.0, if level > 2 { 1.0 } else { part }, charge_paint(std.num.min(level + 1, 3)), back)
         }
         if pads.held {
             let d = g.input.drive()
@@ -228,8 +235,53 @@ priv fn Game.slot(mut g: Game, page: engine.Rect, k: rules.Kart) {
     item_picture(mut g.f.quads, shown, at.mid_x(), at.mid_y(), at.w * 0.62, 1.0)
 }
 
-/// The colours of `charge_color` on the flat of the screen.
-priv fn charge_paint(level: u8) -> u32 { match level { 0 => 0xeeeff1, 1 => 0x4fe0b8, 2 => 0xf5a53a, _ => 0xf04fae } }
+/// The colours of the sparks on the flat of the screen.
+priv fn charge_paint(level: u8) -> math.Vec4 {
+    let c = engine.drift_color(level)
+    let web = 1.0f32 / 2.2
+    math.Vec4.new(std.f32.pow(c.x, web), std.f32.pow(c.y, web), std.f32.pow(c.z, web), 1.0)
+}
+
+/// Without a drift button on the screen the charge hangs under the kart: three pieces that fill one after the other.
+priv fn Game.charge_at_kart(mut g: Game, k: rules.Kart) {
+    let show = k.drift_side != 0 && g.phase is .Drive && !g.paused
+    g.hud.charge_in = ease(g.hud.charge_in, if show { 1.0 } else { 0.0 }, 18.0, g.dt)
+    if show { g.hud.charge_seen = charge_of(k.drift_charge) }
+    if g.hud.charge_in < 0.02 { return }
+    let p = g.on_page(k.at.sub(g.stands[g.me].up.scale(0.35))) ?? return
+    let wide: f32 = 30.0
+    let gap: f32 = 5.0
+    let high: f32 = 7.0 + 4.0 * g.hud.charge_pop
+    let x = p.x - (wide * 3.0 + gap * 2.0) * 0.5
+    let y = std.f32.min(p.y + 26.0, g.page.h - 24.0)
+    let level = g.hud.charge_seen.to_u8()
+    for n in 0..3u8 {
+        let r = engine.Rect.new(x + n.to_f32() * (wide + gap), y - high * 0.5, wide, high)
+        engine.box(mut g.f.quads, r.inset(-2.0), engine.hex(INK, 0.6 * g.hud.charge_in), high * 0.5 + 2.0)
+        let full = clamp01(g.hud.charge_seen - n.to_f32())
+        // The pieces that are full all have the colour of the level, like the sparks.
+        if full > 0.02 { engine.box(mut g.f.quads, engine.Rect.new(r.x, r.y, std.f32.max(r.w * full, high), r.h), engine.faded(charge_paint(if n < level { level } else { n + 1 }), g.hud.charge_in), high * 0.5) }
+    }
+}
+
+/// Where a place in the world is on the page. Nothing for what is behind the camera.
+priv fn Game.on_page(g: Game, at: math.Vec3) -> Option<math.Vec2> {
+    let p = engine.Eye.of(g.eye.still(), g.page.w / std.f32.max(g.page.h, 1.0)).view_proj.mul_vec4(at.extend(1.0))
+    if p.w < 0.5 { return .None }
+    .Some(math.Vec2.new((p.x / p.w * 0.5 + 0.5) * g.page.w, (0.5 - p.y / p.w * 0.5) * g.page.h))
+}
+
+/// The first time somebody races: how to drift, and when it is charged, what to do with it. Gone after the first boost.
+priv fn Game.teach(mut g: Game, k: rules.Kart, y: f32) {
+    if g.drifts || g.demo || !(g.phase is .Drive) || g.to_go > -3.0 { return }
+    let ready = k.drift_side != 0 && rules.charge_level(k.drift_charge) > 0
+    let w: Word = if ready { .LetGo } else if g.touching() { .DriftTouch } else if g.input.device() is .Pad { .DriftPad } else { .DriftKeys }
+    let st = over(20.0, .Center)
+    st.even = false
+    st.fit = g.page.w - 40.0
+    if ready { st.color = charge_paint(rules.charge_level(k.drift_charge)) }
+    engine.text(mut g.f.quads, g.ui.font, say(g.lang, w), g.page.w * 0.5, y, st)
+}
 
 /// Two bent tyre tracks.
 priv fn skid_marks(mut q: Vec<engine.Quad>, x: f32, y: f32, s: f32, rgb: u32) {

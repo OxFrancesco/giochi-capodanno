@@ -1,0 +1,234 @@
+/// The second scene: a road through space with a loop, a corkscrew and a ceiling, planets, a launcher, a well and falling tiles.
+namespace demo
+
+/// A road drawn by a turtle: metres to go, and radians per metre to the right, up, and around the way it goes.
+@derive(Copy)
+priv struct Leg { long: f32, right: f32 = 0.0, up: f32 = 0.0, roll: f32 = 0.0, wall: bool = false, look: engine.RoadLook = .Asphalt }
+
+priv fn turtle(at: math.Vec3, ahead: math.Vec3, legs: [Leg]) -> Vec<engine.RoadSpot> {
+    let out: Vec<engine.RoadSpot> = []
+    let t = engine.standing(at, math.Vec3.Y, ahead)
+    let step: f32 = 2.0
+    for l in legs {
+        let n = std.f32.round(l.long / step).to_u64()
+        for i in 0..n {
+            out.push(engine.RoadSpot { at: t.translation, ahead: t.z_axis.neg(), right: t.x_axis, up: t.y_axis, half: 6.5, look: l.look, wall_left: l.wall, wall_right: l.wall })
+            // bends begin and end softly
+            let e = std.f32.min(std.f32.min(i.to_f32() + 0.5, n.to_f32() - i.to_f32() - 0.5) / 5.0, 1.0)
+            let soft = if l.up != 0.0 { 1.0 } else { e }
+            let half = math.Transform.from_rotation_y(-l.right * step * 0.5 * soft).mul(math.Transform.from_rotation_x(l.up * step * 0.5)).mul(math.Transform.from_rotation_z(-l.roll * step * 0.5))
+            t = t.mul(half).mul(put(0.0, 0.0, -step)).mul(half)
+        }
+    }
+    out.push(engine.RoadSpot { at: t.translation, ahead: t.z_axis.neg(), right: t.x_axis, up: t.y_axis, half: 6.5 })
+    out
+}
+
+priv fn put(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(math.Vec3.new(x, y, z)) }
+
+/// A ring around a planet.
+priv fn ring(at: math.Vec3, radius: f32, axis: math.Vec3) -> Vec<engine.RoadSpot> {
+    let out: Vec<engine.RoadSpot> = []
+    let t = engine.standing(at, axis, math.Vec3.X)
+    let n = (radius * 6.2831855 / 2.5).to_u64()
+    for i in 0..n {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / n.to_f32() * 6.2831855)
+        let up = t.x_axis.scale(c).add(t.z_axis.scale(s))
+        let ahead = t.x_axis.scale(-s).add(t.z_axis.scale(c))
+        out.push(engine.RoadSpot { at: at.add(up.scale(radius)), ahead, right: ahead.cross(up), up, half: 5.5 })
+    }
+    out
+}
+
+pub struct Orbit {
+    main: Vec<engine.RoadSpot>
+    long: f32
+    ring: Vec<engine.RoadSpot>
+    ring_long: f32
+    home: engine.PlanetPlan
+    hollow: engine.PlanetPlan
+}
+
+priv fn length_of(s: [engine.RoadSpot]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 1..s.len() { sum += s[i].at.distance(s[i - 1].at) }
+    sum
+}
+
+pub const ORBIT_LIGHT: engine.Light = engine.Light {
+    sun_dir: math.Vec3 { x: 0.35, y: 0.42, z: -0.84 }, sun: math.Vec3 { x: 10.5, y: 8.8, z: 6.8 }, ambient: math.Vec3 { x: 0.62, y: 0.55, z: 1.10 }
+    fog: math.Vec3 { x: 0.34, y: 0.20, z: 0.52 }, fog_far: 2600.0, space: 1.0
+}
+
+pub fn Orbit.build(mut r: engine.Renderer) -> Orbit needs { engine.Host } {
+    let pi: f32 = 3.1415927
+    let main = turtle(math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.NEG_Z, [
+        Leg { long: 70.0 }
+        Leg { long: 110.0, up: 2.0 * pi / 110.0, right: 0.16 / 110.0 }
+        Leg { long: 40.0 }
+        Leg { long: 80.0, right: 1.0 / 42.0, wall: true }
+        Leg { long: 100.0, roll: 2.0 * pi / 100.0 }
+        Leg { long: 30.0, look: .Ice }
+        Leg { long: 60.0, roll: pi / 60.0 }
+        Leg { long: 80.0, right: -1.0 / 60.0 }
+        Leg { long: 60.0, roll: pi / 60.0 }
+        Leg { long: 40.0 }
+    ])
+    let end = main[main.len() - 1]
+    let home = engine.PlanetPlan { at: math.Vec3.new(-95.0, -20.0, -60.0), radius: 42.0, kind: .Green, seed: 3 }
+    let round = ring(home.at, home.radius + 0.6, math.Vec3.new(0.35, 1.0, 0.1))
+    let hollow = engine.PlanetPlan { at: math.Vec3.new(110.0, 10.0, 40.0), radius: 38.0, kind: .Sugar, seed: 5, hollow: true, cut: math.Vec3.X }
+    r.strand(main, engine.Dress {})
+    r.strand(round, engine.Dress { closed: true, deck: math.Vec3.new(0.26, 0.17, 0.10), glow: math.Vec3.new(1.0, 0.72, 0.16), accent: math.Vec3.new(1.0, 0.20, 0.35) })
+    // through the hollow one, along its inner wall
+    let through: Vec<engine.RoadSpot> = []
+    for i in 0..60 {
+        let x = (i.to_f32() - 30.0) * 1.9
+        through.push(engine.RoadSpot { at: hollow.at.add(math.Vec3.new(x, -21.0, 0.0)), ahead: math.Vec3.X, right: math.Vec3.Z, up: math.Vec3.Y, half: 6.0 })
+    }
+    r.strand(through, engine.Dress { deck: math.Vec3.new(0.20, 0.10, 0.24), glow: math.Vec3.new(1.0, 0.35, 0.75), accent: math.Vec3.new(0.2, 0.9, 0.9) })
+    r.strip(main, 24.0, -2.5, 2.0, 8.0)
+    r.strip(main, 190.0, 2.5, 2.0, 8.0)
+    r.strip(main, 420.0, 0.0, 2.0, 8.0)
+    r.planet(home)
+    r.planet(hollow)
+    r.planet(engine.PlanetPlan { at: math.Vec3.new(70.0, 45.0, -190.0), radius: 26.0, kind: .Citrus, seed: 2, split: 20.0, cut: math.Vec3.new(0.8, 0.45, 0.35) })
+    r.planet(engine.PlanetPlan { at: math.Vec3.new(-60.0, 60.0, -260.0), radius: 30.0, kind: .Ice, seed: 8 })
+    r.planet(engine.PlanetPlan { at: math.Vec3.new(-190.0, 30.0, -190.0), radius: 36.0, kind: .Lava, seed: 4 })
+    r.planet(engine.PlanetPlan { at: math.Vec3.new(30.0, -50.0, -120.0), radius: 20.0, kind: .Olive, seed: 6 })
+    for i in 0..150i32 {
+        let w = math.Vec3.new(N.signed(i, 5, 0, 0), N.signed(i, 6, 0, 0), N.signed(i, 7, 0, 0)).normalize_or_zero()
+        let free = true
+        for s in round { if s.at.sub(home.at).normalize_or_zero().dot(w) > 0.972 { free = false } }
+        let at = r.planet_ground(home, w, false)
+        if !free || at.distance(home.at) < home.radius * 1.003 { continue }
+        r.place(if i % 5 == 0 { 102 } else if i % 3 == 0 { 103 } else { 101 }, engine.Instance.standing(at.sub(w.scale(0.2)), w, math.Vec3.X, 0.45 + 0.3 * N.signed(i, 8, 0, 0).abs()))
+    }
+    // a launcher at the start sends karts to the ring
+    let from = math.Vec3.new(-3.0, 1.0, 6.0)
+    let points: Vec<math.Vec3> = []
+    let goal = home.at.add(math.Vec3.new(20.0, home.radius + 2.0, 0.0))
+    for i in 0..60 {
+        let t = i.to_f32() / 59.0
+        points.push(from.lerp(goal, t).add(math.Vec3.new(0.0, 4.0 * 34.0 * t * (1.0 - t), 0.0)))
+    }
+    r.flight(points, math.Vec3.new(0.25, 0.85, 1.0))
+    let ring_long = length_of(round) + 2.5
+    let long = length_of(main)
+    let _ = end
+    Orbit { main: move main, long, ring: move round, ring_long, home, hollow }
+}
+
+priv fn on(spots: [engine.RoadSpot], s: f32) -> engine.RoadSpot {
+    let left = s
+    for i in 1..spots.len() {
+        let d = spots[i].at.distance(spots[i - 1].at)
+        if left <= d {
+            let k = left / d
+            let a = spots[i - 1]
+            let b = spots[i]
+            let up = a.up.lerp(b.up, k).normalize_or_zero()
+            let ahead = a.ahead.lerp(b.ahead, k).normalize_or_zero()
+            return engine.RoadSpot { at: a.at.lerp(b.at, k), ahead, up, right: ahead.cross(up).normalize_or_zero(), ..a }
+        }
+        left -= d
+    }
+    spots[spots.len() - 1]
+}
+
+pub fn Orbit.picture(o: Orbit, r: engine.Renderer, mut f: engine.Frame, mut sparks: engine.Sparks, mut skids: engine.Skids, view: u32, t: f32, dt: f32) {
+    let lead = std.f32.rem_euclid(t * 27.0, o.long - 90.0) + 40.0
+    let colors: [math.Vec4; 4] = [math.Vec4.new(0.90, 0.04, 0.03, 1.0), math.Vec4.new(0.98, 0.52, 0.01, 1.0), math.Vec4.new(0.02, 0.50, 0.16, 1.0), math.Vec4.new(0.60, 0.05, 0.62, 1.0)]
+    for i in 0..12u32 {
+        let k = i.to_f32()
+        let round = i >= 8
+        let way = if round { std.f32.rem_euclid(t * 24.0 + k * 17.0, o.ring_long - 4.0) } else { lead + 26.0 - k * 6.0 }
+        let p = if round { on(o.ring, way) } else { on(o.main, std.f32.max(way, 0.0)) }
+        let x = std.f32.sin(k * 2.4 + t * 0.3) * 3.6
+        // most of them drift, with every charge from nothing to the third level
+        let drift = i % 4 != 0
+        let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+        let slide = if drift { side * -0.52 } else { 0.0 }
+        let ahead = p.ahead.scale(std.f32.cos(slide)).sub(p.right.scale(std.f32.sin(slide)))
+        let charge = if drift { std.f32.rem_euclid(t * 0.8 + k * 0.7, 3.6) } else { 0.0 }
+        let pose = engine.KartPose {
+            at: p.at.add(p.right.scale(x)), yaw: 0.0, up: p.up, ahead, kart: (i % 8).to_u8(), driver: (i * 3 % 8).to_u8(), color: colors[(i % 4).to_u64()]
+            steer: slide * -0.7, lean: slide * 0.2, roll: way / 0.34, charge: std.f32.min(charge, 3.0), boost: if i % 4 == 0 { (i / 4 + 1).to_f32() } else { 0.0 }
+        }
+        r.kart(mut f, pose)
+        let vel = p.ahead.scale(27.0)
+        if drift {
+            sparks.drift(pose, vel, side, dt)
+            skids.drift(i.to_u64(), pose, 0.85)
+            let before = std.f32.rem_euclid((t - dt) * 0.8 + k * 0.7, 3.6)
+            if charge >= 1.0 && before < 1.0 { sparks.level(pose, vel, 1) }
+            if charge >= 2.0 && before < 2.0 { sparks.level(pose, vel, 2) }
+            if charge >= 3.0 && before < 3.0 { sparks.level(pose, vel, 3) }
+        }
+        sparks.boost(pose, vel, dt)
+    }
+    for i in 0..5 {
+        let p = on(o.main, 330.0)
+        r.model(mut f, 30, engine.Instance.standing(p.at.add(p.right.scale(i.to_f32() * 2.5 - 5.0)).add(p.up.scale(1.0)), p.up, p.ahead.add(p.right.scale(std.f32.sin(t + i.to_f32()))), 1.0))
+    }
+    // the launcher, through a whole turn of charge and shot
+    let beat = std.f32.rem_euclid(t, 3.0)
+    r.launcher(mut f, math.Vec3.new(-3.0, 0.02, 6.0).add(math.Vec3.new(0.0, 0.0, -2.0)), math.Vec3.Y, math.Vec3.new(-0.55, 0.75, -0.3), std.f32.min(beat / 2.0, 1.0) * (if beat < 2.0 { 1.0 } else { 0.0 }), if beat >= 2.0 { 1.0 - (beat - 2.0) } else { 0.0 })
+    // tiles beyond the end of the road, each at another point of its time
+    let e = o.main[o.main.len() - 1]
+    let start = engine.standing(e.at, e.up, e.ahead)
+    for i in 0..6 {
+        let w = i.to_f32() / 5.0
+        let at = start.mul(put(0.0, -0.4, -7.0 - i.to_f32() * 9.0))
+        r.tile(mut f, at, math.Vec3.new(6.0, 0.35, 4.0), w, if i == 5 { 0.55 } else { 0.0 }, math.Vec3.new(0.30, 0.20, 0.75))
+    }
+    f.wells.push(engine.Well { at: WELL, radius: 26.0, color: math.Vec3.new(0.55, 0.35, 1.0), strength: 1.0 })
+    f.fields.push(engine.Field { at: math.Vec3.new(4.0, 22.0, -80.0), half: math.Vec3.splat(24.0) })
+    f.fields.push(engine.Field { at: WELL, half: math.Vec3.splat(34.0), kind: .Pull, color: math.Vec3.new(0.7, 0.5, 1.0) })
+    f.fields.push(engine.Field { at: math.Vec3.new(20.0, 6.0, 30.0), half: math.Vec3.new(8.0, 5.0, 25.0), ball: false, kind: .Wind, drift: math.Vec3.new(0.0, 0.0, -14.0) })
+    let spout = o.home.at.add(math.Vec3.new(0.2, 0.62, 0.76).normalize_or_zero().scale(o.home.radius * 1.0))
+    let out = spout.sub(o.home.at).normalize_or_zero()
+    let g = std.f32.rem_euclid(t * 0.4, 1.0)
+    let power = std.f32.smoothstep(0.5, 0.62, g) * (1.0 - std.f32.smoothstep(0.9, 1.0, g))
+    r.geyser(mut f, spout, out, 1.6, 11.0, power, if g < 0.55 { g / 0.55 } else { 0.0 }, math.Vec3.new(0.75, 0.93, 1.0))
+    sparks.geyser(spout, out, 1.6, 11.0, power, if g < 0.55 { g / 0.55 } else { 0.0 }, math.Vec4.new(0.85, 0.95, 1.0, 0.7), dt)
+    f.bulbs.push(engine.Bulb { at: o.hollow.at, reach: 75.0, color: math.Vec3.new(3.2, 2.3, 2.6) })
+    f.light = ORBIT_LIGHT
+
+    // cameras
+    f.speed = 0.0
+    f.rush = 0.0
+    match view {
+        20 => {
+            let a = on(o.main, std.f32.max(lead - 6.0, 0.0))
+            let b = on(o.main, lead + 5.0)
+            f.camera = engine.Camera { at: a.at.add(a.up.scale(2.4)), look: b.at.add(b.up.scale(0.9)), up: a.up.lerp(b.up, 0.4).normalize_or_zero(), fov: 1.15 }
+            f.speed = 0.3
+        }
+        21 => { f.camera = engine.Camera { at: math.Vec3.new(95.0, 62.0, 75.0), look: math.Vec3.new(-20.0, 5.0, -90.0), fov: 0.95 } }
+        22 => {
+            let s = std.f32.rem_euclid(t * 24.0 + 8.0 * 17.0 - 8.0, o.ring_long - 4.0)
+            let a = on(o.ring, s)
+            let b = on(o.ring, std.f32.min(s + 11.0, o.ring_long - 5.0))
+            f.camera = engine.Camera { at: a.at.add(a.up.scale(2.6)), look: b.at.add(b.up.scale(0.8)), up: a.up, fov: 1.15 }
+        }
+        23 => { f.camera = engine.Camera { at: math.Vec3.new(4.0, 3.2, 17.0), look: math.Vec3.new(-6.0, 4.5, -4.0), fov: 1.05 } }
+        24 => { f.camera = engine.Camera { at: o.hollow.at.add(math.Vec3.new(-27.0, -17.5, 1.0)), look: o.hollow.at.add(math.Vec3.new(20.0, -10.0, 0.0)), fov: 1.25 } }
+        25 => { f.camera = engine.Camera { at: math.Vec3.new(40.0, 40.0, -120.0), look: math.Vec3.new(70.0, 45.0, -190.0), fov: 0.9 } }
+        26 => {
+            let at = start.transform_point3(math.Vec3.new(9.0, 7.0, 8.0))
+            f.camera = engine.Camera { at, look: start.transform_point3(math.Vec3.new(0.0, 0.0, -26.0)), up: e.up, fov: 1.0 }
+        }
+        27 => { f.camera = engine.Camera { at: WELL.add(math.Vec3.new(30.0, 8.0, 48.0)), look: WELL, fov: 0.95 } }
+        28 => {
+            // close behind a drifting kart
+            let a = on(o.main, std.f32.max(lead + 26.0 - 6.0 - 5.2, 0.0))
+            let b = on(o.main, lead + 26.0 - 6.0 + 2.0)
+            let x = std.f32.sin(2.4 + t * 0.3) * 3.6
+            f.camera = engine.Camera { at: a.at.add(a.up.scale(1.9)).add(a.right.scale(x + 1.2)), look: b.at.add(b.up.scale(0.5)).add(b.right.scale(x)), up: a.up, fov: 0.9 }
+        }
+        _ => { f.camera = engine.Camera { at: math.Vec3.new(-20.0, 32.0, 40.0), look: o.home.at, fov: 0.9 } }
+    }
+}
+
+priv const WELL: math.Vec3 = math.Vec3 { x: -10.0, y: 48.0, z: -150.0 }

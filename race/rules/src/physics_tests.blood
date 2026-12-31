@@ -47,7 +47,7 @@ test "nobody drives through a wall" {
                         let gone = false
                         for n in 0..50 {
                             let before = c.probe(k.at)
-                            drive(c, mut k, Controls { gas: 127, steer: if n % 20 < 10 { 0 } else { (to * 90.0).to_i8() } }, mut out)
+                            drive(c, mut k, Controls { gas: 127, steer: if n % 20 < 10 { 0 } else { (to * 90.0).to_i8() } }, 1, mut out)
                             out.clear()
                             if k.respawn > 0.0 { break }
                             let deep = in_wall(c, k)
@@ -98,7 +98,7 @@ test "nobody drives through a tree or a house" {
                     runs += 1
                     let most: f32 = 0.0
                     for t in 0..40 {
-                        drive(c, mut k, Controls { gas: 127 }, mut out)
+                        drive(c, mut k, Controls { gas: 127 }, 1, mut out)
                         out.clear()
                         if k.respawn > 0.0 { break }
                         if k.at.y > o.at.y + o.height || k.at.y < o.at.y - 3.0 { continue }

@@ -71,9 +71,37 @@ pub struct KartPose {
     pub glow: f32 = 0.0
     /// 0 there, 1 gone.
     pub fade: f32 = 0.0
+    /// Where it points, in any direction. Used instead of `yaw` when it is not zero.
+    pub ahead: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Metres between the wheels and the ground below, along `up`. The dark under the kart stays on the ground and fades.
+    pub over: f32 = 0.0
+    /// How far a drift is charged: 0 nothing, 1, 2 and 3 when a level is reached, and everything between. Lights the ground under the kart.
+    pub charge: f32 = 0.0
+    /// Boosting: 0 no, up to 1, 2 or 3 for the strength. Drives the flames at the exhausts.
+    pub boost: f32 = 0.0
     /// The driver: turned to the left in radians, and 0 to 1 for how much they celebrate.
     pub look: f32 = 0.0
     pub cheer: f32 = 0.0
+}
+
+/// The frame a pose stands in: right, up and back as columns, and its place.
+pub fn KartPose.stand(p: KartPose) -> math.Transform {
+    let go = p.ahead
+    if go.length_sq() < 1.0e-6 {
+        let (s, c) = std.f32.sin_cos(p.yaw)
+        go = math.Vec3.new(-s, 0.0, -c)
+    }
+    standing(p.at, p.up, go)
+}
+
+/// How a strand is dressed. Colours are linear.
+@derive(Copy)
+pub struct Dress {
+    pub closed: bool = false
+    pub deck: math.Vec3 = math.Vec3 { x: 0.10, y: 0.09, z: 0.20 }
+    /// The light along its edges, and the second colour that marks bends.
+    pub glow: math.Vec3 = math.Vec3 { x: 0.10, y: 0.85, z: 1.0 }
+    pub accent: math.Vec3 = math.Vec3 { x: 1.0, y: 0.35, z: 0.10 }
 }
 
 @derive(Copy)
@@ -89,8 +117,9 @@ pub struct Stats {
 
 
 /// A mesh on the graphics card. `next` is drawn instead of it past `from` metres.
+/// `nearest` hides it up to that distance. `whole` measures from the middle of the thing it is a part of, so all its parts change at once.
 @derive(Copy)
-pub struct MeshState { array: u32, verts: u32, index: u32, count: u32, centre: math.Vec3, radius: f32, next: u32 = 0, from: f32 = 1.0e9, course: bool = false }
+pub struct MeshState { array: u32, verts: u32, index: u32, count: u32, centre: math.Vec3, radius: f32, next: u32 = 0, from: f32 = 1.0e9, course: bool = false, nearest: f32 = 0.0, whole: bool = false }
 
 @derive(Copy)
 pub struct TextureState { gl: u32, course: bool }
@@ -132,11 +161,18 @@ pub struct Renderer {
     groups: Vec<Group>
     still: Vec<Instance>
     balls: Vec<math.Vec4>
-    ground: Ground
+    ground: LandState
     palette: Palette
     sea: f32
     void: bool
     roads: Vec<RoadSpot>
+    /// Every spot of every strand, so that planets keep out of their way.
+    strands: Vec<RoadSpot>
+    things: u32
+    /// Planets that keep the sun away from what is behind or inside them: middle and radius.
+    shades: Vec<math.Vec4>
+    /// The number a planet was placed with, and the model that replaces it.
+    planets: Vec<math.Vec2>
     road_ends: Vec<u64>
     baked: Baked
     light: Light
@@ -161,6 +197,9 @@ pub struct Renderer {
     empty_array: u32
     particle_array: u32
     quad_array: u32
+    mark_array: u32
+    mark_buffer: u32
+    tools: Tools
     seen: Seen
     patches: Vec<f32>
     screen: Screen
@@ -188,16 +227,16 @@ pub fn Renderer.new(w: u32, h: u32, quality: Quality) -> Renderer needs { Host }
         shaders: Shaders.new(quality), coming: [], lamps: 0, black: 0, hdr
         meshes: [], textures: [], materials: [], models: [], spares: [], fonts: []
         placed: [], stale: false, groups: [], still: [], balls: []
-        ground: Ground { on: false, cells: 512, size: 1000.0, bounds: [], height: 0, facts: 0, mask: 0, tall: [] }
+        ground: LandState { on: false, cells: 512, size: 1000.0, bounds: [], height: 0, facts: 0, mask: 0, tall: [] }
         palette: Palette {}, sea: -1000.0, void: true
-        roads: [], road_ends: []
+        roads: [], road_ends: [], strands: [], things: 0, shades: [], planets: []
         baked: Baked {}, light, sky_done: false
         sky: 0, env: 0, irr: 0, noise: 0, waves: 0
         shadows: 0, shadow_size: 0, shadow_targets: [0, 0, 0], shadow_frame: 0, cascades: [nothing, nothing, nothing]
         shot: Vec.filled<f32>(SHOT_FLOATS, 0.0)
         shot_buffer: Host.gl_buffer(), scratch: Host.gl_framebuffer()
         row_buffer: Host.gl_buffer(), float_buffer: Host.gl_buffer()
-        patch_array: 0, patch_index: 0, empty_array: Host.gl_vertex_array(), particle_array: 0, quad_array: 0
+        patch_array: 0, patch_index: 0, empty_array: Host.gl_vertex_array(), particle_array: 0, quad_array: 0, mark_array: 0, mark_buffer: Host.gl_buffer(), tools: Tools {}
         seen: Seen { rows: [], batches: [], far: [], picked: [] }
         patches: []
         screen: Screen {}
@@ -226,6 +265,7 @@ pub fn Renderer.new(w: u32, h: u32, quality: Quality) -> Renderer needs { Host }
     flat.quad(math.Vec3.new(-1.0, 0.0, 1.35), math.Vec3.new(1.0, 0.0, 1.35), math.Vec3.new(1.0, 0.0, -1.35), math.Vec3.new(-1.0, 0.0, -1.35), Paint { color: 0xffff_ffff, mat: 0 })
     r.contact_mesh = r.mesh(flat)
     add_stand_ins(mut r)
+    r.tools = make_tools(mut r)
     r.screen.fit(r.w, r.h, r.hdr, quality)
     r
 }
@@ -417,8 +457,8 @@ pub fn Renderer.load(mut r: Renderer, pack: [u8]) needs { Host } fails { BadPack
             meshes.insert(e.id, id.n)
         } else if e.kind == PACK_MATERIAL {
             let p = pack_material(pack, e)?
-            let looks: [Look; 8] = [.Solid, .Road, .Boost, .ItemBox, .Glass, .Leaves, .Shield, .Contact]
-            let look = looks[((p.flags >> 8) & 7).to_u64()]
+            let looks: [Look; 11] = [.Solid, .Road, .Boost, .ItemBox, .Glass, .Leaves, .Shield, .Contact, .Planet, .Sea, .Flesh]
+            let look = looks[std.num.min((p.flags >> 8) & 15, 10).to_u64()]
             let id = r.material(Material {
                 base: TextureId { n: textures.lookup(p.base) ?? 0 }, normal: TextureId { n: textures.lookup(p.normal) ?? 0 }, orm: TextureId { n: textures.lookup(p.orm) ?? 0 }
                 color: p.color, roughness: p.roughness, metal: p.metal, emission: p.emission, flags: p.flags & 0xff, look
@@ -452,6 +492,7 @@ pub fn Renderer.load(mut r: Renderer, pack: [u8]) needs { Host } fails { BadPack
         r.fonts.push(Font { texture: TextureId { n: textures.lookup(f.texture) ?? 0 }, line: f.line, glyphs: f.glyphs.clone() })
     }
     r.stale = true
+    r.swap_planets()
 }
 
 /// Where in `models` this number is, or `NONE`.
@@ -499,6 +540,9 @@ pub fn Renderer.clear_course(mut r: Renderer) needs { Host } {
     r.placed.clear()
     r.stale = true
     r.roads.clear()
+    r.strands.clear()
+    r.shades.clear()
+    r.planets.clear()
     r.road_ends.clear()
     r.baked = Baked {}
     r.sky_done = false
@@ -529,7 +573,7 @@ pub fn Renderer.land(mut r: Renderer, plan: LandPlan, height: (f32, f32) -> f32 
     Host.gl_tex_storage(GL_2D, 1, GL_R32F, cells + 1, cells + 1)
     Host.gl_tex_sub_floats(GL_2D, 0, cells + 1, cells + 1, GL_RED, made.tall)
     let mask = soft_texture(cells, made.mask)
-    r.ground = Ground { on: true, cells, size: plan.size, bounds: made.bounds.clone(), height: tall, facts: 0, mask, tall: made.raw.clone() }
+    r.ground = LandState { on: true, cells, size: plan.size, bounds: made.bounds.clone(), height: tall, facts: 0, mask, tall: made.raw.clone() }
     r.palette = plan.palette
     r.sea = plan.sea
     r.void = plan.void
@@ -561,12 +605,24 @@ pub fn Renderer.road(mut r: Renderer, spots: [RoadSpot], closed: bool) needs { H
 /// A mesh in world space that belongs to the course and is always there.
 pub fn Renderer.course_mesh(mut r: Renderer, data: MeshData, material: MaterialId) needs { Host } {
     if data.index.len() == 0 { return }
+    let id = r.course_id(data)
+    let _ = r.course_thing([PackPart { mesh: id.n, material: material.n }], Instance.at(math.Vec3.ZERO, 0.0, 1.0))
+}
+
+/// A mesh that goes with the course.
+pub fn Renderer.course_id(mut r: Renderer, data: MeshData) -> MeshId needs { Host } {
     let id = r.mesh(data)
     r.meshes[id.n.to_u64()].course = true
-    // a model of one part, with a number that no pack uses
-    let model = 1_000_000 + id.n
-    r.put_model(model, [PackPart { mesh: id.n, material: material.n }], false, true)
-    r.place(model, Instance.at(math.Vec3.ZERO, 0.0, 1.0))
+    id
+}
+
+/// Something that stands in the course once. Answers its model number, which no pack uses.
+pub fn Renderer.course_thing(mut r: Renderer, move parts: Vec<PackPart>, one: Instance) -> u32 {
+    r.things += 1
+    let model = 1_000_000 + r.things
+    r.put_model(model, move parts, false, true)
+    r.place(model, one)
+    model
 }
 
 /// A boost strip lying on a road: it starts `s` metres along, `x` metres right of the middle.
@@ -622,12 +678,7 @@ pub fn Renderer.model(r: Renderer, mut f: Frame, model: u32, one: Instance) {
 
 /// Body, driver, four wheels and the dark under them.
 pub fn Renderer.kart(r: Renderer, mut f: Frame, pose: KartPose) {
-    let up = pose.up.try_normalize() ?? math.Vec3.Y
-    let (s, c) = std.f32.sin_cos(pose.yaw)
-    let go = math.Vec3.new(-s, 0.0, -c)
-    go = go.sub(up.scale(go.dot(up))).try_normalize() ?? go
-    let right = go.cross(up)
-    let base = math.Transform.from_cols(right, up, go.neg(), pose.at)
+    let base = pose.stand()
     let wide = 1.0 / std.f32.max(pose.tall, 0.3).sqrt()
     let body = base.mul(turned(0.0, 0.0, 0.0, pose.pitch, 0.0, -pose.lean)).mul(math.Transform.from_scale(math.Vec3.new(wide, pose.tall, wide)))
     let extra = math.Vec4.new(pose.glow, pose.fade, 0.0, 0.0)
@@ -656,7 +707,14 @@ pub fn Renderer.kart(r: Renderer, mut f: Frame, pose: KartPose) {
     let joy = 1.0 + 0.12 * pose.cheer
     let driver = body.mul(turned(0.0, 0.1 * pose.cheer, 0.0, 0.0, pose.look, 0.0)).mul(math.Transform.from_scale(math.Vec3.new(1.0, joy, 1.0)))
     r.model(mut f, 11 + pose.driver.to_u32() % 8, Instance { tint: pose.color, extra, ..Instance.of(driver) })
-    f.add(r.contact_mesh, r.contact_material, Instance { extra, ..Instance.of(base.mul(put(0.0, 0.05, 0.0))) })
+    // the dark under it stays on the ground, wider and thinner the higher the kart is
+    let high = std.f32.clamp(pose.over / 5.0, 0.0, 1.0)
+    if high < 1.0 {
+        let spread = 1.0 + high * 0.8
+        let on = base.mul(put(0.0, 0.05 - pose.over, 0.0)).mul(math.Transform.from_scale(math.Vec3.new(spread, 1.0, spread)))
+        f.add(r.contact_mesh, r.contact_material, Instance { extra: math.Vec4.new(0.0, std.f32.max(pose.fade, high), 0.0, 0.0), ..Instance.of(on) })
+    }
+    r.kart_light(mut f, pose, base, body)
 }
 
 /// Scenery with a lamp in it: how far its light reaches, how strong it is, and how far in front of its foot the lamp hangs.

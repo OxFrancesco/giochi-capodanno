@@ -1,0 +1,132 @@
+/// Things that move by the clock, and places where gravity is different. Everything here depends only on the tick, so nothing is sent.
+namespace rules
+
+@derive(Copy, Eq, Show)
+pub enum MoverKind {
+    /// A piece of road that is there for part of every beat. Under it is a hole.
+    Tile
+    /// Something round that rolls. It comes towards the karts, `long` metres of the lap in every beat, or crosses the road when `long` is 0.
+    Roller
+    /// Water that rises over the road and falls again. Below it karts are slow, so the higher side of the road is the better one.
+    Tide
+    /// Blows for part of every beat, and throws whoever is on it into the air.
+    Geyser
+}
+
+@derive(Copy)
+pub struct Mover {
+    pub kind: MoverKind
+    /// Metres along the lap where it begins, and metres to the right of the middle.
+    pub s: f32
+    pub x: f32 = 0.0
+    /// Half of its width, or its radius.
+    pub half: f32
+    pub long: f32 = 0.0
+    /// Seconds from one beat to the next, which part of that it is there, and how far it is ahead of the others, 0 to 1.
+    pub every: f32
+    pub part: f32 = 0.5
+    pub ahead: f32 = 0.0
+    /// For a tide: the lowest and the highest water, metres above the sea.
+    pub low: f32 = 0.0
+    pub high: f32 = 0.0
+    pub model: u16 = 0
+}
+
+/// Where a mover is in a tick. `on` is 1 when it is there and 0 when it isn't. A tile that is about to go counts down from 1 to 0.5, for a warning.
+@derive(Copy)
+pub struct MoverPose { pub at: math.Vec3, pub ahead: math.Vec3, pub up: math.Vec3, pub on: f32, pub turn: f32 = 0.0 }
+
+@derive(Copy, Eq, Show)
+pub enum FieldKind {
+    /// Things fall slowly: `power` is the part of gravity that is left.
+    Light
+    /// Draws karts towards its middle, `power` metres a second at its edge and more inside.
+    Well
+    /// Pushes along `to`.
+    Wind
+}
+/// A ball in space that changes what karts feel in it.
+@derive(Copy)
+pub struct Field { pub kind: FieldKind, pub at: math.Vec3, pub radius: f32, pub power: f32, pub to: math.Vec3 = math.Vec3.Y }
+
+pub fn Course.movers(c: Course) -> [Mover] { c.it.movers }
+pub fn Course.fields(c: Course) -> [Field] { c.it.fields }
+
+/// Which part of its beat a mover is in, 0 to 1.
+priv fn beat(m: Mover, tick: u32) -> f32 {
+    let every = std.f32.max(std.f32.round(m.every * 60.0), 1.0).to_u32()
+    let t = ((tick + (m.ahead * every.to_f32()).to_u32()) % every).to_f32() / every.to_f32()
+    t
+}
+
+pub fn Course.mover_at(c: Course, i: u64, tick: u32) -> MoverPose {
+    let m = c.it.movers[i]
+    let t = beat(m, tick)
+    match m.kind {
+        .Tile => {
+            let me = c.spot(m.s + m.long * 0.5)
+            let on = if t >= m.part { 0.0 } else { limit((m.part - t) * m.every / 0.6, 0.5, 1.0) }
+            MoverPose { at: me.at.add(me.right.scale(m.x)), ahead: me.ahead, up: me.up, on }
+        }
+        .Roller => {
+            if m.long == 0.0 {
+                // Across the road and back, slower at the ends.
+                let me = c.spot(m.s)
+                let x = m.x * std.f32.cos(t * TURN)
+                return MoverPose { at: me.at.add(me.right.scale(x)).add(me.up.scale(m.half)), ahead: me.ahead, up: me.up, on: 1.0, turn: x / m.half }
+            }
+            let me = c.spot(m.s + m.long * (1.0 - t))
+            MoverPose { at: me.at.add(me.right.scale(m.x)).add(me.up.scale(m.half)), ahead: me.ahead.neg(), up: me.up, on: 1.0, turn: m.long * t / m.half }
+        }
+        .Tide => {
+            let me = c.spot(m.s + m.long * 0.5)
+            let y = mix(m.low, m.high, 0.5 - 0.5 * std.f32.cos(t * TURN)) + c.it.sea
+            MoverPose { at: math.Vec3.new(me.at.x, y, me.at.z), ahead: me.ahead, up: math.Vec3.Y, on: 1.0 }
+        }
+        .Geyser => {
+            let me = c.spot(m.s)
+            MoverPose { at: me.at.add(me.right.scale(m.x)), ahead: me.ahead, up: me.up, on: if t < m.part { 1.0 } else { 0.0 } }
+        }
+    }
+}
+
+/// Whether the road has gone from under a place on the lap.
+fn Course.gone(c: Course, s: f32, x: f32, tick: u32) -> bool {
+    for m in c.it.movers {
+        if !(m.kind is .Tile) || (x - m.x).abs() > m.half { continue }
+        let d = std.f32.rem_euclid(s - m.s, c.length())
+        if d < m.long && beat(m, tick) >= m.part { return true }
+    }
+    false
+}
+/// Whether there are tiles that come and go at a place on the lap.
+fn Course.tiled(c: Course, s: f32) -> bool {
+    for m in c.it.movers { if m.kind is .Tile && std.f32.rem_euclid(s - m.s, c.length()) < m.long { return true } }
+    false
+}
+/// Whether the tide covers a place of the road.
+fn Course.flooded(c: Course, s: f32, y: f32, tick: u32) -> bool {
+    for i in 0..c.it.movers.len() {
+        let m = c.it.movers[i]
+        if m.kind is .Tide && std.f32.rem_euclid(s - m.s, c.length()) < m.long && c.mover_at(i, tick).at.y > y + 0.12 { return true }
+    }
+    false
+}
+
+/// What the fields do to a kart: the part of gravity that is left, and how fast they move it.
+fn Course.pull(c: Course, at: math.Vec3) -> (f32, math.Vec3) {
+    let light: f32 = 1.0
+    let push = math.Vec3.ZERO
+    for f in c.it.fields {
+        let to = f.at.sub(at)
+        let far = to.length()
+        if far >= f.radius { continue }
+        let much = ease((1.0 - far / f.radius) * 4.0)
+        match f.kind {
+            .Light => { light = mix(light, f.power, much) }
+            .Well => { push = push.add(to.normalize_or_zero().scale(f.power * much * (2.0 - far / f.radius))) }
+            .Wind => { push = push.add(f.to.scale(f.power * much)) }
+        }
+    }
+    (light, push)
+}

@@ -1,0 +1,314 @@
+/// Small planets, made from noise when no pack brings a model.
+///
+/// A planet is built with radius 1 and scaled by its instance, the same as a model from a pack. Its ground is a grid of rings
+/// around `cut`, so a hollow one and one in halves end in clean edges.
+namespace engine
+
+@derive(Copy, Eq)
+pub enum PlanetKind { Green, Citrus, Ice, Lava, Sugar, Olive }
+
+@derive(Copy)
+pub struct PlanetPlan {
+    pub at: math.Vec3
+    pub radius: f32
+    pub kind: PlanetKind = .Green
+    pub seed: u32 = 1
+    /// Open at both ends of `cut`, with ground on the inner wall. Add a `Bulb` in the middle every frame.
+    pub hollow: bool = false
+    /// In two halves, this many metres apart along `cut`.
+    pub split: f32 = 0.0
+    pub cut: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// 200 and up: drawn instead when a pack has it. The model has radius 1.
+    pub model: u32 = 0
+    pub air: bool = true
+}
+
+/// How a kind of planet looks. Heights are shares of the radius.
+@derive(Copy)
+priv struct Soil { low: math.Vec3, high: math.Vec3, shore: math.Vec3, top: math.Vec3, sea: math.Vec3, air: math.Vec3, bumps: f32, wide: f32, sea_at: f32, rough: f32, glow: f32, grain: f32 }
+
+priv fn soil_of(k: PlanetKind) -> Soil {
+    match k {
+        .Green => Soil { low: math.Vec3.new(0.10, 0.36, 0.05), high: math.Vec3.new(0.30, 0.46, 0.07), shore: math.Vec3.new(0.86, 0.68, 0.40), top: math.Vec3.new(0.62, 0.50, 0.40), sea: math.Vec3.new(0.01, 0.30, 0.42), air: math.Vec3.new(0.35, 0.75, 1.0), bumps: 0.060, wide: 1.9, sea_at: -0.006, rough: 0.9, glow: 0.0, grain: 1.0 }
+        .Citrus => Soil { low: math.Vec3.new(1.0, 0.36, 0.02), high: math.Vec3.new(1.0, 0.52, 0.05), shore: math.Vec3.new(1.0, 0.36, 0.02), top: math.Vec3.new(1.0, 0.60, 0.10), sea: math.Vec3.new(0.0, 0.0, 0.0), air: math.Vec3.new(1.0, 0.72, 0.40), bumps: 0.012, wide: 1.4, sea_at: -1.0, rough: 0.42, glow: 0.0, grain: 0.6 }
+        .Ice => Soil { low: math.Vec3.new(0.52, 0.78, 0.92), high: math.Vec3.new(0.86, 0.94, 1.0), shore: math.Vec3.new(0.40, 0.70, 0.90), top: math.Vec3.new(0.95, 0.97, 1.0), sea: math.Vec3.new(0.10, 0.45, 0.62), air: math.Vec3.new(0.60, 0.90, 1.0), bumps: 0.050, wide: 2.6, sea_at: -0.022, rough: 0.30, glow: 0.0, grain: 0.7 }
+        .Lava => Soil { low: math.Vec3.new(0.10, 0.06, 0.06), high: math.Vec3.new(0.22, 0.12, 0.10), shore: math.Vec3.new(0.30, 0.08, 0.03), top: math.Vec3.new(0.34, 0.22, 0.18), sea: math.Vec3.new(1.0, 0.22, 0.02), air: math.Vec3.new(1.0, 0.45, 0.20), bumps: 0.070, wide: 2.3, sea_at: -0.010, rough: 0.8, glow: 0.0, grain: 1.2 }
+        .Sugar => Soil { low: math.Vec3.new(1.0, 0.52, 0.68), high: math.Vec3.new(0.98, 0.90, 0.86), shore: math.Vec3.new(0.52, 0.90, 0.80), top: math.Vec3.new(1.0, 0.98, 0.94), sea: math.Vec3.new(0.55, 0.88, 0.95), air: math.Vec3.new(1.0, 0.70, 0.88), bumps: 0.040, wide: 1.5, sea_at: -0.020, rough: 0.55, glow: 0.0, grain: 0.7 }
+        .Olive => Soil { low: math.Vec3.new(0.22, 0.34, 0.03), high: math.Vec3.new(0.42, 0.52, 0.07), shore: math.Vec3.new(0.22, 0.34, 0.03), top: math.Vec3.new(0.52, 0.60, 0.12), sea: math.Vec3.new(0.0, 0.0, 0.0), air: math.Vec3.new(0.80, 0.95, 0.45), bumps: 0.010, wide: 1.2, sea_at: -1.0, rough: 0.22, glow: 0.0, grain: 0.35 }
+    }
+}
+
+/// The height of the bare ground in this direction, as a share of the radius.
+priv fn swell(s: Soil, n: noise.Noise, w: math.Vec3) -> f32 {
+    let k = s.wide
+    let sum = n.perlin3(w.x * k, w.y * k, w.z * k).value
+    sum += 0.50 * n.perlin3(w.x * k * 2.1 + 7.0, w.y * k * 2.1, w.z * k * 2.1).value
+    sum += 0.25 * n.perlin3(w.x * k * 4.3, w.y * k * 4.3 + 3.0, w.z * k * 4.3).value
+    sum += 0.12 * n.perlin3(w.x * k * 8.9, w.y * k * 8.9, w.z * k * 8.9 + 5.0).value
+    sum * s.bumps
+}
+
+/// Where the ground is, around a centre at zero, in metres. Strands that pass close press it down, or lift nothing.
+priv fn ground_at(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], w: math.Vec3, inside: bool) -> math.Vec3 {
+    let rise = swell(s, n, w)
+    let wall = if inside { p.radius - thick_of(p) - rise * p.radius } else { p.radius * (1.0 + rise) }
+    let at = w.scale(wall)
+    let down: f32 = 0.0
+    for q in near {
+        let d = at.sub(q.at)
+        let h = d.dot(q.up)
+        if h < -9.0 || h > 9.0 { continue }
+        let flat = d.sub(q.up.scale(h)).length()
+        // under the whole ribbon the ground stays more than a metre below the deck, and rises again beside it
+        let room = std.f32.smoothstep(q.half + 1.5, q.half + 9.0, flat)
+        let most = -1.25 + room * 10.0
+        if room < 1.0 && h > most { down = std.f32.max(down, h - most) }
+    }
+    if down == 0.0 { return at }
+    if inside { at.add(w.scale(down)) } else { at.sub(w.scale(down)) }
+}
+
+priv fn thick_of(p: PlanetPlan) -> f32 { std.f32.clamp(p.radius * 0.09, 1.2, 6.0) }
+
+/// Half the opening of a hollow planet, in radians from the axis.
+pub const HOLE: f32 = 0.62
+
+priv const SECTORS: u64 = 6
+
+/// The spots that could touch this planet, seen from its middle.
+priv fn spots_near(all: [RoadSpot], p: PlanetPlan) -> Vec<RoadSpot> {
+    let out: Vec<RoadSpot> = []
+    for s in all {
+        let d = s.at.distance(p.at)
+        if d < p.radius * 1.12 + 14.0 { out.push(RoadSpot { at: s.at.sub(p.at), ..s }) }
+    }
+    out
+}
+
+/// Call it after the strands that run around it: the ground then stays under them.
+pub fn Renderer.planet(mut r: Renderer, plan: PlanetPlan) needs { Host } {
+    let s = soil_of(plan.kind)
+    let n = noise.Noise { seed: plan.seed * 7919 + 13 }
+    // planets shade each other as whole balls, see `shades`, not through the shadow maps
+    let ground = r.material(Material { look: .Planet, roughness: s.rough, flags: FLAG_NO_SHADOW })
+    if plan.split == 0.0 { r.shades.push(plan.at.extend(plan.radius)) }
+    let near = spots_near(r.strands, plan)
+    let axis = plan.cut.try_normalize() ?? math.Vec3.Y
+    let frame = standing(math.Vec3.ZERO, axis, math.Vec3.X)
+    let parts: Vec<PackPart> = []
+    let pi: f32 = 3.1415927
+    if plan.split > 0.0 {
+        // two halves, each a thing of its own
+        for k in 0..2 {
+            let w: f32 = if k == 0 { 1.0 } else { -1.0 }
+            let half: Vec<PackPart> = []
+            let flesh = r.material(Material { look: .Flesh, roughness: 0.4, color: s.low.lerp(math.Vec3.new(1.0, 0.75, 0.3), 0.25).extend(1.0), emission: 0.16, flags: FLAG_NO_SHADOW })
+            r.zones(mut half, plan, s, n, [], frame, ground, if k == 0 { 0.0 } else { pi * 0.5 }, if k == 0 { pi * 0.5 } else { pi }, false)
+            half.push(PackPart { mesh: r.course_id(cut_face(plan, s, n, frame, w)).n, material: flesh.n })
+            let _ = r.course_thing(move half, stand_of(PlanetPlan { at: plan.at.add(axis.scale(w * plan.split * 0.5)), ..plan }, s, false))
+        }
+        return
+    }
+    if plan.hollow {
+        r.zones(mut parts, plan, s, n, near, frame, ground, HOLE, pi - HOLE, false)
+        let inner: Vec<PackPart> = []
+        r.zones(mut inner, plan, s, n, near, frame, ground, HOLE, pi - HOLE, true)
+        for w in [1.0f32, -1.0] { inner.push(PackPart { mesh: r.course_id(hole_rim(plan, s, n, near, frame, w)).n, material: ground.n }) }
+        let _ = r.course_thing(move inner, stand_of(plan, s, true))
+    } else { r.zones(mut parts, plan, s, n, near, frame, ground, 0.0, pi, false) }
+    if s.sea_at > -0.9 && !plan.hollow {
+        let lava = plan.kind == .Lava
+        let sea = r.material(Material { look: .Sea, color: s.sea.extend(1.0), emission: if lava { 3.2 } else { 0.0 }, flags: FLAG_NO_SHADOW })
+        let ball = MeshData.new()
+        ball.ball(put(0.0, 0.0, 0.0), 1.0 + s.sea_at, 72, Paint { color: 0xffff_ffff, mat: 0 })
+        parts.push(PackPart { mesh: r.course_id(ball).n, material: sea.n })
+    }
+    let id = r.course_thing(move parts, stand_of(plan, s, false))
+    if plan.model != 0 {
+        r.planets.push(math.Vec2.new(id.to_f32(), plan.model.to_f32()))
+        r.swap_planets()
+    }
+    if plan.air && !plan.hollow {
+        let size = plan.radius * 1.24
+        let one = Instance { tint: s.air.extend(1.0), extra: math.Vec4.new(0.0, 0.0, plan.radius * 0.985, 0.0), ..Instance.at(plan.at, 0.0, size) }
+        let _ = r.course_thing([PackPart { mesh: r.tools.shell.n, material: r.tools.air.n }], one)
+    }
+}
+
+priv fn stand_of(p: PlanetPlan, s: Soil, inside: bool) -> Instance {
+    Instance { tint: s.air.extend(1.0), extra: math.Vec4.new(if inside { 1.0 } else { 0.0 }, 0.0, p.radius, if p.air { 1.0 } else { 0.35 }), ..Instance.at(p.at, 0.0, p.radius) }
+}
+
+/// Planets whose model has arrived in a pack are drawn with it.
+pub fn Renderer.swap_planets(mut r: Renderer) {
+    for q in r.planets {
+        let model = q.y.to_u32()
+        if !r.has_model(model) { continue }
+        for i in 0..r.placed.len() { if r.placed[i].model == q.x.to_u32() { r.placed[i].model = model } }
+        r.stale = true
+    }
+}
+
+/// Where something stands on a planet in this direction from its middle. For a hollow one with `inside`, on the inner wall.
+pub fn Renderer.planet_ground(r: Renderer, plan: PlanetPlan, way: math.Vec3, inside: bool) -> math.Vec3 {
+    let w = way.try_normalize() ?? math.Vec3.Y
+    let s = soil_of(plan.kind)
+    let at = ground_at(plan, s, noise.Noise { seed: plan.seed * 7919 + 13 }, spots_near(r.strands, plan), w, inside)
+    let sea = plan.radius * (1.0 + s.sea_at)
+    plan.at.add(if !inside && s.sea_at > -0.9 && at.length() < sea { w.scale(sea) } else { at })
+}
+
+/// The ground between two angles from the axis, cut into pieces, each with a rougher one for far away.
+pub fn Renderer.zones(mut r: Renderer, mut parts: Vec<PackPart>, p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], frame: math.Transform, material: MaterialId, from: f32, to: f32, inside: bool) needs { Host } {
+    let bands = std.f32.max(std.f32.ceil((to - from) / 1.10), 1.0).to_u64()
+    // about two metres between corners, within reason
+    let cells = std.f32.clamp(p.radius * 1.05 / 1.8, 14.0, 36.0).to_u64()
+    // near: fine pieces. Farther: rough ones. From afar the whole ground is one mesh, and all of it changes at once
+    let close = 40.0 + p.radius
+    let distant = 150.0 + p.radius * 2.5
+    let all = MeshData.new()
+    for b in 0..bands {
+        let a0 = from + (to - from) * b.to_f32() / bands.to_f32()
+        let a1 = from + (to - from) * (b + 1).to_f32() / bands.to_f32()
+        for k in 0..SECTORS {
+            let fine = r.course_id(zone_mesh(p, s, n, near, frame, a0, a1, k, cells, inside))
+            let rough = r.course_id(zone_mesh(p, s, n, near, frame, a0, a1, k, std.num.max(cells / 3, 6), inside))
+            r.farther(fine, rough, close)
+            r.farther(rough, NO_MESH, distant)
+            r.meshes[fine.n.to_u64()].whole = true
+            parts.push(PackPart { mesh: fine.n, material: material.n })
+            all.join(zone_mesh(p, s, n, near, frame, a0, a1, k, 6, inside), put(0.0, 0.0, 0.0))
+        }
+    }
+    let far = r.course_id(all)
+    r.meshes[far.n.to_u64()].whole = true
+    r.meshes[far.n.to_u64()].nearest = distant
+    parts.push(PackPart { mesh: far.n, material: material.n })
+}
+
+priv fn way_at(frame: math.Transform, angle: f32, turn: f32) -> math.Vec3 {
+    let (s, c) = std.f32.sin_cos(angle)
+    let (q, w) = std.f32.sin_cos(turn)
+    frame.transform_vector3(math.Vec3.new(q * s, c, w * s))
+}
+
+/// One piece of ground, with a skirt around it that hides the seam to a rougher neighbour.
+priv fn zone_mesh(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], frame: math.Transform, a0: f32, a1: f32, sector: u64, cells: u64, inside: bool) -> MeshData {
+    let m = MeshData.new()
+    let t0 = sector.to_f32() / SECTORS.to_f32() * 6.2831855
+    let wide: f32 = 6.2831855 / SECTORS.to_f32()
+    let row = (cells + 3).to_u32()
+    let k = 1.0 / p.radius
+    // only what can touch this piece
+    let middle = way_at(frame, (a0 + a1) * 0.5, t0 + wide * 0.5).scale(p.radius)
+    let reach = p.radius * 0.62 + 16.0
+    let close: Vec<RoadSpot> = []
+    for q in near { if q.at.distance(middle) < reach { close.push(q) } }
+    for j in 0..cells + 3 {
+        for i in 0..cells + 3 {
+            let skirt = i == 0 || j == 0 || i == cells + 2 || j == cells + 2
+            let u = std.f32.clamp((i.to_f32() - 1.0) / cells.to_f32(), 0.0, 1.0)
+            let v = std.f32.clamp((j.to_f32() - 1.0) / cells.to_f32(), 0.0, 1.0)
+            let angle = a0 + (a1 - a0) * v
+            let turn = t0 + wide * u
+            let way = way_at(frame, angle, turn)
+            let at = ground_at(p, s, n, close, way, inside)
+            // the slope from two neighbours a metre away, the same on both sides of a seam
+            let step = 1.0 / p.radius
+            let side = way.cross(if way.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X }).normalize_or_zero()
+            let other = way.cross(side)
+            let pa = ground_at(p, s, n, close, way.add(side.scale(step)).normalize_or_zero(), inside)
+            let pb = ground_at(p, s, n, close, way.add(other.scale(step)).normalize_or_zero(), inside)
+            let normal = pa.sub(at).cross(pb.sub(at)).normalize_or_zero()
+            if normal.dot(way) < 0.0 { normal = normal.neg() }
+            let steep = 1.0 - normal.dot(way)
+            if inside { normal = normal.neg() }
+            let paint_ = soil_paint(p, s, n, way, if inside { p.radius * 1.02 } else { at.length() }, steep)
+            if skirt { at = at.scale(if inside { 1.0 + 0.8 * k } else { 1.0 - 0.8 * k }) }
+            let _ = m.corner(at.scale(k), normal, math.Vec2.new(u, v), paint_)
+        }
+    }
+    for j in 0..row - 1 {
+        for i in 0..row - 1 {
+            let a = j * row + i
+            // turns grow with i, angles from the axis with j
+            if inside {
+                m.tri(a, a + 1, a + row + 1)
+                m.tri(a, a + row + 1, a + row)
+            } else {
+                m.tri(a, a + row + 1, a + 1)
+                m.tri(a, a + row, a + row + 1)
+            }
+        }
+    }
+    m
+}
+
+priv fn soil_paint(p: PlanetPlan, s: Soil, n: noise.Noise, w: math.Vec3, high: f32, steep: f32) -> Paint {
+    let up = high / p.radius - 1.0
+    let patch_ = n.perlin3(w.x * 3.1 + 11.0, w.y * 3.1, w.z * 3.1).value + 0.4 * n.perlin3(w.x * 9.0, w.y * 9.0 + 4.0, w.z * 9.0).value
+    let c = s.low.lerp(s.high, std.f32.clamp(0.5 + patch_ * 1.2, 0.0, 1.0))
+    let glow = s.glow
+    let rough = s.rough
+    match p.kind {
+        .Sugar => {
+            // stripes that wind around it
+            let bandy = std.f32.sin((w.y * 9.0 + 2.4 * n.perlin3(w.x * 1.6, w.y * 1.6, w.z * 1.6).value) * 1.7)
+            c = s.low.lerp(s.high, std.f32.smoothstep(-0.55, 0.55, bandy))
+            c = c.lerp(s.shore, std.f32.smoothstep(0.62, 0.95, bandy))
+        }
+        .Citrus => { c = c.lerp(math.Vec3.new(0.16, 0.36, 0.05), std.f32.smoothstep(0.95, 0.985, w.y)) }
+        .Olive => { c = c.lerp(math.Vec3.new(0.85, 0.05, 0.02), std.f32.smoothstep(0.90, 0.95, w.z)) }
+        _ => {
+            let sand = 1.0 - std.f32.smoothstep(s.sea_at + 0.004, s.sea_at + 0.012 + patch_ * 0.004, up)
+            c = c.lerp(s.shore, sand)
+            c = c.lerp(s.top, std.f32.max(std.f32.smoothstep(0.024, 0.040, up + patch_ * 0.008), std.f32.smoothstep(0.10, 0.20, steep)))
+            if p.kind == .Lava { glow = 0.16 * std.f32.smoothstep(0.10, 0.36, patch_) }
+            if p.kind == .Lava && glow > 0.02 { c = c.lerp(math.Vec3.new(1.0, 0.24, 0.03), std.f32.min(glow * 6.0, 1.0)) }
+        }
+    }
+    Paint { color: rgba(c.x, c.y, c.z, 1.0), mat: byte_of(rough) | (byte_of(glow) << 16) | (byte_of(s.grain / 1.25) << 24) }
+}
+
+/// The flat side of a half.
+priv fn cut_face(p: PlanetPlan, s: Soil, n: noise.Noise, frame: math.Transform, w: f32) -> MeshData {
+    let m = MeshData.new()
+    let normal = frame.y_axis.scale(-w)
+    let paint_ = Paint { color: 0xffff_ffff, mat: 0 }
+    let c = m.corner(math.Vec3.ZERO, normal, math.Vec2.ZERO, paint_)
+    let count: u32 = 72
+    for i in 0..count + 1 {
+        let (q, z) = std.f32.sin_cos(i.to_f32() / count.to_f32() * 6.2831855)
+        let way = way_at(frame, 1.5707964, i.to_f32() / count.to_f32() * 6.2831855)
+        let a = m.corner(way.scale(1.0 + swell(s, n, way)), normal, math.Vec2.new(q, z), paint_)
+        if i == 0 { continue }
+        if w > 0.0 { m.tri(c, a, a - 1) } else { m.tri(c, a - 1, a) }
+    }
+    m
+}
+
+/// The edge of an opening, from the outer ground to the inner one.
+priv fn hole_rim(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], frame: math.Transform, w: f32) -> MeshData {
+    let m = MeshData.new()
+    let angle = if w > 0.0 { HOLE } else { 3.1415927 - HOLE }
+    let k = 1.0 / p.radius
+    let count: u32 = 96
+    let stone = Paint { color: rgba(s.top.x, s.top.y, s.top.z, 1.0), mat: byte_of(s.rough) | (byte_of(0.8) << 24) }
+    for i in 0..count + 1 {
+        let way = way_at(frame, angle, i.to_f32() / count.to_f32() * 6.2831855)
+        let a = ground_at(p, s, n, near, way, false).scale(k)
+        let b = ground_at(p, s, n, near, way, true).scale(k)
+        let normal = frame.y_axis.scale(w).sub(way.scale(way.dot(frame.y_axis) * w)).normalize_or_zero()
+        let first = m.corner(a, normal, math.Vec2.ZERO, stone)
+        let _ = m.corner(b, normal, math.Vec2.ONE, stone)
+        if i == 0 { continue }
+        if w > 0.0 {
+            m.tri(first - 2, first, first + 1)
+            m.tri(first - 2, first + 1, first - 1)
+        } else {
+            m.tri(first - 2, first + 1, first)
+            m.tri(first - 2, first - 1, first + 1)
+        }
+    }
+    m
+}

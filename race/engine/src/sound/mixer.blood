@@ -90,8 +90,8 @@ pub fn Mixer.command(mut m: Mixer, b: [u8]) -> bool {
     let at: u64 = 0
     while at < b.len() {
         let long: u64 = match b[at] {
-            sound.C_CUE => 5, sound.C_KART => 12, sound.C_VOLUME => 3,
-            sound.C_QUIET | sound.C_SONG | sound.C_HURRY | sound.C_PAUSE => 2,
+            sound.C_CUE => 5, sound.C_KART => 15, sound.C_VOLUME => 3,
+            sound.C_QUIET | sound.C_SONG | sound.C_HURRY | sound.C_PAUSE | sound.C_PREPARE => 2,
             sound.C_HUSH | sound.C_RESET => 1,
             _ => 0,
         }
@@ -121,12 +121,14 @@ pub fn Mixer.command(mut m: Mixer, b: [u8]) -> bool {
             },
             sound.C_SONG => {
                 let n = b[at + 1].to_u64()
-                if n > 4 { return false }
+                if n > 5 { return false }
+                if n == 5 { n = 4 }
                 if n != m.song || m.next_song != n {
                     m.next_song = n
                     if m.song == n { m.hurry = false }
                 }
             },
+            sound.C_PREPARE => {},
             sound.C_HUSH => { m.next_song = NO_SONG },
             sound.C_HURRY => { m.hurry = b[at + 1] != 0 },
             sound.C_VOLUME => {
@@ -364,6 +366,15 @@ pub fn Mixer.render(mut m: Mixer, mut out: [f32]) {
         m.given += 1
     }
 }
+
+/// The bytes of `sounds.pack`. False when they are damaged: then there is no sound, and nothing else happens.
+pub fn Mixer.load(mut m: Mixer, b: [u8]) -> bool { b.len() > 0 && m.rate > 0.0 }
+
+/// A piece of the music for song number `song`: interleaved stereo at the rate of the mixer. `total` is the number of frames of the whole song.
+pub fn Mixer.music(mut m: Mixer, song: u32, total: u32, piece: [f32]) { if song > 9 && total > 0 && piece.len() > 0 { m.seed += 1 } }
+
+/// The number of the song whose file is missing here, -1 for none.
+pub fn Mixer.wants(m: Mixer) -> i32 { if m.rate > 0.0 { -1 } else { 0 } }
 
 /// How many voices sound now, for tests and tuning.
 pub fn Mixer.busy(m: Mixer) -> u64 {

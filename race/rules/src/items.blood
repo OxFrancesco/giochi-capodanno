@@ -66,10 +66,11 @@ fn World.open_boxes(mut w: World, c: Course, mut out: Vec<(u8, Happening)>) {
         let at = c.box_at(b)
         for i in 0..w.karts.len() {
             let k = w.karts[i]
-            if k.respawn > 0.0 || (k.at.y - at.y).abs() > 2.4 { continue }
-            let x = k.at.x - at.x
-            let z = k.at.z - at.z
-            if x * x + z * z > 1.55 * 1.55 { continue }
+            if k.respawn > 0.0 { continue }
+            // Close enough beside it, whichever way up the road is.
+            let d = k.at.sub(at)
+            let high = d.dot(c.box_on[b].1)
+            if high.abs() > 2.4 || d.length_sq() - high * high > 1.55 * 1.55 { continue }
             w.boxes = w.boxes & ~bit
             w.back[b] = w.tick + BOX_TICKS
             out.push((i.to_u8(), .Box))
@@ -97,9 +98,11 @@ fn World.press(mut w: World, c: Course, i: u64, want: Controls, mut out: Vec<(u8
     let down = want.item && !w.racers[i].held
     w.racers[i].held = want.item
     let k = w.karts[i]
-    if !down || k.item is .None || w.tick < w.racers[i].ready || k.spin > 0.0 || k.respawn > 0.0 { return }
+    if !down || k.item is .None || w.tick < w.racers[i].ready || k.spin > 0.0 || k.respawn > 0.0 || c.is_flight(k.way) { return }
     let me = i.to_u8()
-    let ahead = heading(k.yaw)
+    let stand = k.stand(c)
+    let ahead = if k.way > 0 { stand.0 } else { heading(k.yaw) }
+    let up = if k.way > 0 { stand.1 } else { math.Vec3.Y }
     match k.item {
         .Fizz | .TripleFizz => { w.karts[i].boost = std.f32.max(k.boost, 1.7) }
         .Bubble => { w.karts[i].shield = 9.0 }
@@ -107,25 +110,34 @@ fn World.press(mut w: World, c: Course, i: u64, want: Controls, mut out: Vec<(u8
             let to: f32 = if want.back { -1.0 } else { 1.0 }
             let own = k.vel.x * ahead.x + k.vel.z * ahead.z
             let fast = if want.back { 30.0 } else { std.f32.max(CORK_SPEED, own + 18.0) }
-            let at = k.at.add(ahead.scale(2.6 * to)).add(math.Vec3.new(0.0, 0.5, 0.0))
-            w.send(.Cork, at, wrap_half(k.yaw + (if want.back { TURN * 0.5 } else { 0.0 }), TURN), Flight { by: me, vel: ahead.scale(fast * to), life: 3.5, own: 0.5 })
+            let at = k.at.add(ahead.scale(2.6 * to)).add(up.scale(0.5))
+            w.send(k.way, .Cork, at, wrap_half(k.yaw + (if want.back { TURN * 0.5 } else { 0.0 }), TURN), Flight { by: me, vel: ahead.scale(fast * to), life: 3.5, own: 0.5, s: k.s })
         }
         .Seeker => {
             let place = w.place(me).to_u64()
             // It goes for whoever is next in front and still racing.
             let target = if place >= 2 && w.done[w.order[place - 2].to_u64()] == 0 { w.order[place - 2] } else { NOBODY }
-            let at = k.at.add(ahead.scale(2.6)).add(math.Vec3.new(0.0, 0.7, 0.0))
-            w.send(.Seeker, at, k.yaw, Flight { by: me, vel: ahead.scale(SEEKER_SPEED), life: 9.0, own: 1.5, target, s: k.s })
+            let at = k.at.add(ahead.scale(2.6)).add(up.scale(0.7))
+            w.send(k.way, .Seeker, at, k.yaw, Flight { by: me, vel: ahead.scale(SEEKER_SPEED), life: 9.0, own: 1.5, target, s: k.s })
         }
         .Spill => {
             if w.count(.Spill) >= MAX_SPILLS { w.drop_oldest(.Spill) }
             let at = k.at.sub(ahead.scale(2.8))
+            if k.way > 0 {
+                let h = c.locate(k.way, at, c.along(k.way, k.s))
+                let spot = if h.u < 0.5 { c.on_way(k.way, 0.5) } else { h.spot }
+                at = spot.at.add(spot.right.scale(limit(h.x, 1.0 - spot.half, spot.half - 1.0)))
+                w.send(k.way, .Spill, at, k.yaw, Flight { by: me, vel: math.Vec3.ZERO, life: 45.0, own: 1.0, s: k.s })
+                out.push((me, .Used(k.item)))
+                w.karts[i].item = .None
+                return
+            }
             let y = c.probe(at.add(math.Vec3.new(0.0, 0.5, 0.0))).y
-            w.send(.Spill, math.Vec3.new(at.x, y, at.z), k.yaw, Flight { by: me, vel: math.Vec3.ZERO, life: 45.0, own: 1.0 })
+            w.send(0, .Spill, math.Vec3.new(at.x, y, at.z), k.yaw, Flight { by: me, vel: math.Vec3.ZERO, life: 45.0, own: 1.0 })
         }
         .Storm => {
-            let s = k.s + 10.0
-            w.send(.Storm, c.spot(s).at, k.yaw, Flight { by: me, vel: math.Vec3.ZERO, life: 22.0, own: 1000.0, s })
+            let s = c.further(k.s, 10.0)
+            w.send(c.way_at(s).0, .Storm, c.spot(s).at, if k.way > 0 { 0.0 } else { k.yaw }, Flight { by: me, vel: math.Vec3.ZERO, life: 22.0, own: 1000.0, s })
         }
         .None => {}
     }
@@ -135,9 +147,9 @@ fn World.press(mut w: World, c: Course, i: u64, want: Controls, mut out: Vec<(u8
         w.racers[i].ready = w.tick + 20
     } else { w.karts[i].item = .None }
 }
-fn World.send(mut w: World, item: Item, at: math.Vec3, yaw: f32, f: Flight) {
+fn World.send(mut w: World, way: u8, item: Item, at: math.Vec3, yaw: f32, f: Flight) {
     if w.flying.len() >= MAX_FLYING { return }
-    w.flying.push(Flying { id: w.next_id, item, at, yaw })
+    w.flying.push(Flying { id: w.next_id, item, at, yaw, way })
     w.flights.push(f)
     w.next_id = if w.next_id == 65535 { 1 } else { w.next_id + 1 }
 }
@@ -193,6 +205,18 @@ fn World.move_flying(mut w: World, c: Course, mut out: Vec<(u8, Happening)>) {
 
 /// Straight on, over the ground, and back from walls up to three times.
 priv fn fly_cork(c: Course, mut a: Flying, mut f: Flight) -> bool {
+    if a.way == 0 && !c.lanes.is_empty() {
+        // Onto a strand the same way as a kart.
+        let k = Kart { at: a.at, vel: f.vel, yaw: a.yaw, up: math.Vec3.Y, s: f.s }
+        if c.entry(k) is .Some(e) {
+            step_on(c, mut k, e.0, e.1)
+            a.way = k.way
+            a.at = k.at
+            a.yaw = k.yaw
+            f.s = k.s
+        }
+    }
+    if a.way > 0 { return roll_on_way(c, mut a, mut f) }
     a.at.x += f.vel.x * DT
     a.at.z += f.vel.z * DT
     let p = c.probe(a.at)
@@ -214,6 +238,38 @@ priv fn fly_cork(c: Course, mut a: Flying, mut f: Flight) -> bool {
     }
     follow_ground(c, mut a, p)
 }
+/// Along a strand, whichever way up it is. False when it leaves over an edge or where the road ends.
+priv fn roll_on_way(c: Course, mut a: Flying, mut f: Flight) -> bool {
+    let l = c.lanes[a.way.to_u64() - 1]
+    if l.flight { return false }
+    let fast = f.vel.length()
+    let h = c.locate(a.way, a.at.add(f.vel.scale(DT)), c.along(a.way, f.s) + f.vel.dot(c.on_way(a.way, c.along(a.way, f.s)).ahead) * DT)
+    let flat = Flat.of(h.spot)
+    let v = flat.into(f.vel)
+    let x = h.x
+    if x.abs() > h.spot.half - 0.5 {
+        if !has_wall(h.spot, x > 0.0) { return false }
+        let to = if x > 0.0 { 1.0f32 } else { -1.0 }
+        if v.x * to > 0.0 {
+            if f.bounces >= 3 { return false }
+            f.bounces += 1
+            v.x = -v.x
+        }
+        x = to * (h.spot.half - 0.5)
+    }
+    let kept = std.f32.sqrt(v.x * v.x + v.z * v.z)
+    if kept < 0.001 { return false }
+    a.yaw = yaw_of(v)
+    f.vel = flat.out(math.Vec3.new(v.x * fast / kept, 0.0, v.z * fast / kept))
+    a.at = h.spot.at.add(h.spot.right.scale(x)).add(h.spot.up.scale(0.5))
+    f.s = c.lap_at(a.way, h.u)
+    if h.u > l.long || h.u < 0.0 {
+        if (if h.u < 0.0 { l.prev } else { l.next }) != 0 { return false }
+        a.way = 0
+        a.yaw = yaw_of(f.vel)
+    }
+    true
+}
 /// Stays half a metre above the ground and falls where it ends. False when it hits a cliff or is gone.
 priv fn follow_ground(c: Course, mut a: Flying, p: Probe) -> bool {
     let y = p.y + 0.5
@@ -225,8 +281,9 @@ priv fn follow_ground(c: Course, mut a: Flying, p: Probe) -> bool {
 
 /// Along the road until its target is close, then straight at it, as well as it can turn.
 fn World.fly_seeker(w: World, c: Course, mut a: Flying, mut f: Flight) -> bool {
+    if a.way > 0 || c.way_at(f.s + 3.0).0 > 0 { return w.seek_along(c, mut a, mut f) }
     let to = c.spot(f.s + 9.0).at
-    if f.target != NOBODY {
+    if f.target != NOBODY && w.karts[f.target.to_u64()].way == 0 {
         let k = w.karts[f.target.to_u64()]
         let far = flat_gap(k.at, a.at)
         if far < 32.0 && (k.at.y - a.at.y).abs() < 5.0 {
@@ -252,12 +309,38 @@ fn World.fly_seeker(w: World, c: Course, mut a: Flying, mut f: Flight) -> bool {
     true
 }
 
+/// On rides it follows the lap, and moves to its target's side only as fast as somebody can dodge.
+fn World.seek_along(w: World, c: Course, mut a: Flying, mut f: Flight) -> bool {
+    let was = c.spot(f.s)
+    let x = a.at.sub(was.at).dot(was.right)
+    f.s = c.further(f.s, SEEKER_SPEED * DT)
+    let me = c.spot(f.s)
+    if f.target != NOBODY {
+        let k = w.karts[f.target.to_u64()]
+        let ahead = wrap_half(k.s - f.s, c.length())
+        if k.at.distance(a.at) < 32.0 && ahead > 0.0 {
+            let there = c.spot(k.s)
+            x += limit(k.at.sub(there.at).dot(there.right) - x, -5.0 * DT, 5.0 * DT)
+        } else if ahead < 0.0 && k.at.distance(a.at) < 12.0 {
+            f.target = NOBODY
+            f.life = std.f32.min(f.life, 1.0)
+        }
+    }
+    x = limit(x, 1.0 - me.half, me.half - 1.0)
+    a.way = c.way_at(f.s).0
+    a.yaw = if a.way > 0 { 0.0 } else { yaw_of(me.ahead) }
+    a.at = me.at.add(me.right.scale(x)).add(me.up.scale(0.7))
+    f.vel = me.ahead.scale(SEEKER_SPEED)
+    true
+}
+
 /// Down the middle of the road until it is well past the first one.
 fn World.fly_storm(w: World, c: Course, mut a: Flying, mut f: Flight) -> bool {
-    f.s = f.s + STORM_SPEED * DT
+    f.s = c.further(f.s, STORM_SPEED * DT)
     let me = c.spot(f.s)
     a.at = me.at
-    a.yaw = yaw_of(me.ahead)
+    a.way = c.way_at(f.s).0
+    a.yaw = if a.way > 0 { 0.0 } else { yaw_of(me.ahead) }
     let lead = w.karts[w.order[0].to_u64()].s
     let past = wrap_half(f.s - lead, c.length())
     !(past > 25.0 && past < 90.0)
@@ -269,8 +352,11 @@ fn World.strike(mut w: World, c: Course, a: Flying, f: Flight, mut out: Vec<(u8,
     for i in 0..w.karts.len() {
         if i.to_u8() == f.by && f.own > 0.0 { continue }
         let k = w.karts[i]
-        if k.respawn > 0.0 || (k.at.y - a.at.y).abs() > (if a.item is .Spill { 0.7 } else { 2.2 }) { continue }
-        if flat_gap(k.at, a.at) > wide { continue }
+        if k.respawn > 0.0 || c.is_flight(k.way) || k.at.distance_sq(a.at) > 40.0 { continue }
+        let d = k.at.sub(a.at)
+        let up = if a.way > 0 { c.spot(f.s).up } else { math.Vec3.Y }
+        let high = d.dot(up)
+        if high.abs() > (if a.item is .Spill { 0.7 } else { 2.2 }) || std.f32.sqrt(std.f32.max(d.length_sq() - high * high, 0.0)) > wide { continue }
         if a.item is .Storm {
             w.hurt(i, f.by, a.item, mut out)
             continue

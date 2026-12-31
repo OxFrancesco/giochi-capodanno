@@ -4,7 +4,7 @@ priv fn hill(x: f32, z: f32) -> f32 { 30.0 * std.f32.exp(-(x * x + z * z) / 8000
 
 test "patches cover the land once, finer near the camera" {
     let made = make_land(1024.0, 512, [], []) { x, z => hill(x, z) }
-    let g = Ground { on: true, cells: 512, size: 1024.0, bounds: made.bounds.clone(), height: 0, facts: 0, mask: 0, tall: [] }
+    let g = LandState { on: true, cells: 512, size: 1024.0, bounds: made.bounds.clone(), height: 0, facts: 0, mask: 0, tall: [] }
     // from far above, looking down: everything is in view
     let e = Eye.of(Camera { at: math.Vec3.new(200.0, 2000.0, 100.0), look: math.Vec3.new(200.0, 0.0, 100.0), fov: 1.4 }, 1.0)
     let out: Vec<f32> = []

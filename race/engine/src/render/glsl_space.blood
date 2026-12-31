@@ -1,0 +1,374 @@
+/// Shaders for roads, planets and everything else that does not care which way is up.
+namespace engine
+
+/// A strand. uv: metres right of the middle, metres along. Colour: part, half width / 32, bend (a half is straight, more is to the right), kind / 8.
+/// The material holds its three colours: `uColor` the deck, `uPbr` the accent, and the instance's tint the glow.
+priv const GLSL_STRAND_FS: str = """
+uniform vec4 uPbr;
+uniform vec4 uKind;
+out vec4 oColor;
+float band(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) * (1. - smoothstep(b - w, b + w, x)); }
+void main() {
+  float half_ = vColor.g * 32., x = vUv.x, y = vUv.y, d = distance(vPos, uEye.xyz), t = uEye.w;
+  vec2 w2 = fwidth(vUv);
+  float wx = max(w2.x, .004) * .75, wy = max(w2.y, .004) * .75, close = 1. - smoothstep(12., 55., d);
+  float bend = (vColor.b - .5) * 2., hard = smoothstep(.10, .45, abs(bend));
+  int kind = int(vColor.a * 8. + .5);
+  // the film curve pales what is bright, so the light starts out deeper than its colour
+  vec3 glow = vTint * sqrt(vTint), accent = uPbr.rgb * sqrt(uPbr.rgb), deck = uColor.rgb, n = normalize(vNormal), light = vec3(0.);
+  vec4 big = texture(uNoise, vUv * vec2(.043, .019)), fine = texture(uNoise, vUv * vec2(.61, .53));
+  Stuff s; s.metal = 0.; s.ao = 1.; s.glow = vec3(0.); s.rough = .34;
+  if (vColor.r < .25) {
+    if (kind == 1) deck = mix(deck, vec3(.34, .22, .12), .7);
+    if (kind == 2) deck = mix(deck, vec3(.70, .54, .32), .7);
+    if (kind == 3) deck = mix(deck, vec3(.78, .84, .92), .8);
+    if (kind == 4) { deck = mix(deck, vec3(.40, .66, .80), .8); s.rough = .10; }
+    deck *= (.78 + .44 * big.r) * (1. + .30 * (fine.b - .5) * close);
+    // plates 4 metres long, lighter and darker in turn: they tell the speed
+    float plate = fract(y / 8.);
+    deck *= mix(1., .80, band(plate, 0., .5, wy / 8.) * (1. - smoothstep(.8, 3.5, wy)));
+    float seam = band(fract(y / 4.), .0, .012, wy / 4.);
+    deck *= 1. - .55 * seam * close;
+    s.rough += .16 * fine.a * close;
+    float a = abs(x), u = a / half_;
+    // edge lines
+    float edge = band(a, half_ - .70, half_ - .44, wx);
+    light += glow * edge * 1.05;
+    // arrows down the middle, with a pulse that runs ahead of the driver
+    float q = (y + a * .95) / 12., f = fract(q), reach = min(half_ * .34, 2.1);
+    float arrow = band(f, 0., .085, wy / 12. + wx * .08) * (1. - smoothstep(reach - .10, reach + .10, a));
+    float pulse = pow(fract(y / 60. - t * 1.3), 5.);
+    light += glow * arrow * (.45 + 1.5 * pulse);
+    // in a bend the outer side fills with stripes that point into it
+    float outer = -x * sign(bend) / half_;
+    float lane = smoothstep(.42, .60, outer) * (1. - smoothstep(half_ - .80, half_ - .72, a)) * hard;
+    float stripe = band(fract((y - outer * half_ * 1.1) / 3.2 - t * 1.6), 0., .42, wy / 3.2 + wx * .3);
+    light += accent * lane * stripe * 1.1;
+    s.base = mix(deck, glow * .5, max(edge, arrow));
+  } else if (vColor.r < .75) {
+    // the lip: a tube of light, cut into blocks. In a bend every second block takes the other colour
+    float b = fract(y / 6.), gap = 1. - band(b, .0, .03, wy / 6.) * close, second = band(b, .5, 1., wy / 6.);
+    vec3 c = mix(glow, mix(glow * .35 + .28, accent, hard), second * (1. - smoothstep(1., 4., wy)));
+    float run = .62 + .6 * pow(fract(y / 60. - t * 1.3), 5.);
+    light += c * gap * run * 1.35;
+    s.base = c * .35; s.rough = .3;
+  } else {
+    // underneath: panels, ribs and a line of light, so a road overhead is a thing and not a hole in the sky
+    float rib = band(fract(y / 4.), .0, .07, wy / 4.), panel = .75 + .5 * hash12(floor(vec2(y / 4., x / 2.4)));
+    s.base = (deck * .9 + .05) * mix(panel, .85, smoothstep(1., 4., wy)) * (1. - .45 * rib);
+    s.rough = .5; s.metal = .25;
+    light += glow * band(abs(x), -.10, .10, wx) * .9;
+  }
+  float sun = sunlight(vPos, n) * mix(.12, 1., hillSun(vPos));
+  vec3 c = lit(s, vPos, n, sun, 0.);
+  // light carries further through haze than paint does
+  oColor = vec4(mix(foggy(c, vPos), c, .25) + light * mix(1., .72, smoothstep(80., 500., d)), 1.);
+}
+"""
+
+/// Planets, their seas and the cut through them. The tint is the colour of the air; `uKind.w` says which of the three it is.
+priv const GLSL_PLANET_FS: str = """
+flat in vec4 vCentre;
+uniform sampler2D uWaves;
+uniform vec4 uPbr;
+uniform vec4 uKind;
+out vec4 oColor;
+vec4 around(sampler2D s, vec3 p, vec3 w) { return texture(s, p.zy) * w.x + texture(s, p.xz) * w.y + texture(s, p.xy) * w.z; }
+void main() {
+  vec3 out_ = normalize(vPos - vCentre.xyz), v = normalize(uEye.xyz - vPos), n = normalize(vNormal);
+  float d = distance(vPos, uEye.xyz), close = 1. - smoothstep(14., 90., d), inside = vExtra.x, t = uEye.w;
+  int mode = int(uKind.w + .5);
+  Stuff s; s.ao = vColor.a; s.metal = 0.; s.glow = vec3(0.);
+  vec3 w = pow(abs(n), vec3(3.)); w /= w.x + w.y + w.z;
+  if (mode == 1) {
+    // the sea of a planet
+    vec4 a = around(uWaves, vLocal * vCentre.w * .07 + t * .012, w), b = around(uWaves, vLocal * vCentre.w * .19 - t * .019, w);
+    vec3 g = vec3(a.xy - .5, b.x - .5);
+    n = normalize(n + (g - n * dot(g, n)) * mix(.16, .55, close));
+    s.base = uColor.rgb * (.75 + .5 * a.z); s.rough = .10;
+    s.glow = uColor.rgb * uPbr.z * (.4 + 1.6 * smoothstep(.45, .85, b.a * .6 + a.a * .5));
+  } else if (mode == 2) {
+    // a cut fruit: rind, white, and wedges of flesh with fine threads
+    float r = length(vUv), an = atan(vUv.y, vUv.x), wedge = abs(fract(an / 6.2831853 * 10.) - .5) * 2.;
+    float cell = around(uNoise, vec3(vUv * 3.1, .3), vec3(0., 0., 1.)).a, thread = texture(uNoise, vec2(an * 1.9, r * .55)).r;
+    float flesh = smoothstep(.86, .84, r) * smoothstep(.985 - .05 / max(r, .06), .96 - .05 / max(r, .06), wedge) * smoothstep(.07, .10, r);
+    vec3 pulp = uColor.rgb * (.72 + .55 * thread + .35 * cell);
+    s.base = mix(vec3(.92, .84, .66), pulp, flesh);
+    s.base = mix(s.base, uColor.rgb * vec3(.95, .62, .35), smoothstep(.955, .965, r));
+    s.rough = mix(.8, .22, flesh); s.glow = pulp * flesh * uPbr.z;
+    n = normalize(n + (vec3(thread, cell, thread) - .5) * .22 * flesh);
+  } else {
+    vec3 p = vLocal * vCentre.w;
+    vec4 big = around(uNoise, p * .011 + .2, w), mid = around(uNoise, p * .067, w), fine = around(uNoise, p * .43, w);
+    float detail = mix(.5, fine.b, close), clump = mix(.5, fine.a, close);
+    s.base = vColor.rgb * mix(1., .66 + .34 * mid.r + .30 * big.r + .30 * (clump - .5) + .40 * (detail - .5), .25 + .9 * vMat.a);
+    s.base = mix(s.base, s.base * vec3(1.22, 1.08, .74), smoothstep(.5, .8, big.a) * .5 * vMat.a);
+    s.rough = clamp(vMat.r * (.85 + .3 * detail), .06, 1.);
+    // what glows, glows from its cracks
+    s.glow = vColor.rgb * vMat.b * 9. * smoothstep(.30, .85, mid.a * .6 + big.r * .5);
+    vec3 g = (fine.rgb - .5) * close * .55 + (mid.rgb - .5) * .50;
+    n = normalize(n + (g - n * dot(g, n)) * vMat.a);
+  }
+  float sun = sunlight(vPos, n) * (1. - inside) * hillSun(vPos + out_ * .5);
+  // the night side never goes black: the sky is bright out here
+  vec3 c = lit(s, vPos, n, sun, 0.);
+  if (inside < .5) {
+    float day = clamp(dot(out_, uSunDir.xyz) * .6 + .55, 0., 1.), rim = pow(1. - clamp(dot(out_, v), 0., 1.), 2.6);
+    float height = length(uEye.xyz - vCentre.xyz) / max(vExtra.z, 1.) - 1.;
+    c = mix(c, vTint * (day * .95 + .10) * (uSun.rgb * .30 + .35), rim * .82 * smoothstep(.02, .5, height) * vExtra.w);
+  }
+  oColor = vec4(foggy(c, vPos), 1.);
+}
+"""
+
+/// Things made only of light. `uKind.w`: 0 the glow under a kart, 1 flames, 2 arrows along a flight, 3 the eye of a launcher, 4 the air of a planet, 5 a jet.
+priv const GLSL_GLOW_FS: str = """
+flat in vec4 vCentre;
+uniform vec4 uKind;
+out vec4 oColor;
+void main() {
+  float t = uEye.w, d = distance(vPos, uEye.xyz); int mode = int(uKind.w + .5);
+  vec3 v = normalize(uEye.xyz - vPos), c = vec3(0.); float a = 0.;
+  float gone = 1. - vExtra.y;
+  if (mode == 0) {
+    // extra: charge as a share of the next level, fade, how strong
+    vec2 q = vUv * 2. - 1.; float r = length(q), turn = atan(q.x, -q.y) / 6.2831853 + .5;
+    float soft = pow(max(1. - r, 0.), 1.6), ring = smoothstep(.10, .0, abs(r - .80)) * step(turn, vExtra.x) + .18 * smoothstep(.10, .0, abs(r - .80));
+    c = vTint * (soft * 1.1 + ring * 1.3) * vExtra.z * (.9 + .1 * sin(t * 31.));
+  } else if (mode == 1) {
+    // extra: strength, fade, a number of its own
+    float y = vUv.y, face = abs(dot(normalize(vNormal), v));
+    float n = texture(uNoise, vec2(vUv.x * .7 + vExtra.z, y * .30 - t * 2.3)).r * .6 + texture(uNoise, vec2(vUv.x * 1.6, y * .62 - t * 3.7 + vExtra.z)).b * .4;
+    float body = smoothstep(.0, .55, face) * smoothstep(1., .25, y + (n - .5) * .9);
+    vec3 heart = mix(vTint, vec3(1.), .55);
+    c = mix(vTint, heart, smoothstep(.65, .05, y) * face) * body * mix(2.6, 1.6, y);
+  } else if (mode == 2) {
+    float run = pow(fract(vUv.y / 34. - t * .9), 3.);
+    c = vTint * (.30 + 1.5 * run) * smoothstep(2., 9., d) * (1. - smoothstep(160., 260., d));
+  } else if (mode == 3) {
+    // extra: charge, fade, flash
+    vec2 q = vUv * 2. - 1.; float r = length(q), an = atan(q.y, q.x);
+    float arms = .5 + .5 * sin(an * 3. + log(max(r, .05)) * 5. + t * (3. + vExtra.x * 14.));
+    float eye_ = pow(max(1. - r, 0.), 1.2);
+    c = vTint * eye_ * (.35 + arms * (.55 + vExtra.x * 2.2)) + vec3(1.) * eye_ * eye_ * (vExtra.x * vExtra.x * 1.3 + vExtra.z * 6.);
+    c += vTint * smoothstep(.07, .0, abs(r - fract(1. - t * (.6 + vExtra.x * 1.6)))) * (1. - r) * (.6 + vExtra.x);
+  } else if (mode == 4) {
+    vec3 o = uEye.xyz - vCentre.xyz; float R = vExtra.z, b = dot(o, -v), miss = b < 0. ? sqrt(max(dot(o, o) - b * b, 0.)) : length(o);
+    float h = (miss - R) / (vCentre.w - R), thick = exp(-max(h, 0.) * 3.6) * (1. - smoothstep(.65, 1., h));
+    vec3 near = normalize(o + -v * max(-b, 0.));
+    float day = clamp(dot(near, uSunDir.xyz) * .65 + .5, 0., 1.);
+    c = vTint * thick * day * (uSun.rgb * .30 + .4) * 1.15; a = thick * day * .45;
+  } else {
+    // a jet of water, steam or lava. extra: how high it is now, fade, its own light
+    float y = vUv.y, face = abs(dot(normalize(vNormal), v));
+    float n = texture(uNoise, vec2(vUv.x * 1.1, y * .8 - t * 1.6)).r * .55 + texture(uNoise, vec2(vUv.x * 2.3, y * 1.9 - t * 2.9)).a * .45;
+    a = smoothstep(.05, .5, face) * smoothstep(.30, .62, n + .34 - y * .20) * (1. - smoothstep(.80, 1., y + (n - .5) * .3));
+    c = vTint * (textureLod(uIrr, vec3(0., 1., 0.), 0.).rgb * .8 + uSun.rgb * .35 + vExtra.z * 3.) * (.65 + .7 * n) * a;
+    a *= 1. - vExtra.z * .6;
+  }
+  oColor = vec4(c * gone, a * gone);
+}
+"""
+
+/// A tile that will turn or vanish. extra: warning, fade, and half its size across and along in metres.
+priv const GLSL_TILE_FS: str = """
+uniform vec4 uKind;
+out vec4 oColor;
+void main() {
+  if (vExtra.y > .001 && ign(gl_FragCoord.xy) < vExtra.y) discard;
+  float t = uEye.w, warn = vExtra.x, blink = .5 + .5 * sin(t * mix(7., 26., warn));
+  vec2 half_ = vExtra.zw, q = vLocal.xz * half_, w = fwidth(q) + .01;
+  vec3 n = normalize(vNormal);
+  bool top = abs(vLocal.y) > .5 && abs(vLocal.x) < .999 && abs(vLocal.z) < .999;
+  vec2 rim = half_ - abs(q);
+  float in_ = min(rim.x, rim.y), edge = 1. - smoothstep(.22, .22 + max(w.x, w.y), in_);
+  vec3 hot = mix(vec3(1., .62, .02), vec3(1., .06, .03), warn);
+  Stuff s; s.metal = 0.; s.ao = 1.; s.rough = .32; s.glow = vec3(0.);
+  s.base = vTint * (.75 + .35 * texture(uNoise, q * .11).r);
+  if (abs(vLocal.y) > .9) {
+    // the light inside shrinks towards the middle: when it is gone, so is the tile
+    float left = 1. - warn, size = max(abs(q.x) / half_.x, abs(q.y) / half_.y);
+    float on = 1. - smoothstep(left * .86 - .03, left * .86 + .03, size);
+    vec3 calm = vTint * vTint * 1.4;
+    s.glow = mix(calm * .28, hot * (.5 + 1.5 * blink), smoothstep(.02, .15, warn)) * on;
+    float hatch = smoothstep(.45, .55, abs(fract((q.x + q.y) * .28 - t * .8) - .5) * 2.);
+    s.base = mix(s.base, mix(vec3(.03), hot, hatch), smoothstep(.05, .3, warn) * (1. - on));
+    s.glow += mix(vTint * vTint * 2.4 + .03, hot * (1. + 3. * blink), smoothstep(.02, .2, warn)) * edge;
+  } else s.glow = mix(vTint * vTint, hot * (1. + 2. * blink), smoothstep(.02, .2, warn)) * .8;
+  vec3 c = lit(s, vPos, n, sunlight(vPos, n), 0.);
+  oColor = vec4(foggy(c, vPos), 1.);
+}
+"""
+
+/// Skid marks: every mark is one instance and four corners, on ground with any up.
+priv const GLSL_MARK_VS: str = """
+layout(location=0) in vec4 aA;      // start. w: how dark
+layout(location=1) in vec4 aB;      // end. w: how dark
+layout(location=2) in vec4 aSideA;
+layout(location=3) in vec4 aSideB;
+layout(location=4) in vec4 aGlow;
+out vec3 vPos;
+out vec4 vMark;    // glow, dark
+out float vAcross;
+void main() {
+  float e = float(gl_VertexID >> 1), s = float(gl_VertexID & 1) * 2. - 1.;
+  vPos = mix(aA.xyz, aB.xyz, e) + mix(aSideA.xyz, aSideB.xyz, e) * s;
+  vMark = vec4(aGlow.rgb, mix(aA.w, aB.w, e)); vAcross = s;
+  gl_Position = uViewProj * vec4(vPos, 1.);
+}
+"""
+
+priv const GLSL_MARK_FS: str = """
+in vec3 vPos;
+in vec4 vMark;
+in float vAcross;
+out vec4 oColor;
+void main() {
+  float x = abs(vAcross), far = 1. - smoothstep(50., 110., distance(vPos, uEye.xyz));
+  // two tread lines, softer at the sides
+  float tread = smoothstep(1., .72, x) * (.62 + .38 * smoothstep(.10, .30, x));
+  float a = clamp(vMark.a, 0., 1.) * tread * far;
+  oColor = vec4(vec3(.012, .011, .014) * a * .72 + vMark.rgb * smoothstep(1., .2, x) * 2.6 * far * min(vMark.a * 1.5, 1.), a * .72);
+}
+"""
+
+/// The picture around a well, bent, with a bright turning heart. Reads a copy of the picture.
+priv const GLSL_WELL_VS: str = """
+uniform vec4 uAt;     // place, radius
+uniform vec4 uTo;     // right and up of the camera are taken from the view itself. w: strength
+out vec2 vQ;
+flat out vec4 vMiddle; // on the screen, 0 to 1. z: metres away, w: height of the radius on the screen
+void main() {
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2. - 1.;
+  vec3 v = normalize(uEye.xyz - uAt.xyz), right = normalize(cross(abs(v.y) < .98 ? vec3(0., 1., 0.) : vec3(1., 0., 0.), v)), up = cross(v, right);
+  vec4 m = uViewProj * vec4(uAt.xyz, 1.), e = uViewProj * vec4(uAt.xyz + up * uAt.w, 1.);
+  vMiddle = vec4(m.xy / m.w * .5 + .5, m.w, length((e.xy / e.w - m.xy / m.w) * vec2(uScreen.x * uScreen.w, 1.)) * .5);
+  vQ = q;
+  gl_Position = uViewProj * vec4(uAt.xyz + (right * q.x + up * q.y) * uAt.w, 1.);
+  if (m.w < 1.) gl_Position = vec4(2., 2., 2., 1.);
+}
+"""
+
+priv const GLSL_WELL_FS: str = """
+in vec2 vQ;
+flat in vec4 vMiddle;
+uniform vec4 uAt;
+uniform vec4 uTo;
+uniform vec4 uColor;
+uniform vec4 uLens;
+uniform sampler2D uFrom;
+uniform sampler2D uDepth;
+uniform sampler2D uNoise;
+out vec4 oColor;
+float metres(float z) { return uLens.x / (uLens.y - z); }
+void main() {
+  float r = length(vQ), t = uEye.w;
+  if (r > 1. || metres(texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r) < vMiddle.z - uAt.w * .35) discard;
+  vec2 at = gl_FragCoord.xy * uScreen.zw, way = vQ / max(r, 1e-3);
+  // light from behind is pulled round the middle: near it the picture turns over, like in a drop
+  float pull = uTo.w * pow(1. - r, 2.) * .55 / (r + .16);
+  float turn = pow(1. - r, 3.) * 2.4 * uTo.w;
+  vec2 w2 = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * way;
+  vec2 from = vMiddle.xy + (w2 * r - w2 * pull) * vMiddle.w * vec2(uScreen.y * uScreen.z, 1.);
+  vec3 c = textureLod(uFrom, clamp(from, .002, .998), 0.).rgb;
+  float an = atan(vQ.y, vQ.x), arms = texture(uNoise, vec2(an / 6.2831853 * 2. + log(r + .05) * .55 + t * .10, r * .35 - t * .06)).r;
+  float disc = smoothstep(.62, .16, r) * smoothstep(.10, .20, r);
+  vec3 col = uColor.rgb;
+  c += col * col * disc * smoothstep(.36, .74, arms) * 3.;
+  c += mix(col * col, vec3(1.), smoothstep(.12, .02, r)) * smoothstep(.20, .03, r) * 2.2;
+  c += col * smoothstep(.045, .0, abs(r - .185)) * 1.8;
+  // rings that sink into it
+  c += col * .35 * smoothstep(.05, .0, abs(fract(r * 2. + t * .45) - .5) * (.4 + r)) * (1. - r) * smoothstep(.2, .5, r);
+  float a = smoothstep(1., .82, r);
+  oColor = vec4(c * a, a);
+}
+"""
+
+/// Specks that float in a field. There is no list of them: each is made from its number and the time.
+priv const GLSL_SPECK_VS: str = """
+uniform vec4 uAt;     // middle. w: 1 a ball
+uniform vec4 uTo;     // half its size. w: how many
+uniform vec4 uGo;     // drift. w: 0 low gravity, 1 a pull, 2 wind
+out vec2 vQ;
+out vec3 vPos;
+flat out float vLuck;
+void main() {
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2. - 1.;
+  float i = float(gl_InstanceID), t = uEye.w;
+  vec3 h = vec3(hash12(vec2(i, 1.7)), hash12(vec2(i, 9.1)), hash12(vec2(i, 23.3))); float luck = hash12(vec2(i, 41.9));
+  vec3 p, s = vec3(0.);
+  if (uGo.w > .5 && uGo.w < 1.5) {
+    // sinking into the middle on a spiral
+    float life = fract(h.x + t * (.07 + .06 * luck)), r = pow(1. - life, .8);
+    float a = h.y * 6.2831853 + life * 5.; vec3 n = normalize(vec3(cos(a), (h.z - .5) * 1.6, sin(a)));
+    p = n * r;
+  } else {
+    p = h * 2. - 1. + uGo.xyz * t / uTo.xyz;
+    p = fract(p * .5 + .5) * 2. - 1.;
+    if (uAt.w > .5) {
+      if (luck > .62) p = normalize(p + 1e-4); // some mark where the ball ends
+      else if (dot(p, p) > 1.) p *= .6;
+    }
+    p += .02 * sin(t * vec3(.9, 1.1, .7) + h * 40.);
+  }
+  vPos = uAt.xyz + p * uTo.xyz;
+  vec3 v = uEye.xyz - vPos; float d = length(v); v /= max(d, 1e-3);
+  float size = mix(.035, .11, luck * luck) * (1. + d * .012);
+  vec3 up, right;
+  if (uGo.w > 1.5) { up = normalize(uGo.xyz); right = normalize(cross(up, v)); up *= 9.; }
+  else { right = normalize(cross(abs(v.y) < .98 ? vec3(0., 1., 0.) : vec3(1., 0., 0.), v)); up = cross(v, right); }
+  vQ = q; vLuck = luck;
+  gl_Position = uViewProj * vec4(vPos + (right * q.x + up * q.y) * size, 1.);
+  if (d < .8) gl_Position = vec4(2., 2., 2., 1.);
+}
+"""
+
+priv const GLSL_SPECK_FS: str = """
+in vec2 vQ;
+in vec3 vPos;
+flat in float vLuck;
+uniform vec4 uColor;
+out vec4 oColor;
+void main() {
+  float r = length(vQ), tw = .55 + .45 * sin(uEye.w * (1.5 + 3. * vLuck) + vLuck * 90.);
+  float a = pow(max(1. - r, 0.), 2.) * 1.2 + smoothstep(.30, .05, r);
+  oColor = vec4(uColor.rgb * a * tw * 1.7 * (1. - smoothstep(120., 260., distance(vPos, uEye.xyz))), 0.);
+}
+"""
+
+/// Ghosts of the sun in the lens. They fade when something stands in front of it.
+priv const GLSL_FLARE_VS: str = """
+uniform sampler2D uDepth;
+out vec2 vQ;
+flat out vec4 vGhost;  // colour, kind
+void main() {
+  int i = gl_InstanceID;
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2. - 1.;
+  vec4 m = uViewProj * vec4(uEye.xyz + uSunDir.xyz * 1000., 1.);
+  vec2 s = m.xy / m.w; float seen = 0.;
+  if (m.w > 0. && max(abs(s.x), abs(s.y)) < 1.25) for (int k = 0; k < 12; k++) {
+    float a = float(k) * 2.4, r = .012 * sqrt(float(k) + .5) / 3.;
+    vec2 uv = s * .5 + .5 + vec2(cos(a), sin(a) * uScreen.x * uScreen.w) * r * 1.6;
+    if (uv.x >= 0. && uv.y >= 0. && uv.x <= 1. && uv.y <= 1.) seen += textureLod(uDepth, uv, 0.).r > .99999 ? 1. / 12. : 0.;
+  }
+  seen *= smoothstep(1.25, .7, max(abs(s.x), abs(s.y)));
+  float along[7] = float[7](1., 1., .42, .18, -.28, -.62, -1.15);
+  float size[7] = float[7](.55, .22, .06, .035, .10, .05, .24);
+  vec3 tint[7] = vec3[7](vec3(1., .74, .42) * .16, vec3(1., .9, .75) * .5, vec3(.3, 1., .75) * .10, vec3(1., .45, .8) * .14, vec3(.4, .65, 1.) * .07, vec3(1., .8, .3) * .10, vec3(.5, .4, 1.) * .05);
+  vGhost = vec4(tint[i] * seen, i == 0 ? 0. : i == 1 ? 1. : 2.); vQ = q;
+  gl_Position = seen < .02 ? vec4(2., 2., 2., 1.) : vec4(s * along[i] + q * size[i] * vec2(uScreen.y * uScreen.z, 1.) * 1.6, 0., 1.);
+}
+"""
+
+priv const GLSL_FLARE_FS: str = """
+in vec2 vQ;
+flat in vec4 vGhost;
+out vec4 oColor;
+void main() {
+  float r = length(vQ), a;
+  if (vGhost.w < .5) a = pow(max(1. - r, 0.), 2.);
+  else if (vGhost.w < 1.5) { float an = atan(vQ.y, vQ.x); a = pow(max(1. - r, 0.), 2.) * (.5 + .5 * pow(abs(cos(an * 4. + .3)), 9.)) + pow(max(1. - r * 3., 0.), 2.); }
+  else a = smoothstep(1., .9, r) * (.45 + .55 * r * r);
+  oColor = vec4(vGhost.rgb * a * (uSun.rgb * .4 + .4), 0.);
+}
+"""

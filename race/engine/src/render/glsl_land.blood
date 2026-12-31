@@ -2,7 +2,10 @@
 namespace engine
 
 priv const GLSL_HEIGHT: str = """
+#ifndef HAS_HEIGHT
+#define HAS_HEIGHT
 uniform highp sampler2D uHeight;
+#endif
 float heightAt(vec2 xz) {
   vec2 q = clamp((xz / uLand.x + .5) * uLand.z, vec2(0.), vec2(uLand.z - .001));
   ivec2 i = ivec2(q); vec2 f = q - vec2(i);

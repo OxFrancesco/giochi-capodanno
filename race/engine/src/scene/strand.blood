@@ -1,0 +1,223 @@
+/// Roads through space: a ribbon with any up, seen from above, below and inside a loop.
+namespace engine
+
+/// Corners around the ribbon, from under its left edge over the top to under its right edge.
+priv const AROUND: u64 = 21
+/// The few that are left from far away.
+priv const FAR_AROUND: [u64; 9] = [0, 2, 5, 8, 10, 12, 15, 18, 20]
+/// Rows per piece, so that what is out of sight is not drawn.
+priv const STRAND_PIECE: u64 = 28
+priv const STRAND_FAR: f32 = 130.0
+
+/// A strand. `RoadSpot.up` may point anywhere. Boosts on it are `strip`, with the same spots. Its walls are `wall_left` and `wall_right`.
+pub fn Renderer.strand(mut r: Renderer, spots: [RoadSpot], dress: Dress) needs { Host } {
+    if spots.len() < 2 { return }
+    for s in spots { r.strands.push(s) }
+    // `Material.roughness`, `metal` and `emission` carry the accent, see GLSL_STRAND_FS
+    let paint_ = r.material(Material { look: .Strand, color: dress.deck.extend(1.0), roughness: dress.accent.x, metal: dress.accent.y, emission: dress.accent.z })
+    let rows = smooth_spots(spots, dress.closed)
+    let n = rows.len()
+    let last = if dress.closed { n } else { n - 1 }
+    let bends: Vec<f32> = Vec.with_capacity<f32>(n)
+    for i in 0..n { bends.push(turn_at(rows, i, dress.closed)) }
+    let one = Instance { tint: dress.glow.extend(1.0), ..Instance.at(math.Vec3.ZERO, 0.0, 1.0) }
+    let along: f32 = 0.0
+    let i: u64 = 0
+    while i < last {
+        let to = i + 1
+        while to < std.num.min(i + STRAND_PIECE, last) && rows[to % n].look == rows[i].look { to += 1 }
+        let gone = along
+        for k in i..to { gone += rows[k % n].at.distance(rows[(k + 1) % n].at) }
+        if rows[i].look != .Gap {
+            let open = !dress.closed && i == 0 || rows[(i + n - 1) % n].look == .Gap
+            let ends = !dress.closed && to == last || rows[to % n].look == .Gap
+            let near = r.mesh(strand_mesh(rows, bends, i, to, along, 1, open, ends))
+            let far = r.mesh(strand_mesh(rows, bends, i, to, along, 4, open, ends))
+            r.farther(near, far, STRAND_FAR)
+            r.meshes[far.n.to_u64()].course = true
+            let _ = r.course_thing([PackPart { mesh: near.n, material: paint_.n }], one)
+        }
+        along = gone
+        i = to
+    }
+}
+
+/// More rows where the ribbon turns, tips or twists, so its light bends smoothly.
+priv fn smooth_spots(spots: [RoadSpot], closed: bool) -> Vec<RoadSpot> {
+    let out: Vec<RoadSpot> = []
+    let n = spots.len()
+    let last = if closed { n } else { n - 1 }
+    for i in 0..last {
+        let a = spots[i]
+        let b = spots[(i + 1) % n]
+        let long = a.at.distance(b.at)
+        let tip = std.f32.max(1.0 - a.up.dot(b.up), 1.0 - a.ahead.dot(b.ahead))
+        let angle = (2.0 * std.f32.max(tip, 0.0)).sqrt()
+        let parts = std.f32.clamp(std.f32.ceil(std.f32.max(long / 2.2, angle / 0.09)), 1.0, 24.0).to_u64()
+        for k in 0..parts { out.push(between(a, b, k.to_f32() / parts.to_f32(), long)) }
+    }
+    if !closed { out.push(spots[n - 1]) }
+    out
+}
+
+/// A place between two spots, on the curve that both of them point along.
+priv fn between(a: RoadSpot, b: RoadSpot, t: f32, long: f32) -> RoadSpot {
+    let t2 = t * t
+    let t3 = t2 * t
+    let at = a.at.scale(2.0 * t3 - 3.0 * t2 + 1.0).add(a.ahead.scale((t3 - 2.0 * t2 + t) * long)).add(b.at.scale(3.0 * t2 - 2.0 * t3)).add(b.ahead.scale((t3 - t2) * long))
+    let ahead = a.at.scale(6.0 * t2 - 6.0 * t).add(a.ahead.scale((3.0 * t2 - 4.0 * t + 1.0) * long)).add(b.at.scale(6.0 * t - 6.0 * t2)).add(b.ahead.scale((3.0 * t2 - 2.0 * t) * long)).try_normalize() ?? a.ahead
+    let up = a.up.lerp(b.up, t)
+    up = up.sub(ahead.scale(up.dot(ahead))).try_normalize() ?? a.up
+    RoadSpot { at, ahead, up, right: ahead.cross(up), half: std.f32.lerp(a.half, b.half, t), ..a }
+}
+
+/// How hard it turns here, seen from its own up: 0 straight, 1 a tight bend to the right, -1 to the left.
+priv fn turn_at(rows: [RoadSpot], i: u64, closed: bool) -> f32 {
+    let n = rows.len()
+    let reach: u64 = 4
+    let a = if i >= reach { i - reach } else if closed { i + n - reach } else { 0 }
+    let b = if i + reach < n { i + reach } else if closed { i + reach - n } else { n - 1 }
+    if a >= n || b >= n { return 0.0 }
+    let gone = std.f32.max(rows[a].at.distance(rows[i].at) + rows[i].at.distance(rows[b].at), 1.0)
+    let turn = rows[a].ahead.cross(rows[b].ahead).dot(rows[i].up)
+    std.f32.clamp(-turn / gone * 22.0, -1.0, 1.0)
+}
+
+/// Corner `k` of a row: across, up, its normal the same way, and which part it belongs to (0 deck, 1 lip, 2 underneath).
+priv fn rim_corner(k: u64, half: f32) -> (f32, f32, f32, f32, u32) {
+    let left = k < 10
+    let w: f32 = if left { -1.0 } else { 1.0 }
+    let m = if left { k } else { 20 - k }
+    let (x, y, nx, ny, part): (f32, f32, f32, f32, u32) = match m {
+        0 => (0.0, -0.85, 0.0, -1.0, 2)
+        1 => (half * 0.45, -0.75, 0.15, -0.99, 2)
+        2 => (half + 0.30, -0.24, 0.5, -0.86, 2)
+        3 => (half + 0.36, -0.20, 0.9, -0.45, 1)
+        4 => (half + 0.42, 0.02, 1.0, 0.0, 1)
+        5 => (half + 0.30, 0.16, 0.35, 0.94, 1)
+        6 => (half + 0.06, 0.15, -0.35, 0.94, 1)
+        7 => (half, 0.0, -0.9, 0.4, 1)
+        8 => (half, 0.0, 0.0, 1.0, 0)
+        9 => (half * 0.5, 0.0, 0.0, 1.0, 0)
+        _ => (0.0, 0.0, 0.0, 1.0, 0)
+    }
+    (x * w, y, nx * w, ny, part)
+}
+
+/// Rows `from` to `to` of a strand, every `step`-th of them.
+priv fn strand_mesh(rows: [RoadSpot], bends: [f32], from: u64, to: u64, along: f32, step: u64, open: bool, ends: bool) -> MeshData {
+    let m = MeshData.new()
+    let n = rows.len()
+    let kind: f32 = match rows[from].look { .Asphalt | .Gap => 0.0, .Dirt => 1.0, .Sand => 2.0, .Snow => 3.0, .Ice => 4.0 }
+    let count: u64 = if step > 1 { 9 } else { AROUND }
+    let y = along
+    let before: u32 = 0
+    let any = false
+    let k = from
+    while k <= to {
+        let s = rows[k % n]
+        let first = m.verts.len().to_u32()
+        for c in 0..count {
+            let id = if step > 1 { FAR_AROUND[c] } else { c }
+            let (x, h, nx, ny, part) = rim_corner(id, s.half)
+            let color = rgba(part.to_f32() * 0.5, s.half / 32.0, 0.5 + 0.5 * bends[k % n], kind / 8.0)
+            let _ = m.corner(spot_at(s, x, h), s.right.scale(nx).add(s.up.scale(ny)).normalize_or_zero(), math.Vec2.new(x, y), Paint { color, mat: 0 })
+        }
+        if any {
+            for c in 0..count.to_u32() - 1 {
+                // the deck and the lip meet in one point
+                let a = before + c
+                let b = first + c
+                m.tri(a, a + 1, b + 1)
+                m.tri(a, b + 1, b)
+            }
+        }
+        any = true
+        before = first
+        if k == to { break }
+        let next = std.num.min(k + step, to)
+        for j in k..next {
+            y += rows[j % n].at.distance(rows[(j + 1) % n].at)
+            if step == 1 { strand_rails(mut m, rows[j % n], rows[(j + 1) % n], y - rows[j % n].at.distance(rows[(j + 1) % n].at), y) }
+        }
+        k = next
+    }
+    if open { strand_cap(mut m, rows[from % n], true) }
+    if ends { strand_cap(mut m, rows[to % n], false) }
+    m
+}
+
+/// Closes the ribbon where it ends in the air.
+priv fn strand_cap(mut m: MeshData, s: RoadSpot, back: bool) {
+    let way = if back { s.ahead.neg() } else { s.ahead }
+    let p = Paint { color: rgba(1.0, s.half / 32.0, 0.5, 0.0), mat: 0 }
+    let middle = m.corner(spot_at(s, 0.0, -0.4), way, math.Vec2.new(1.0, 0.0), p)
+    for c in 0..AROUND {
+        let (x, h, _, _, _) = rim_corner(c, s.half)
+        let a = m.corner(spot_at(s, x, h), way, math.Vec2.new(1.0 + x, 0.0), p)
+        if c == 0 { continue }
+        if back { m.tri(middle, a, a - 1) } else { m.tri(middle, a - 1, a) }
+    }
+}
+
+/// A low panel and a tube of light on it, on the sides that have a wall.
+priv fn strand_rails(mut m: MeshData, a: RoadSpot, b: RoadSpot, ya: f32, yb: f32) {
+    for side in 0..2 {
+        if side == 0 && !(a.wall_left && b.wall_left) || side == 1 && !(a.wall_right && b.wall_right) { continue }
+        let w: f32 = if side == 0 { -1.0 } else { 1.0 }
+        // out from the edge, height, part
+        let line: [(f32, f32, f32); 7] = [(0.12, 0.14, 1.0), (0.17, 0.62, 1.0), (0.10, 0.70, 0.5), (0.18, 0.82, 0.5), (0.30, 0.76, 0.5), (0.26, 0.62, 1.0), (0.30, 0.14, 1.0)]
+        for k in 0..6 {
+            let (o0, h0, p0) = line[k]
+            let (o1, h1, p1) = line[k + 1]
+            let part = if p0 == 0.5 && p1 == 0.5 { 0.5 } else if k == 1 || k == 4 { 0.5 } else { 1.0 }
+            let p = Paint { color: rgba(part, a.half / 32.0, 0.5, 0.0), mat: 0 }
+            let q = [spot_at(a, w * (a.half + o0), h0), spot_at(b, w * (b.half + o0), h0), spot_at(b, w * (b.half + o1), h1), spot_at(a, w * (a.half + o1), h1)]
+            let n = q[1].sub(q[0]).cross(q[3].sub(q[0])).normalize_or_zero().scale(w)
+            let uv = [math.Vec2.new(2.0, ya), math.Vec2.new(2.0, yb), math.Vec2.new(2.4, yb), math.Vec2.new(2.4, ya)]
+            let first = m.corner(q[0], n, uv[0], p)
+            for j in 1..4 { let _ = m.corner(q[j], n, uv[j], p) }
+            if w > 0.0 {
+                m.tri(first, first + 1, first + 2)
+                m.tri(first, first + 2, first + 3)
+            } else {
+                m.tri(first, first + 2, first + 1)
+                m.tri(first, first + 3, first + 2)
+            }
+        }
+    }
+}
+
+/// The way a launcher sends a kart, as arrows in the air. `points` lie about a metre or two apart.
+pub fn Renderer.flight(mut r: Renderer, points: [math.Vec3], color: math.Vec3) needs { Host } {
+    let m = MeshData.new()
+    let gone: f32 = 0.0
+    let due: f32 = 6.0
+    for i in 1..points.len() {
+        let d = points[i].distance(points[i - 1])
+        gone += d
+        if gone < due || i + 1 >= points.len() { continue }
+        due = gone + 5.0
+        let go = points[i + 1].sub(points[i - 1]).normalize_or_zero()
+        let t = standing(points[i], math.Vec3.Y, go)
+        // straight up and down the curve has no up of its own
+        let side = t.x_axis
+        let up = side.cross(go).normalize_or_zero()
+        arrow_in_air(mut m, points[i], go, side, gone)
+        arrow_in_air(mut m, points[i], go, up, gone)
+    }
+    if m.index.len() == 0 { return }
+    let id = r.mesh(m)
+    r.meshes[id.n.to_u64()].course = true
+    let _ = r.course_thing([PackPart { mesh: id.n, material: r.tools.path.n }], Instance { tint: color.extend(1.0), ..Instance.at(math.Vec3.ZERO, 0.0, 1.0) })
+}
+
+priv fn arrow_in_air(mut m: MeshData, at: math.Vec3, go: math.Vec3, side: math.Vec3, along: f32) {
+    let p = Paint { color: 0xffff_ffff, mat: 0 }
+    for w in [-1.0f32, 1.0] {
+        let out = side.scale(w)
+        let first = m.verts.len().to_u32()
+        m.quad(at.add(go.scale(0.55)), at.add(go.scale(0.10)), at.add(out.scale(0.85)).sub(go.scale(0.65)), at.add(out.scale(0.85)).sub(go.scale(0.20)), p)
+        for i in 0..4u32 { m.verts[(first + i).to_u64()].uv = math.Vec2.new(0.0, along) }
+    }
+}

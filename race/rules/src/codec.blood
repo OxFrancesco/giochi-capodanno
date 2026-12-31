@@ -300,7 +300,7 @@ fn Reader.time(mut r: Reader, b: [u8], fine: f32) -> f32 fails { std.Malformed }
 priv fn push_angle(mut out: std.bytes.Bytes, yaw: f32) { out.push_u16_le(std.f32.round(wrap_half(yaw, TURN) * FINE_ANGLE).to_i32().to_u16()) }
 fn Reader.angle(mut r: Reader, b: [u8]) -> f32 fails { std.Malformed } { r.short(b)?.to_i16().to_f32() / FINE_ANGLE }
 
-/// 38 bytes.
+/// 37 bytes.
 priv fn push_kart(mut out: std.bytes.Bytes, k: Kart) {
     push_place(mut out, k.at.x)
     push_place(mut out, k.at.y)
@@ -310,7 +310,6 @@ priv fn push_kart(mut out: std.bytes.Bytes, k: Kart) {
     push_small(mut out, k.vel.z, FINE_SPEED)
     push_angle(mut out, k.yaw)
     push_small(mut out, k.yaw_rate, FINE_RATE)
-    // Up is never far from straight up, so two numbers are enough.
     out.push_byte(limit(std.f32.round(k.up.x * 127.0), -127.0, 127.0).to_i8().to_u8())
     out.push_byte(limit(std.f32.round(k.up.z * 127.0), -127.0, 127.0).to_i8().to_u8())
     let side: u8 = if k.drift_side < 0 { 1 } else if k.drift_side > 0 { 2 } else { 0 }
@@ -326,6 +325,10 @@ priv fn push_kart(mut out: std.bytes.Bytes, k: Kart) {
     out.push_byte(k.gate)
     out.push_u16_le(limit(std.f32.round(k.s * 16.0), 0.0, 65535.0).to_u16())
     out.push_byte(limit(std.f32.round(k.pace * 128.0), 0.0, 255.0).to_u8())
+    // On a strand up can point down.
+    out.push_byte(limit(std.f32.round(k.up.y * 127.0), -127.0, 127.0).to_i8().to_u8())
+    out.push_byte(k.way)
+    out.push_byte(if k.hop < 0.0 { 255u8 } else { limit(std.f32.ceil(k.hop * 128.0), 0.0, 254.0).to_u8() })
 }
 fn Reader.kart(mut r: Reader, b: [u8]) -> Kart fails { std.Malformed } {
     let x = r.place(b)?.to_f32() / FINE_PLACE
@@ -338,7 +341,6 @@ fn Reader.kart(mut r: Reader, b: [u8]) -> Kart fails { std.Malformed } {
     let yaw_rate = r.small(b, FINE_RATE)?
     let ux = r.byte(b)?.to_i8().to_f32() / 127.0
     let uz = r.byte(b)?.to_i8().to_f32() / 127.0
-    let uy = std.f32.sqrt(std.f32.max(1.0 - ux * ux - uz * uz, 0.01))
     let f = r.below(b, 64)?
     let side = (f >> 2) & 3
     if side == 3 { fail std.Malformed { at: r.at } }
@@ -352,11 +354,16 @@ fn Reader.kart(mut r: Reader, b: [u8]) -> Kart fails { std.Malformed } {
     let lap = r.byte(b)?.to_i8().to_i16()
     let gate = r.below(b, GATES.to_u8())?
     let s = r.short(b)?.to_f32() / 16.0
+    let pace = r.byte(b)?.to_f32() / 128.0
+    let uy = r.byte(b)?.to_i8().to_f32() / 127.0
+    let way = r.byte(b)?
+    let hop = r.byte(b)?
+    let up = math.Vec3.new(ux, uy, uz).normalize_or_zero()
     Kart {
         at: math.Vec3.new(x, y, z), vel: math.Vec3.new(vx, vy, vz), yaw, yaw_rate
-        up: math.Vec3.new(ux, uy, uz).normalize_or_zero(), grounded: f & 1 != 0, trick: f & 2 != 0
+        up: if up.length_sq() > 0.5 { up } else { math.Vec3.Y }, grounded: f & 1 != 0, trick: f & 2 != 0
         drift_side: if side == 1 { -1 } else { side.to_i8() / 2 }
-        drift_charge, boost, spin, shield, respawn, lost, item, more: f >> 4, lap, gate, s, pace: r.byte(b)?.to_f32() / 128.0
+        drift_charge, boost, spin, shield, respawn, lost, item, more: f >> 4, lap, gate, s, pace, way, hop: if hop == 255 { -1.0 } else { hop.to_f32() / 128.0 }
     }
 }
 
@@ -384,6 +391,7 @@ priv fn push_snapshot(mut out: std.bytes.Bytes, s: Snapshot) {
         push_small(mut out, f.at.y, 32.0)
         push_small(mut out, f.at.z, 32.0)
         out.push_byte(std.f32.round(wrap_half(f.yaw, TURN) * 40.743664).to_i32().to_u8())
+        out.push_byte(f.way)
     }
     let happened = std.num.min(s.happened.len(), MAX_HAPPENED)
     out.push_byte(happened.to_u8())
@@ -410,7 +418,7 @@ fn Reader.snapshot(mut r: Reader, b: [u8]) -> Snapshot fails { std.Malformed } {
         let x = r.small(b, 32.0)?
         let y = r.small(b, 32.0)?
         let z = r.small(b, 32.0)?
-        flying.push(Flying { id, item, at: math.Vec3.new(x, y, z), yaw: r.byte(b)?.to_i8().to_f32() / 40.743664 })
+        flying.push(Flying { id, item, at: math.Vec3.new(x, y, z), yaw: r.byte(b)?.to_i8().to_f32() / 40.743664, way: r.byte(b)? })
     }
     let e = r.byte(b)?.to_u64()
     if e > MAX_HAPPENED { fail std.Malformed { at: r.at } }
@@ -443,6 +451,8 @@ priv fn push_happening(mut out: std.bytes.Bytes, h: Happening) {
         .Respawned => out.push_byte(12)
         .Lap(n) => out.push_u16_le(13 | (std.num.clamp(n, 0, 255).to_u16() << 8))
         .Finished(place) => out.push_u16_le(14 | (place.to_u16() << 8))
+        .Hop => out.push_byte(15)
+        .Trick => out.push_byte(16)
     }
 }
 fn Reader.happening(mut r: Reader, b: [u8]) -> Happening fails { std.Malformed } {
@@ -465,6 +475,8 @@ fn Reader.happening(mut r: Reader, b: [u8]) -> Happening fails { std.Malformed }
         12 => .Respawned
         13 => .Lap(r.byte(b)?.to_i16())
         14 => .Finished(r.byte(b)?)
+        15 => .Hop
+        16 => .Trick
         _ => fail std.Malformed { at: r.at }
     }
 }

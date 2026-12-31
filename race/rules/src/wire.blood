@@ -1,7 +1,7 @@
 /// The messages between phone and server. Little-endian, one WebSocket binary frame each, first byte is the kind.
 namespace rules
 
-pub const WIRE_VERSION: u8 = 2
+pub const WIRE_VERSION: u8 = 3
 
 pub struct Player { pub id: u8, pub name: str, pub look: u8, pub bot: bool, pub ready: bool, pub online: bool }
 
@@ -9,7 +9,7 @@ pub struct Player { pub id: u8, pub name: str, pub look: u8, pub bot: bool, pub 
 pub struct Settings { pub course: u8 = 0, pub laps: u8 = 3, pub bots: u8 = 7, pub level: u8 = 1 }
 
 @derive(Copy)
-pub struct Flying { pub id: u16, pub item: Item, pub at: math.Vec3, pub yaw: f32 }
+pub struct Flying { pub id: u16, pub item: Item, pub at: math.Vec3, pub yaw: f32, pub way: u8 = 0 }
 
 /// The race at one tick. Positions go as i16/i32 fixed point: `rules.wire` decides the rounding.
 pub struct Snapshot {

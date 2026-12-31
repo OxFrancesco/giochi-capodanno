@@ -8,7 +8,7 @@ pub const BURST: f32 = 42.0
 pub const CHARGE_1: f32 = 0.6
 pub const CHARGE_2: f32 = 1.35
 pub const CHARGE_3: f32 = 2.3
-priv const GRAVITY: f32 = 27.0
+const GRAVITY: f32 = 27.0
 /// How far the ground may drop in one tick while the wheels stay on it.
 priv const STICK: f32 = 0.4
 /// The steepest climb, in metres up for each metre along. More is a cliff.
@@ -36,14 +36,39 @@ priv fn rolling(s: Surface) -> f32 {
 }
 priv fn grip_of(s: Surface) -> f32 { match s { .Ice => 1.7, .Snow | .Sand => 6.5, .Grass | .Dirt => 8.0, _ => 10.0 } }
 
-/// Moves a kart on by one tick.
-pub fn drive(c: Course, mut k: Kart, want: Controls, mut out: Vec<Happening>) {
+/// Metres a second upwards when the drift button goes down, and the seconds after it in which the wheel picks a side.
+priv const HOP: f32 = 3.2
+priv const PICK: f32 = 0.35
+/// The angle between where a drifting kart points and where it goes, with the wheel all the way out of the bend and all the way in.
+priv const SLIP_WIDE: f32 = 0.45
+priv const SLIP_TIGHT: f32 = 0.60
+
+/// Moves a kart on by one tick. `tick` is the race's own, for everything that moves by the clock.
+pub fn drive(c: Course, mut k: Kart, want: Controls, tick: u32, mut out: Vec<Happening>) {
     k.shield = down(k.shield)
-    if k.respawn > 0.0 { return carry(c, mut k, mut out) }
+    if k.way.to_u64() > c.lanes.len() { k.way = 0 }
+    if k.respawn > 0.0 { return carry(c, mut k, tick, mut out) }
     k.boost = down(k.boost)
     k.spin = down(k.spin)
-    let here = c.probe(k.at)
-    let ground: Surface = if k.grounded { here.surface } else { Surface.Road }
+    if k.way == 0 && !c.lanes.is_empty() {
+        if c.entry(k) is .Some(e) {
+            step_on(c, mut k, e.0, e.1)
+            if c.is_flight(k.way) { lift_off(mut k, mut out) }
+        }
+    }
+    if k.way > 0 {
+        ride_on(c, mut k, want, tick, mut out)
+    } else {
+        let here = c.under(k.at, tick)
+        let ground: Surface = if k.grounded { here.surface } else { Surface.Road }
+        go(mut k, want, ground, here.normal, wrap_half(yaw_of(c.all[here.near].ahead) - k.yaw, TURN), here.on, mut out)
+        travel(c, mut k, want, here, tick, mut out)
+    }
+    keep_track(c, mut k, mut out)
+}
+
+/// The pedal, the wheel and the tyres: new `yaw` and `vel` along the ground. `off` is how far the road turns away from where the kart points.
+fn go(mut k: Kart, want: Controls, ground: Surface, normal: math.Vec3, off: f32, on: bool, mut out: Vec<Happening>) {
     let steer = if k.spin > 0.0 { 0.0 } else { limit(want.steer.to_f32() / 127.0, -1.0, 1.0) }
     let gas = if k.spin > 0.0 { 0.0 } else { limit(want.gas.to_f32() / 127.0, -1.0, 1.0) }
 
@@ -56,18 +81,21 @@ pub fn drive(c: Course, mut k: Kart, want: Controls, mut out: Vec<Happening>) {
     let right = math.Vec3.new(-ahead.z, 0.0, ahead.x)
     let v = k.vel.x * ahead.x + k.vel.z * ahead.z
     let side = k.vel.x * right.x + k.vel.z * right.z
-
-    slide(mut k, want, steer, v, mut out)
+    slide(mut k, want, steer, std.f32.sqrt(v * v + side * side) * (if v < 0.0 { -1.0f32 } else { 1.0 }), mut out)
+    let drifting = k.drift_side != 0
+    // In a drift the kart points into the bend, and its speed is what it does along its path.
+    let slip = std.f32.atan2(-side, v)
+    if drifting { v = std.f32.sqrt(v * v + side * side) }
 
     // ---------- speed ----------
     let roll = rolling(ground)
     if k.boost > 0.0 { roll = mix(roll, 1.0, 0.75) }
     if k.spin > 0.0 {
         v += (4.0 - v) * near(4.0)
-    } else if !k.grounded {
+    } else if !k.grounded && !drifting && k.hop <= 0.0 {
         v += (std.f32.max(v, 12.0) - v) * near(1.0)
     } else if gas >= 0.0 || k.boost > 0.0 {
-        let full = if k.boost > 0.0 { BURST } else { TOP * gas * (1.0 - 0.05 * steer.abs() - (if k.drift_side != 0 { 0.03 } else { 0.0 })) }
+        let full = if k.boost > 0.0 { BURST } else { TOP * gas * (1.0 - (if drifting { 0.02 } else { 0.05 * steer.abs() })) }
         let top = full * roll * k.pace
         let fast: f32 = if v > top { if roll < 0.95 { 2.6 } else { 1.3 } } else if k.boost > 0.0 { 5.0 } else if v < 14.0 { 1.9 } else { 1.25 }
         v += (top - v) * near(fast)
@@ -78,54 +106,74 @@ pub fn drive(c: Course, mut k: Kart, want: Controls, mut out: Vec<Happening>) {
     }
     if k.grounded {
         // Uphill costs a little speed, downhill gives some.
-        let rise = -(here.normal.x * ahead.x + here.normal.z * ahead.z) / std.f32.max(here.normal.y, 0.3)
+        let rise = -(normal.x * ahead.x + normal.z * ahead.z) / std.f32.max(normal.y, 0.3)
         v -= rise * 8.0 * DT
     }
 
     // ---------- turning ----------
     let most = most_turn(v.abs())
-    let way: f32 = if v < -0.5 { -1.0 } else { 1.0 }
-    let turn = if k.drift_side != 0 {
+    if drifting {
+        // The wheel turns the path, wider or tighter, and the kart hangs across it at an angle everybody can see.
         let to = k.drift_side.to_f32()
         let into = steer * to
-        -to * most * (0.86 + into * (if into > 0.0 { 0.62 } else { 0.66 }))
-    } else { -steer * most * way * (if k.grounded { 1.0 } else { 0.5 }) }
-    k.yaw_rate += (turn - k.yaw_rate) * near(if k.spin > 0.0 { 14.0 } else if k.drift_side != 0 { 8.0 } else { 12.0 })
-    k.yaw += k.yaw_rate * DT
-    if steer.abs() < 0.08 && k.drift_side == 0 && here.on && v > 8.0 {
-        // Hands off, it slowly lines up with the road.
-        let off = wrap_half(yaw_of(c.all[here.near].ahead) - k.yaw, TURN)
-        if off.abs() < 0.6 { k.yaw += off * near(0.7) }
+        let turn = -to * most * (0.86 + into * (if into > 0.0 { 0.62 } else { 0.66 }))
+        k.yaw_rate += (turn - k.yaw_rate) * near(8.0)
+        let path = k.yaw + slip + k.yaw_rate * DT
+        slip += (to * mix(SLIP_WIDE, SLIP_TIGHT, into * 0.5 + 0.5) - slip) * near(7.0)
+        k.yaw = wrap_half(path - slip, TURN)
+        let go_to = heading(path)
+        k.vel.x = go_to.x * v
+        k.vel.z = go_to.z * v
+        return
     }
+    let way: f32 = if v < -0.5 { -1.0 } else { 1.0 }
+    let turn = -steer * most * way * (if k.grounded || k.hop > 0.0 { 1.0 } else { 0.5 })
+    k.yaw_rate += (turn - k.yaw_rate) * near(if k.spin > 0.0 { 14.0 } else { 12.0 })
+    k.yaw += k.yaw_rate * DT
+    // Hands off, it slowly lines up with the road.
+    if steer.abs() < 0.08 && on && v > 8.0 && off.abs() < 0.6 { k.yaw += off * near(0.7) }
+    // Out of a drift the nose comes back to the path more than the path to the nose.
+    if k.grounded && k.spin <= 0.0 && v > 6.0 && slip.abs() > 0.2 && slip.abs() < 1.0 { k.yaw += slip * near(6.0) * ease((slip.abs() - 0.2) * 5.0) }
     k.yaw = wrap_half(k.yaw, TURN)
 
     // ---------- tyres: the kart goes where it points, sooner or later. What it loses sideways it mostly keeps as speed ----------
-    let grip = if !k.grounded { 0.6 } else if k.spin > 0.0 { 2.5 } else {
-        let g = grip_of(ground)
-        if k.drift_side != 0 { std.f32.min(g * 0.6, 3.6) } else { g }
-    }
+    let grip = if !k.grounded { 0.6 } else if k.spin > 0.0 { 2.5 } else { grip_of(ground) }
     let kept = side * std.f32.exp(-grip * DT)
     if v > 3.0 { v = std.f32.sqrt(v * v + (side * side - kept * kept) * 0.9) }
     k.vel.x = ahead.x * v + right.x * kept
     k.vel.z = ahead.z * v + right.z * kept
-
-    travel(c, mut k, want, here, mut out)
-    keep_track(c, mut k, mut out)
 }
 
-/// Drifting: it picks a side when it begins, and then the wheel only makes it wider or tighter. Letting go gives the boost.
+/// Drifting: a hop when the button goes down, and the wheel picks a side before it or up to `PICK` seconds after it. From then on the wheel only
+/// makes the bend wider or tighter. Letting go gives the boost.
 priv fn slide(mut k: Kart, want: Controls, steer: f32, v: f32, mut out: Vec<Happening>) {
-    if k.drift_side != 0 {
-        if !want.drift || k.spin > 0.0 || v < 9.0 {
-            let level = if k.spin > 0.0 || v < 9.0 { 0 } else { charge_level(k.drift_charge) }
+    if !want.drift {
+        if k.drift_side != 0 {
+            let level = charge_level(k.drift_charge)
             if level > 0 {
                 k.boost = std.f32.max(k.boost, if level == 1 { 0.7 } else if level == 2 { 1.25 } else { 1.9 })
                 out.push(.Burst(level))
             }
-            k.drift_side = 0
-            k.drift_charge = 0.0
         }
-    } else if want.drift && k.grounded && k.spin <= 0.0 && v > 12.0 && steer.abs() > 0.16 {
+        k.drift_side = 0
+        k.drift_charge = 0.0
+        k.hop = -1.0
+        return
+    }
+    if k.hop < 0.0 {
+        k.hop = PICK
+        if k.grounded && k.spin <= 0.0 && v > 8.0 {
+            k.grounded = false
+            k.vel.y = std.f32.max(k.vel.y, 0.0) + HOP
+            out.push(.Hop)
+        }
+    } else { k.hop = down(k.hop) }
+    if k.drift_side != 0 && (k.spin > 0.0 || v < 9.0) {
+        k.drift_side = 0
+        k.drift_charge = 0.0
+        k.hop = 0.0
+    }
+    if k.drift_side == 0 && k.hop > 0.0 && k.spin <= 0.0 && v > 12.0 && steer.abs() > 0.16 && !k.trick {
         k.drift_side = if steer > 0.0 { 1 } else { -1 }
         k.drift_charge = 0.0
         out.push(.Slid)
@@ -139,26 +187,41 @@ priv fn slide(mut k: Kart, want: Controls, steer: f32, v: f32, mut out: Vec<Happ
     }
 }
 
+/// Back on its wheels. `rise` is how fast the ground itself goes up there.
+fn land_on(mut k: Kart, rise: f32, want: Controls, mut out: Vec<Happening>) {
+    k.grounded = true
+    if k.vel.y - rise < -4.0 { out.push(.Landed) }
+    k.vel.y = limit(rise, -30.0, 14.0)
+    // Whoever still holds the button can begin a drift from the landing.
+    if want.drift && k.drift_side == 0 { k.hop = PICK }
+    if k.trick {
+        k.trick = false
+        k.boost = std.f32.max(k.boost, 1.0)
+        out.push(.Burst(1))
+    }
+}
+
 /// Moves it, over the ground or through the air, and stops it at walls and solid things.
-priv fn travel(c: Course, mut k: Kart, want: Controls, here: Probe, mut out: Vec<Happening>) {
+priv fn travel(c: Course, mut k: Kart, want: Controls, here: Probe, tick: u32, mut out: Vec<Happening>) {
     let from = k.at
-    k.at.x += k.vel.x * DT
-    k.at.z += k.vel.z * DT
+    let push = c.pull(from).1.scale(if k.grounded { 0.6 } else { 1.0 })
+    k.at.x += (k.vel.x + push.x) * DT
+    k.at.z += (k.vel.z + push.z) * DT
     hit_solids(c, mut k, from, mut out)
-    let now = c.probe(k.at)
-    if hop_wall(c, mut k, now, mut out) || hit_wall(c, mut k, from, now, mut out) { now = c.probe(k.at) }
+    let now = c.under(k.at, tick)
+    if hop_wall(c, mut k, now, mut out) || hit_wall(c, mut k, from, now, mut out) { now = c.under(k.at, tick) }
     if c.solid_in(k) is .Some(_) {
         // Between a wall and a tree there was no room.
         k.at.x = from.x
         k.at.z = from.z
-        now = c.probe(k.at)
+        now = c.under(k.at, tick)
     }
     if c.wall_begins(k, now) is .Some(w) {
         k.at.x += w.x * w.deep
         k.at.z += w.z * w.deep
         let into = -(k.vel.x * w.x + k.vel.z * w.z)
         if into > 0.0 { k.vel.x += w.x * into; k.vel.z += w.z * into }
-        now = c.probe(k.at)
+        now = c.under(k.at, tick)
     }
     // A cliff is a wall as well, and so are the side of a ramp and of a raised road.
     if c.too_high(k, from, here, now) {
@@ -168,11 +231,11 @@ priv fn travel(c: Course, mut k: Kart, want: Controls, here: Probe, mut out: Vec
         // Along it, if there is room, and otherwise not at all.
         k.at.x = from.x + (k.vel.x + away.x * 0.6) * DT
         k.at.z = from.z + (k.vel.z + away.z * 0.6) * DT
-        now = c.probe(k.at)
+        now = c.under(k.at, tick)
         if c.too_high(k, from, here, now) || c.solid_in(k) is .Some(_) {
             // It gives way sideways, so the next tick has room to go on.
             k.at = from.add(away.scale(0.08))
-            now = c.probe(k.at)
+            now = c.under(k.at, tick)
             if c.too_high(k, from, here, now) || c.solid_in(k) is .Some(_) {
                 k.at = from
                 now = here
@@ -197,10 +260,11 @@ priv fn travel(c: Course, mut k: Kart, want: Controls, here: Probe, mut out: Vec
         } else if k.vel.y > 3.0 { out.push(.Jumped) }
     }
     straighten(c, mut k, now)
-    k.vel.y = std.f32.max(k.vel.y - GRAVITY * DT, -45.0)
+    let light = c.pull(k.at).0
+    k.vel.y = std.f32.max(k.vel.y - GRAVITY * light * DT, -45.0)
     k.at.y += k.vel.y * DT
     // Holding drift while going up is a trick.
-    if want.drift && !k.trick && k.vel.y > 3.5 && k.drift_side == 0 && k.spin <= 0.0 { k.trick = true }
+    if want.drift && !k.trick && k.vel.y > 3.5 && k.drift_side == 0 && k.spin <= 0.0 { k.trick = true; out.push(.Trick) }
     k.up = k.up.lerp(math.Vec3.Y, near(2.0)).normalize_or_zero()
     if k.at.y > now.y { return }
     k.at.y = now.y
@@ -211,14 +275,7 @@ priv fn travel(c: Course, mut k: Kart, want: Controls, here: Probe, mut out: Vec
         k.vel.y = std.f32.min(rise, 0.0)
         return
     }
-    k.grounded = true
-    if k.vel.y - rise < -4.0 { out.push(.Landed) }
-    k.vel.y = limit(rise, -30.0, 14.0)
-    if k.trick {
-        k.trick = false
-        k.boost = std.f32.max(k.boost, 1.0)
-        out.push(.Burst(1))
-    }
+    land_on(mut k, rise, want, mut out)
 }
 
 /// In the air nobody can steer much, so the road takes the kart along: a jump taken a little sideways still lands on it.
@@ -239,7 +296,7 @@ priv fn straighten(c: Course, mut k: Kart, p: Probe) {
 }
 
 /// Something solid in the way, with `away` pointing out of it. Straight in costs much speed, along it almost none.
-priv fn glance(mut k: Kart, away: math.Vec3, mut out: Vec<Happening>) {
+fn glance(mut k: Kart, away: math.Vec3, mut out: Vec<Happening>) {
     let into = -(k.vel.x * away.x + k.vel.z * away.z)
     if into <= 0.0 { return }
     let hard = into > 4.0
@@ -404,7 +461,7 @@ fn Course.past_gate(c: Course, g: u8, s: f32) -> f32 {
 priv fn keep_track(c: Course, mut k: Kart, mut out: Vec<Happening>) {
     let p = c.probe(k.at)
     // High in the air, or far off, the nearest road may be another one.
-    if k.grounded || p.x.abs() < p.half + 12.0 { k.s = c.s_of(p.near, p.t) }
+    if k.way == 0 && k.respawn <= 0.0 && (k.grounded || p.x.abs() < p.half + 12.0) { k.s = c.s_of(p.near, p.t) }
     let lap = c.length()
     let past = c.past_gate(k.gate, k.s)
     for tries in 0..4 {
@@ -418,6 +475,10 @@ priv fn keep_track(c: Course, mut k: Kart, mut out: Vec<Happening>) {
     }
     // Far ahead of the gate it should pass: it cut too much. It gets a moment to turn around.
     k.lost = if past > lap * 0.2 && past < lap * 0.55 { k.lost + DT } else { 0.0 }
+    if k.way > 0 || k.respawn > 0.0 {
+        if k.lost > LOST { fall(mut k) }
+        return
+    }
     let edge = c.it.size * 0.5 - 6.0
     let wet = p.surface is .Water && k.at.y < c.water_at(k.at) - 0.45
     let fell = c.it.void && k.at.y < c.it.sea || k.at.x.abs() > edge || k.at.z.abs() > edge
@@ -444,7 +505,8 @@ pub fn Course.water_at(c: Course, at: math.Vec3) -> f32 {
 /// Takes a kart out of the race for a moment. `drive` puts it back on the road.
 fn fall(mut k: Kart) {
     k.respawn = RESPAWN
-    k.vel = math.Vec3.ZERO
+    if k.way == 0 { k.vel = math.Vec3.ZERO }
+    k.hop = 0.0
     k.yaw_rate = 0.0
     k.boost = 0.0
     k.spin = 0.0
@@ -457,20 +519,25 @@ fn fall(mut k: Kart) {
 /// Back on the road, and waiting to go.
 fn Kart.placed(k: Kart) -> bool { k.respawn > 0.0 && k.respawn <= PLACED }
 
-priv fn carry(c: Course, mut k: Kart, mut out: Vec<Happening>) {
+priv fn carry(c: Course, mut k: Kart, tick: u32, mut out: Vec<Happening>) {
     let before = k.respawn
     k.respawn = down(k.respawn)
     if before > PLACED && k.respawn <= PLACED {
         let s = c.safe_place(k)
-        let me = c.spot(s)
+        let w = c.way_at(s)
+        let me = if w.0 > 0 { c.on_way(w.0, w.1) } else { c.spot(s) }
         k.at = me.at.add(me.up.scale(1.2))
         k.vel = math.Vec3.ZERO
-        k.yaw = yaw_of(me.ahead)
+        k.way = w.0
+        k.yaw = if w.0 > 0 { 0.0 } else { yaw_of(me.ahead) }
         k.up = me.up
         k.s = s
         k.lost = 0.0
         out.push(.Respawned)
-    } else if k.respawn > PLACED { k.at.y -= 2.0 * DT }
+    } else if k.respawn > PLACED {
+        // Off a strand it keeps falling the way it went over the edge, away from the road.
+        if k.way > 0 { k.at = k.at.add(k.vel.sub(k.up.scale((RESPAWN - k.respawn) * GRAVITY)).scale(DT)) } else { k.at.y -= 2.0 * DT }
+    }
 }
 
 /// Where a kart comes back: where it left the road, but never past a gate it hasn't earned, and never just before a hole.
@@ -478,6 +545,14 @@ fn Course.safe_place(c: Course, k: Kart) -> f32 {
     let lap = c.length()
     let past = c.past_gate(k.gate, k.s)
     let s = if past < lap * 0.55 { k.gate.to_f32() * lap / GATES.to_f32() - 4.0 } else { k.s }
+    let w = c.way_at(s)
+    if w.0 > 0 {
+        // Never into the middle of a flight, nor so close to an edge that it is gone at once.
+        let l = c.lanes[w.0.to_u64() - 1]
+        if !l.flight { return c.lap_at(w.0, limit(w.1, 1.0, l.long - 4.0)) }
+        if l.next > 0 { return c.lap_at(l.next, 2.0) }
+        return std.f32.rem_euclid(l.from_s + l.span + 3.0, lap)
+    }
     // Without a run-up nobody gets over a hole, so it goes behind it.
     let road = c.roads[0]
     let from = c.index(s)
@@ -485,7 +560,8 @@ fn Course.safe_place(c: Course, k: Kart) -> f32 {
     let by: i64 = -1
     // To the end of the hole, also when it is longer than this looks ahead.
     while by < 26 || to == by + 4 {
-        if c.all[road.near(from, by)].surface is .Void { to = by + 5 }
+        let i = road.near(from, by)
+        if c.all[i].surface is .Void && !c.covered[i] || c.tiled(i.to_f32() * road.step) { to = by + 5 }
         by += 1
     }
     std.f32.rem_euclid(s + to.to_f32() * road.step, lap)

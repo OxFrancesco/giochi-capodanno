@@ -66,7 +66,7 @@ pub struct TextureData {
 
 /// How a surface is drawn. The numbers are bits 8 to 15 of `Material.flags`, also in the packs.
 @derive(Copy, Eq)
-pub enum Look { Solid, Road, Boost, ItemBox, Glass, Leaves, Shield, Contact }
+pub enum Look { Solid, Road, Boost, ItemBox, Glass, Leaves, Shield, Contact, Strand, Planet, Air, Glow, Flame, Tile, Path, Portal, Flesh, Sea, Jet }
 
 pub const FLAG_TWO_SIDED: u32 = 1
 /// Sorted back to front and blended, by `color.w` and the texture's alpha.
@@ -121,6 +121,20 @@ pub fn Instance.at(p: math.Vec3, yaw: f32, scale: f32) -> Instance {
     }
 }
 
+/// Standing on any ground: `up` points away from it, `ahead` is where its front looks. It need not be at a right angle to `up`.
+pub fn Instance.standing(p: math.Vec3, up: math.Vec3, ahead: math.Vec3, scale: f32) -> Instance {
+    let t = standing(p, up, ahead)
+    Instance.of(math.Transform { x_axis: t.x_axis.scale(scale), y_axis: t.y_axis.scale(scale), z_axis: t.z_axis.scale(scale), translation: p })
+}
+
+/// The place itself: x to the right, y up, z back. The front of every model looks along -z.
+pub fn standing(p: math.Vec3, up: math.Vec3, ahead: math.Vec3) -> math.Transform {
+    let y = up.try_normalize() ?? math.Vec3.Y
+    let other = if y.x.abs() < 0.8 { math.Vec3.X } else { math.Vec3.Z }
+    let go = ahead.sub(y.scale(ahead.dot(y))).try_normalize() ?? y.cross(other).normalize_or_zero()
+    math.Transform.from_cols(go.cross(y), y, go.neg(), p)
+}
+
 /// Instances `first` to `first + count` of `Frame.instances`, all with one mesh and one material.
 @derive(Copy)
 pub struct Draw { pub mesh: MeshId, pub material: MaterialId, pub first: u32, pub count: u32 }
@@ -144,6 +158,44 @@ pub struct Light {
     pub fog: math.Vec3
     pub fog_far: f32
     pub exposure: f32 = 1.0
+    /// 1 out in space: stars and nebulas instead of clouds and a horizon, and far less haze. Used when no pack brings a sky.
+    pub space: f32 = 0.0
+}
+
+/// A light in the scene that is not the sun: the heart of a hollow planet, a launcher that charges. The four strongest near the camera count.
+@derive(Copy)
+pub struct Bulb {
+    pub at: math.Vec3
+    /// Metres until it has faded out.
+    pub reach: f32
+    pub color: math.Vec3
+}
+
+/// Something that pulls light and karts towards it. The picture behind it bends.
+@derive(Copy)
+pub struct Well {
+    pub at: math.Vec3
+    /// Metres to where the bending ends. The bright heart is about a fifth of that.
+    pub radius: f32
+    pub color: math.Vec3
+    /// 0 off, 1 the usual, more bends more.
+    pub strength: f32 = 1.0
+}
+
+@derive(Copy, Eq)
+pub enum FieldKind { Low, Pull, Wind }
+
+/// A ball or a box in space where other rules hold, shown by specks that float in it.
+@derive(Copy)
+pub struct Field {
+    pub at: math.Vec3
+    /// Half its size along x, y and z.
+    pub half: math.Vec3
+    pub ball: bool = true
+    pub kind: FieldKind = .Low
+    /// Which way the specks drift, in metres per second. The wind's own speed, or a slow rise.
+    pub drift: math.Vec3 = math.Vec3 { x: 0.0, y: 0.6, z: 0.0 }
+    pub color: math.Vec3 = math.Vec3 { x: 0.5, y: 0.9, z: 1.0 }
 }
 
 /// 56 bytes. `Sparks` makes them; the client can add its own.
@@ -202,6 +254,13 @@ pub struct Frame {
     pub time: f32 = 0.0
     /// 0 to 1: streaks at the edges and a little blur.
     pub speed: f32 = 0.0
+    /// 0 to 1, a little more light around bright things. For boosts.
+    pub rush: f32 = 0.0
+    /// Marks of `Skids`, up to one per piece of rubber.
+    pub marks: Vec<Instance> = []
+    pub bulbs: Vec<Bulb> = []
+    pub wells: Vec<Well> = []
+    pub fields: Vec<Field> = []
     /// Draws this colour over the world, by its w. For flashes and fades; the interface stays on top.
     pub wash: math.Vec4 = math.Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
     /// The size of the page in points. 0 means pixels.
@@ -217,6 +276,10 @@ pub fn Frame.clear(mut f: Frame) {
     f.instances.clear()
     f.particles.clear()
     f.quads.clear()
+    f.marks.clear()
+    f.bulbs.clear()
+    f.wells.clear()
+    f.fields.clear()
 }
 
 /// Draws one more copy. Copies with the same mesh and material one after the other cost one draw call.

@@ -11,37 +11,39 @@ pub fn course_name(l: Lang, course: u8) -> str {
 /// Everybody who is here stands on the grid, with the camera in front of them.
 pub fn Game.show_room(mut g: Game) {
     let front = g.stage[0].course.grid(0)
-    let go = ahead(front.yaw)
-    let right = math.Vec3.new(-go.z, 0.0, go.x)
+    let floor = stand_of(g.stage[0].course, front)
+    let go = floor.ahead
+    let right = floor.right()
     let up = g.page.upright()
     let crowd = g.screen is .Setup && !g.alone
     if !crowd {
         let k = front
         // The turntable: a slow turn that a finger can push.
-        k.yaw += g.f.time * 0.5
+        let on = stand_of(g.stage[0].course, k).turned(g.f.time * 0.5)
         let r = if g.racers.len() > 0 { g.racers[0] } else { Racer {} }
-        r.body.step(k, 0.0, g.dt)
+        r.body.step(k, on, 0.0, g.dt)
         r.body.roll = 0.0
-        r.body.watch(k, .Some(g.eye.at), g.dt)
+        r.body.watch(k, on, .Some(g.eye.at), g.dt)
         if g.racers.len() == 0 { g.racers.push(r) } else { g.racers[0] = r }
-        g.r.kart(mut g.f, r.body.pose(k, g.look))
+        g.r.kart(mut g.f, r.body.pose(k, on, g.look))
         let near: f32 = if up { 5.4 } else { 4.6 }
         let at = front.at.add(go.scale(near)).add(math.Vec3.new(0.0, 1.7, 0.0))
         let look = front.at.add(math.Vec3.new(0.0, if up { -0.15 } else { 0.55 }, 0.0))
         // Beside the panel instead of behind it. Looking back at the kart, its right is the picture's left.
         let aside: f32 = if up { 0.0 } else { -1.35 }
-        g.eye.stand(at.add(right.scale(aside)), look.add(right.scale(aside)), 0.8, g.dt)
+        g.eye.stand_at(at.add(right.scale(aside)), look.add(right.scale(aside)), math.Vec3.Y, 0.8, g.dt)
         return
     }
     let n = std.num.max(g.players.len(), 1)
     for i in 0..g.players.len() {
         let k = g.stage[0].course.grid(i)
+        let on = stand_of(g.stage[0].course, k)
         let r = if i < g.racers.len() { g.racers[i] } else { Racer {} }
-        r.body.step(k, 0.0, g.dt)
-        r.body.watch(k, .Some(g.eye.at), g.dt)
+        r.body.step(k, on, 0.0, g.dt)
+        r.body.watch(k, on, .Some(g.eye.at), g.dt)
         if g.players[i].ready && !g.players[i].bot { r.body.cheer(0.1) }
         if i < g.racers.len() { g.racers[i] = r } else { g.racers.push(r) }
-        g.r.kart(mut g.f, r.body.pose(k, g.players[i].look))
+        g.r.kart(mut g.f, r.body.pose(k, on, g.players[i].look))
     }
     let deep = (n / 3).to_f32() * 3.0
     let mid = front.at.sub(go.scale(2.0 + deep * 0.5))
@@ -49,7 +51,7 @@ pub fn Game.show_room(mut g: Game) {
     // On a wide page the choices are on the right and the names above, so the grid goes to the lower left.
     let aside = right.scale(if up { 0.0 } else { -2.6 })
     let at = front.at.add(go.scale(7.5 + deep * 0.4)).add(right.scale(3.4 + sway)).add(aside).add(math.Vec3.new(0.0, 3.4 + deep * 0.12, 0.0))
-    g.eye.stand(at, mid.add(aside).add(math.Vec3.new(0.0, if up { -1.6 } else { 1.7 }, 0.0)), 0.9, g.dt)
+    g.eye.stand_at(at, mid.add(aside).add(math.Vec3.new(0.0, if up { -1.6 } else { 1.7 }, 0.0)), math.Vec3.Y, 0.9, g.dt)
 }
 
 pub fn Game.menu(mut g: Game) needs { engine.Host } {

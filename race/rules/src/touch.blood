@@ -51,6 +51,25 @@ priv fn apart(x: f32, z: f32, room: f32, rx: f32, rz: f32) -> Touch {
     if r > 0.001 { Touch { deep: room, x: rx / r, z: rz / r } } else { Touch { deep: room, x: 1.0, z: 0.0 } }
 }
 
+/// How a kart is laid out flat where it is.
+fn Course.flat_at(c: Course, k: Kart) -> Flat {
+    if k.way == 0 || k.way.to_u64() > c.lanes.len() { return Flat.LAND }
+    Flat.of(c.locate(k.way, k.at, c.along(k.way, k.s)).spot)
+}
+/// A kart as it looks from another place: `mine` is its own layout, `from` the one to see it in. Only its place and its yaw are right.
+fn seen(k: Kart, mine: Flat, from: Flat) -> Kart {
+    let dir = mine.out(heading(k.yaw))
+    Kart { at: from.into(k.at.sub(from.at)), yaw: yaw_of(from.into(dir)), ..k }
+}
+/// Two karts in the same layout: the one of the strand, if one of them is on a strand.
+@derive(Copy)
+struct Pair { a: Kart, b: Kart, flat: Flat }
+fn pair(a: Kart, b: Kart, fa: Flat, fb: Flat) -> Pair {
+    if a.way == 0 && b.way == 0 { return Pair { a, b, flat: Flat.LAND } }
+    let flat = if a.way > 0 { fa } else { fb }
+    Pair { a: seen(a, fa, flat), b: seen(b, fb, flat), flat }
+}
+
 /// Karts are solid: whoever touches is moved apart and gives the other a push, and nobody is pushed into a wall or a tree.
 /// The server runs this after everyone has moved, and a phone does the same with what it knows.
 pub fn bump(c: Course, mut karts: Vec<Kart>, mut out: Vec<(u8, Happening)>) {
@@ -59,11 +78,16 @@ pub fn bump(c: Course, mut karts: Vec<Kart>, mut out: Vec<(u8, Happening)>) {
     let held: [math.Vec3; 12] = [math.Vec3.ZERO; 12]
     let from: [math.Vec3; 12] = [math.Vec3.ZERO; 12]
     let close: [bool; 12] = [false; 12]
+    let flat: [Flat; 12] = [Flat.LAND; 12]
     let any = false
+    for i in 0..n { if karts[i].way > 0 && karts[i].respawn <= 0.0 { flat[i] = c.flat_at(karts[i]) } }
+    make_way(c, mut karts)
     for i in 0..n {
         from[i] = karts[i].at
         for j in i + 1..n {
-            if !may_touch(karts[i], karts[j]) || touch(karts[i], karts[j]).deep <= -0.3 { continue }
+            if karts[i].at.distance_sq(karts[j].at) > 14.0 { continue }
+            let p = pair(karts[i], karts[j], flat[i], flat[j])
+            if !may_touch(p.a, p.b) || touch(p.a, p.b).deep <= -0.3 { continue }
             close[i] = true
             close[j] = true
             any = true
@@ -75,31 +99,30 @@ pub fn bump(c: Course, mut karts: Vec<Kart>, mut out: Vec<(u8, Happening)>) {
         let moved = false
         for i in 0..n {
             for j in i + 1..n {
-                if !may_touch(karts[i], karts[j]) { continue }
-                let t = touch(karts[i], karts[j])
+                if karts[i].at.distance_sq(karts[j].at) > 14.0 { continue }
+                let p = pair(karts[i], karts[j], flat[i], flat[j])
+                if !may_touch(p.a, p.b) { continue }
+                let t = touch(p.a, p.b)
                 if t.deep <= 0.0 { continue }
                 if t.deep > 0.004 { moved = true }
                 close[i] = true
                 close[j] = true
+                let to = p.flat.out(math.Vec3.new(t.x, 0.0, t.z))
                 // A bubble makes a kart heavy, and a wall behind it makes it immovable.
-                let ma: f32 = if held[i].x * t.x + held[i].z * t.z > 0.25 { 0.0 } else if karts[i].shield > 0.0 { 1.0 / 3.0 } else { 1.0 }
-                let mb: f32 = if held[j].x * t.x + held[j].z * t.z < -0.25 { 0.0 } else if karts[j].shield > 0.0 { 1.0 / 3.0 } else { 1.0 }
+                let ma: f32 = if held[i].dot(to) > 0.25 { 0.0 } else if karts[i].shield > 0.0 { 1.0 / 3.0 } else { 1.0 }
+                let mb: f32 = if held[j].dot(to) < -0.25 { 0.0 } else if karts[j].shield > 0.0 { 1.0 / 3.0 } else { 1.0 }
                 let part = if ma + mb > 0.0 { ma / (ma + mb) } else { 0.5 }
-                karts[i].at.x -= t.x * t.deep * part
-                karts[i].at.z -= t.z * t.deep * part
-                karts[j].at.x += t.x * t.deep * (1.0 - part)
-                karts[j].at.z += t.z * t.deep * (1.0 - part)
+                karts[i].at = karts[i].at.sub(to.scale(t.deep * part))
+                karts[j].at = karts[j].at.add(to.scale(t.deep * (1.0 - part)))
                 // Whoever leans on something that can't move can't move that way either. So a whole pile holds against a wall.
-                if ma == 0.0 && mb > 0.0 { held[j] = math.Vec3.new(t.x, 0.0, t.z) }
-                if mb == 0.0 && ma > 0.0 { held[i] = math.Vec3.new(-t.x, 0.0, -t.z) }
-                let meet = (karts[i].vel.x - karts[j].vel.x) * t.x + (karts[i].vel.z - karts[j].vel.z) * t.z
+                if ma == 0.0 && mb > 0.0 { held[j] = to }
+                if mb == 0.0 && ma > 0.0 { held[i] = to.neg() }
+                let meet = karts[i].vel.sub(karts[j].vel).dot(to)
                 if meet <= 0.0 { continue }
                 // They stop going into each other, and the first touch throws them back a little.
                 let push = meet + (if round == 0 { std.f32.min(meet * 0.35, 4.0) } else { 0.0 })
-                karts[i].vel.x -= t.x * push * part
-                karts[i].vel.z -= t.z * push * part
-                karts[j].vel.x += t.x * push * (1.0 - part)
-                karts[j].vel.z += t.z * push * (1.0 - part)
+                karts[i].vel = karts[i].vel.sub(to.scale(push * part))
+                karts[j].vel = karts[j].vel.add(to.scale(push * (1.0 - part)))
                 if round == 0 && meet > 3.0 {
                     out.push((i.to_u8(), .Bumped(j.to_u8())))
                     out.push((j.to_u8(), .Bumped(i.to_u8())))
@@ -108,6 +131,41 @@ pub fn bump(c: Course, mut karts: Vec<Kart>, mut out: Vec<(u8, Happening)>) {
         }
         if !moved { break }
         for i in 0..n { if close[i] { hold(c, mut karts[i], from[i], mut held[i]) } }
+    }
+}
+
+/// Whoever is about to land looks where there is room, and moves over in time.
+priv fn make_way(c: Course, mut karts: Vec<Kart>) {
+    let n = std.num.min(karts.len(), MAX_RACERS)
+    for i in 0..n {
+        let k = karts[i]
+        if k.way == 0 || k.way.to_u64() > c.lanes.len() || k.respawn > 0.0 { continue }
+        let l = c.lanes[k.way.to_u64() - 1]
+        if !l.flight { continue }
+        let u = c.along(k.way, k.s)
+        let left = l.long - u
+        if left > 45.0 { continue }
+        let v = std.f32.max(k.vel.length(), 20.0)
+        let time = std.f32.max(left, 0.0) / v
+        let end = Flat.of(c.track[l.first + l.count - 1])
+        let me = c.locate(k.way, k.at, u)
+        let room = std.f32.max(me.spot.half - 1.5, 0.5)
+        let push: f32 = 0.0
+        let nearest: f32 = 3.0
+        for j in 0..n {
+            let o = karts[j]
+            if j == i || o.respawn > 0.0 || o.way == k.way { continue }
+            let at = end.into(o.at.add(o.vel.scale(time)).sub(end.at))
+            if at.y.abs() > 6.0 || at.z.abs() > 6.0 { continue }
+            let gap = (at.x - me.x).abs()
+            if gap >= nearest { continue }
+            nearest = gap
+            // Away from it, unless there is no road left on that side.
+            let to = if me.x > at.x || me.x == at.x && i > j { 1.0f32 } else { -1.0 }
+            if at.x + to * 2.6 > room { to = -1.0 } else if at.x + to * 2.6 < -room { to = 1.0 }
+            push = to
+        }
+        if push != 0.0 { karts[i].at = k.at.add(me.spot.right.scale(limit(me.x + push * 7.0 * DT, -room, room) - me.x)) }
     }
 }
 
@@ -120,6 +178,7 @@ priv fn may_touch(a: Kart, b: Kart) -> bool {
 
 /// Takes a kart that was pushed back out of the wall or the tree it was pushed into, and remembers what holds it.
 priv fn hold(c: Course, mut k: Kart, from: math.Vec3, mut held: math.Vec3) {
+    if k.way > 0 { return hold_on_way(c, mut k, mut held) }
     let p = c.probe(k.at)
     // The side of a raised road is a wall too: nobody is pushed under it.
     if p.y > k.at.y + 0.4 && p.y > c.probe(from).y + 0.4 {
@@ -144,4 +203,22 @@ priv fn lean(mut k: Kart, t: Touch, mut held: math.Vec3) {
         k.vel.x += t.x * into
         k.vel.z += t.z * into
     }
+}
+
+/// The same on a strand: back between its walls and onto its road.
+priv fn hold_on_way(c: Course, mut k: Kart, mut held: math.Vec3) {
+    let l = c.lanes[k.way.to_u64() - 1]
+    let h = c.locate(k.way, k.at, c.along(k.way, k.s))
+    let to = if h.x > 0.0 { 1.0f32 } else { -1.0 }
+    let x = h.x
+    let most = if l.flight { h.spot.half - 1.0 } else { h.spot.half - reach_of(k.yaw, math.Vec3.X) }
+    if (l.flight || has_wall(h.spot, h.x > 0.0)) && x.abs() > most - 0.02 {
+        x = to * std.f32.min(x.abs(), most)
+        held = h.spot.right.scale(-to)
+        let into = k.vel.dot(h.spot.right) * to
+        if into > 0.0 { k.vel = k.vel.sub(h.spot.right.scale(into * to)) }
+    }
+    // Not over the start of a strand that has nothing behind it.
+    let at = if h.u < 0.0 && l.prev != 0 { c.on_way(k.way, 0.0) } else { h.spot }
+    k.at = at.at.add(at.right.scale(x)).add(at.up.scale(if k.grounded { 0.0 } else { std.f32.max(h.h, 0.0) }))
 }
