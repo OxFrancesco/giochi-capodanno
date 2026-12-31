@@ -105,6 +105,7 @@ check("and so are the moods", JSON.stringify(await on(marco)) === JSON.stringify
 // ---------- the game ----------
 await button(marco, it.start(2)).click()
 const phones = [{ p: marco, w: it }, { p: giulia, w: en }]
+for (const { p, w } of phones) await button(p, w.gotIt).click()
 const own = new Set([mine[0], mine[1], mine[2]].map((x) => x.replace(/ \S+$/, "")))
 const seen = new Set()
 let odd = null, moods = MOODS.filter((m) => m === "kisses")

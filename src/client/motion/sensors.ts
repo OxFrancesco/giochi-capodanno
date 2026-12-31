@@ -40,9 +40,12 @@ const onOrientation = (e: DeviceOrientationEvent) => {
 type Asks = { requestPermission?: () => Promise<"granted" | "denied"> }
 const events = () => (globalThis as { DeviceOrientationEvent?: Asks }).DeviceOrientationEvent
 
-/** Until the first reading, or a second and a half without one. It can still come later: a browser may be asking. */
-const silence = async () => {
-  for (let i = 0; i < 15 && state !== "on"; i++) await new Promise((done) => setTimeout(done, 100))
+/** Until the first reading, or this long without one. Uses wall-clock time so a background tab doesn't stretch it. */
+const silence = async (ms = 1500) => {
+  const end = performance.now() + ms
+  while (state !== "on" && performance.now() < end) {
+    await new Promise((done) => setTimeout(done, Math.min(100, Math.max(20, end - performance.now()))))
+  }
 }
 
 export const sensors = {
@@ -68,9 +71,10 @@ export const sensors = {
     if (state !== "off") return
     become("asking")
     addEventListener("deviceorientation", onOrientation)
-    await silence()
+    const canAsk = canAskMotion()
+    await silence(canAsk && isIos() ? 400 : 1500)
     if ((state as Motion) !== "asking") return
-    become(events()?.requestPermission !== undefined && !isBrave() ? "off" : "none")
+    become(canAsk ? "off" : "none")
   },
   /** On an iPhone it must be called from a tap. Says whether the phone moves the game, after waiting for the first reading. */
   ask: async (): Promise<Motion> => {
@@ -93,7 +97,12 @@ export const sensors = {
 
 const { userAgent } = navigator
 export const isBrave = () => "brave" in navigator
+/** Built-in browsers inside chat and social apps often block sensors and drop storage. */
+export const isInApp = () => /Instagram|FBAN|FBAV|WhatsApp|BytedanceWebview|TikTok|Line\/|Snapchat|; wv\)/i.test(userAgent)
+export const isIos = () => /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && navigator.maxTouchPoints > 1)
+/** True on browsers that can ask for motion access on tap (not Brave or Android in-app WebViews, which silently block). */
+export const canAskMotion = () => events()?.requestPermission !== undefined && !isBrave() && !(isInApp() && !isIos())
 /** On Android, Chrome is always there and always hears the phone. This says when we aren't in it. */
-export const notChrome = () => /Android/.test(userAgent) && (isBrave() || /SamsungBrowser|OPR\/|EdgA|Firefox|DuckDuckGo|; wv\)/.test(userAgent))
+export const notChrome = () => /Android/.test(userAgent) && (isBrave() || /SamsungBrowser|OPR\/|EdgA|Firefox|DuckDuckGo|; wv\)/.test(userAgent) || isInApp())
 /** Opens a page of this site in Chrome from another browser. */
 export const inChrome = (path: string) => `intent://${location.host}${path}#Intent;scheme=${location.protocol.slice(0, -1)};package=com.android.chrome;end`

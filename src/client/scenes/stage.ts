@@ -84,11 +84,13 @@ export interface Hud {
   readonly touch: boolean
   /** 0 not drifting, then 1 more for each step the drift is worth. */
   readonly drift: number
+  /** True once the player tested steering or swinging before the start. */
+  readonly tested: boolean
   /** Whose karts a TV shows, one picture each. */
   readonly views: ReadonlyArray<{ readonly id: string; readonly place: number; readonly lap: number; readonly item: number | null }>
 }
 
-export const NO_HUD: Hud = { big: "", shown: false, place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
+export const NO_HUD: Hud = { big: "", shown: false, place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, tested: false, views: [] }
 
 /** A scene that films itself, for everything that isn't a table. */
 export interface Film {

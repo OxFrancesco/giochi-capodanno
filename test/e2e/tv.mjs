@@ -65,6 +65,7 @@ for (const [game, name] of [["uno", "3-drunks"], ["alcolizzato", "4-board"], ["b
   await tv.screenshot({ path: `${out}/${name}.png` })
   check(`${w.games[game]} fits`, await fits(tv))
   await giulia.evaluate(() => document.querySelector("dialog.drink[open] button")?.click())
+  await giulia.evaluate(() => document.querySelector("dialog.guide-sheet[open] .btn-default")?.click())
   await giulia.locator(".bar .btn").filter({ has: giulia.locator(".mono") }).first().tap()
   await button(giulia, w.changeGame).tap()
   await tv.locator(".invite").waitFor()

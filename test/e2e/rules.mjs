@@ -153,7 +153,10 @@ await button(marco, en.done).click()
 // ---------- playing with them ----------
 await marco.locator(".game", { hasText: en.games.uno }).click()
 await button(marco, en.start(2)).click()
-for (const page of [marco, giulia]) for (let i = 0; i < 3 && await sees(page.locator("dialog.drink[open]"), 1500); i++) await page.locator(".drink .btn").click()
+for (const page of [marco, giulia]) {
+  for (let i = 0; i < 3 && await sees(page.locator("dialog.drink[open]"), 1500); i++) await page.locator(".drink .btn").click()
+  if (await sees(page.locator("dialog.guide-sheet[open]"), 1200)) await page.locator("dialog.guide-sheet .btn-default").click()
+}
 check("everyone starts with five cards", await marco.locator(".card").count() === 5 && await giulia.locator(".card").count() === 5, await marco.locator(".card").count())
 await shot(giulia, "uno-it-small")
 // The call to drink covers the whole screen until it's answered.

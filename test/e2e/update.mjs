@@ -35,6 +35,7 @@ await button(giulia, w.enter).click()
 await giulia.getByText(w.hostChoosing("Marco")).waitFor()
 await marco.locator(".game", { hasText: w.games.alcolizzato }).click()
 await button(marco, w.start(2)).click()
+for (const p of [marco, giulia]) await button(p, w.gotIt).click()
 await giulia.locator(".heading").first().waitFor()
 
 execSync(swap, { stdio: "ignore" })

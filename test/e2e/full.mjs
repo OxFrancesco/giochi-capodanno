@@ -148,6 +148,7 @@ const see = (page) =>
     const text = (q) => [...document.querySelectorAll(q)].filter(on).map((b) => b.textContent.trim())
     return {
       drink: document.querySelector("dialog.drink[open]") !== null,
+      guide: document.querySelector("dialog.guide-sheet[open]") !== null,
       title: document.querySelector(".heading h2")?.textContent ?? "",
       buttons: text(".dock .btn"),
       chips: document.querySelectorAll(".chip:not(.on)").length,
@@ -175,6 +176,7 @@ const act = async (phone) => {
     phone.drinks++
     s = await see(page)
   }
+  if (s.guide) return page.getByRole("button", { name: w.gotIt, exact: true }).click()
   const has = (name) => s.buttons.find((b) => b === name || b.startsWith(name))
   const say = has(w.call) ?? s.buttons.find((b) => b.endsWith(w.didntSay("")))
   if (say) return press(page, say)

@@ -15,6 +15,7 @@ export const Props = Schema.Struct({
   origin: Schema.String,
   lang: Lang,
   variants: Schema.Array(Variant), // rules saved on this phone
+  seen: Schema.Array(GameId), // games whose first-time guide was already dismissed on this phone
   failed: Schema.Boolean // coming back from a sign-in that didn't work
 })
 
@@ -42,9 +43,10 @@ export const Hud = Schema.Struct({
   order: Schema.Array(Schema.String),
   touch: Schema.Boolean,
   drift: Schema.Number,
+  tested: Schema.Boolean,
   views: Schema.Array(Schema.Struct({ id: Schema.String, place: Schema.Number, lap: Schema.Number, item: Schema.NullOr(Schema.Number) }))
 })
-export const NO_HUD: typeof Hud.Type = { big: "", shown: false, place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, views: [] }
+export const NO_HUD: typeof Hud.Type = { big: "", shown: false, place: 0, lap: 0, item: null, rolling: false, warn: false, order: [], touch: false, drift: 0, tested: false, views: [] }
 
 export const Model = Schema.Struct({
   lang: Lang,
@@ -72,6 +74,8 @@ export const Model = Schema.Struct({
   acked: Schema.Number, // the last "Bevi" already seen
   game: GameId, // what the host is about to start
   sheet: Schema.NullOr(Schema.Literals(["invite", "people"])),
+  seen: Schema.Array(GameId),
+  guide: Schema.NullOr(GameId),
   wide: Schema.Boolean,
   toasts: Schema.Array(Schema.Struct({ id: Schema.Number, text: Schema.String })),
   serial: Schema.Number,
@@ -139,6 +143,8 @@ export const Message = UiSchema.TaggedEnum({
   ChoseGame: { game: GameId },
   OpenedSheet: { sheet: Schema.Literals(["invite", "people"]) },
   ClosedSheet: {},
+  OpenedGuide: { game: GameId },
+  ClosedGuide: {},
   ToggledWide: {},
   ToggledPick: { id: Schema.String, max: Schema.Number },
   PressedCard: { id: Schema.Number, wild: Schema.Boolean },

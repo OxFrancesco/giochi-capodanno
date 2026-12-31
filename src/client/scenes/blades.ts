@@ -132,6 +132,7 @@ export class BladesScene implements Scene {
   private struck = -1
   private told = 0
   private hud: Hud = NO_HUD
+  private tested = false
   private crowd: Crowd
   /** On the side of the camera: they only come into the picture once it turns around for the winner. */
   private guests: Crowd
@@ -299,6 +300,7 @@ export class BladesScene implements Scene {
     const now = performance.now()
     if (g.phase === "over" && before?.phase === "fight") freeTurning()
     if (g.phase === "ready") {
+      if (before?.phase !== "ready") this.tested = false
       this.until = 0
       this.later = null
       this.duel = null
@@ -509,11 +511,17 @@ export class BladesScene implements Scene {
   }
 
   /** Without a gyroscope the finger is the tip of the blade. */
-  touch(_: "down" | "move" | "up", _id: number, x: number, y: number) {
+  touch(kind: "down" | "move" | "up", _id: number, x: number, y: number) {
     if (sensors.state === "on") return
+    const now = performance.now()
+    this.read = now
+    if (kind === "up") {
+      this.swings.speed = 0
+      return
+    }
     const b = normalize([(x - 0.5) * 2.6, (0.5 - y) * 2.6, -0.75])
     const side = normalize(cross(b, [0, 0, 1]))
-    this.grip(fromAxes(side, b, cross(side, b)), performance.now())
+    this.grip(fromAxes(side, b, cross(side, b)), now)
   }
 
   private grip(q: Quat, now: number) {
@@ -525,6 +533,15 @@ export class BladesScene implements Scene {
   private attack({ angle, power }: Swing, now: number) {
     play.swing(power)
     const g = this.game, you = this.args?.you ?? null
+    if (g?.phase === "ready" && you !== null && g.order.includes(you)) {
+      this.near.strike = { t: 0, angle, power, stopped: false }
+      if (!this.tested) {
+        this.tested = true
+        play.pick()
+        shake(22)
+      }
+      return
+    }
     const d = g && this.mine(g, you)
     if (!d || now < this.startAt || now < this.stunned || now < this.until) return
     this.near.strike = { t: 0, angle, power, stopped: false }
@@ -691,7 +708,7 @@ export class BladesScene implements Scene {
     }
     this.hum?.set(clamp(this.swings.speed / 14, 0, 1))
     // A blade held still sends no readings, and then it isn't moving.
-    if (now - this.read > 150 && sensors.state === "on") this.swings.speed = 0
+    if (now - this.read > 150) this.swings.speed = 0
     for (const f of [this.near, this.far]) {
       if (f.id === "") continue
       if (f !== near || f.id !== you) f.q = turnTo(f.q, f.goal, 1 - Math.exp(-dt * 26))
@@ -795,9 +812,11 @@ export class BladesScene implements Scene {
     this.crowd.step(dt, this.clock, this.eye, this.stage.detail * 1.2)
     if (g.phase === "over") this.guests.step(dt, this.clock, this.eye, this.stage.detail * 1.2)
     this.sparks.step(dt)
+    const meter = document.querySelector<HTMLElement>(".probe-swing i")
+    if (meter) meter.style.transform = `scaleX(${clamp(this.swings.speed / 9, 0.08, 1).toFixed(3)})`
     const shown = g.phase === "over" && now >= this.until && this.won > 0.7
-    const hud: Hud = { ...NO_HUD, shown, big: now < this.said.until ? this.said.text : "" }
-    if (hud.big !== this.hud.big || hud.shown !== this.hud.shown) {
+    const hud: Hud = { ...NO_HUD, shown, tested: this.tested, big: now < this.said.until ? this.said.text : "" }
+    if (hud.big !== this.hud.big || hud.shown !== this.hud.shown || hud.tested !== this.hud.tested) {
       this.hud = hud
       this.stage.emit({ t: "hud", hud })
     }

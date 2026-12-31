@@ -171,6 +171,10 @@ export class KartScene implements Scene {
   private talked = 0
   private counted = 9
   private lap = 0
+  private tested = false
+  private probeOrigin: number | null = null
+  private probeSensor = ""
+  private readySide: 0 | 90 | 270 = 0
   private hud: Hud = NO_HUD
   private said = { text: "", until: 0 }
   private readonly fingers = new Map<number, { from: number; x: number; readonly left: boolean }>()
@@ -222,7 +226,14 @@ export class KartScene implements Scene {
     this.game = g
     const now = performance.now()
     if (g.track !== this.trackN) this.lay(g.track)
+    if (g.phase !== before?.phase) this.fingers.clear()
     if (g.phase === "ready") {
+      if (before?.phase !== "ready") {
+        this.tested = false
+        this.probeOrigin = null
+        this.probeSensor = ""
+        this.readySide = 0
+      }
       this.others.clear()
       this.chases.clear()
       this.levels = []
@@ -588,10 +599,10 @@ export class KartScene implements Scene {
       f.from = clamp(f.from, x - REACH, x + REACH)
       return
     }
-    const left = x < 0.5
+    const left = this.game?.phase === "ready" ? true : x < 0.5
     this.fingers.set(id, { from: x, x, left })
     // Up in the air any tap is a trick. On the road the left side uses what was picked up, unless that thumb steers.
-    if (!this.stunt() && left && sensors.state === "on") this.use()
+    if (this.game?.phase === "race" && !this.stunt() && left && sensors.state === "on") this.use()
   }
 
   /** The round button for what was picked up. */
@@ -602,8 +613,8 @@ export class KartScene implements Scene {
   private readonly onKey = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement) return
     if (e.type === "keyup") return void this.keys.delete(e.code)
-    if (this.game?.phase !== "race") return
-    if (e.code === "Space") {
+    if (this.game?.phase !== "race" && this.game?.phase !== "ready") return
+    if (e.code === "Space" && this.game.phase === "race") {
       e.preventDefault()
       if (!e.repeat && !this.stunt()) this.use()
     }
@@ -622,7 +633,25 @@ export class KartScene implements Scene {
   }
 
   private wheel() {
-    return wheel(sensors.held.up, turned() + pageAngle())
+    let angle = turned() + pageAngle()
+    // Before the race the page stays upright. Normalize the 2D tilt vector so leaning back doesn't prevent sideways detection, with hysteresis so a steep portrait tilt never flips sign.
+    if (this.game?.phase === "ready" && angle === 0) {
+      const [ux, uy] = sensors.held.up
+      const flat = Math.hypot(ux, uy)
+      if (flat > 0.35) {
+        const nx = ux / flat
+        const ny = uy / flat
+        let next = this.readySide
+        if (Math.abs(nx) > 0.88 && Math.abs(ny) < 0.42) next = nx > 0 ? 90 : 270
+        else if (this.readySide !== 0 && Math.abs(ny) > 0.88 && Math.abs(nx) < 0.42) next = 0
+        if (next !== this.readySide) {
+          this.readySide = next
+          this.probeOrigin = null
+        }
+      }
+      angle = this.readySide
+    }
+    return wheel(sensors.held.up, angle)
   }
 
   /** Up in the air a tap is a trick. */
@@ -717,7 +746,31 @@ export class KartScene implements Scene {
     this.sideways(me !== null && g.phase === "race" && !args.tv, dt)
     if (me && !racing) {
       // Before the start the wheels already follow the phone, so everyone sees that it works.
-      this.steer = lerp(this.steer, g.phase === "over" ? 0 : this.controls().steer, 1 - Math.exp(-dt * 20))
+      const raw = g.phase === "over" ? 0 : this.controls().steer
+      if (g.phase === "ready" && !this.tested) {
+        if (sensors.state !== this.probeSensor) {
+          this.probeSensor = sensors.state
+          this.probeOrigin = null
+        }
+        const keys = this.keys.has("ArrowRight") || this.keys.has("KeyD") || this.keys.has("ArrowLeft") || this.keys.has("KeyA")
+        if (sensors.state === "on" && !keys) {
+          if (sensors.held.at > 0) {
+            if (this.probeOrigin === null) {
+              this.probeOrigin = raw
+              this.steer = raw
+            } else if (Math.abs(raw - this.probeOrigin) > 0.35) {
+              this.tested = true
+              play.pick()
+              shake(18)
+            }
+          }
+        } else if ((keys || sensors.state === "none") && Math.abs(raw) > 0.35) {
+          this.tested = true
+          play.pick()
+          shake(18)
+        }
+      }
+      this.steer = lerp(this.steer, raw, 1 - Math.exp(-dt * 20))
       if (g.phase === "race" && sensors.state === "on" && this.startAt - now < 900) {
         this.levels.push(this.wheel())
         const mean = this.levels.reduce((a, b) => a + b, 0) / this.levels.length
@@ -831,7 +884,7 @@ export class KartScene implements Scene {
 
   /** A thumb held on the right, or the key for it. */
   private pressing() {
-    return [...this.fingers.values()].some((f) => !f.left) || this.keys.has("ShiftLeft") || this.keys.has("ArrowUp") || this.keys.has("KeyW")
+    return [...this.fingers.values()].some((f) => !f.left) || this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.keys.has("ArrowUp") || this.keys.has("KeyW")
   }
 
   private race(me: Kart, track: Track, finish: number, dt: number, now: number) {
@@ -964,6 +1017,7 @@ export class KartScene implements Scene {
       touch: sensors.state !== "on",
       shown: false,
       drift: me?.drifting ? charged(me) + 1 : this.pressing() ? 1 : 0,
+      tested: this.tested,
       views: views.length === 0 || (views.length === 1 && isBot(this.args!, views[0])) ? [] : views.map((id) => {
         const s = this.at(id)?.s ?? 0
         return { id, item: this.at(id)?.item ?? null, place: order.indexOf(id) + 1, lap: clamp(Math.floor(s / this.track!.length) + 1, 1, g.laps) }
@@ -980,8 +1034,10 @@ export class KartScene implements Scene {
     // Straight into the page: it moves with every picture.
     const knob = document.querySelector<HTMLElement>(".wheel i")
     if (knob) knob.style.transform = `translateX(${(this.steer * 2.6).toFixed(3)}rem)`
+    const probe = document.querySelector<HTMLElement>(".probe-wheel i")
+    if (probe) probe.style.transform = `translateX(${(this.steer * 3.1).toFixed(3)}rem)`
     const { hud: old } = this
-    if (old.big === hud.big && old.place === hud.place && old.lap === hud.lap && old.item === hud.item && old.warn === hud.warn && old.rolling === hud.rolling && old.touch === hud.touch && old.drift === hud.drift && old.order.join() === hud.order.join() && JSON.stringify(old.views) === JSON.stringify(hud.views)) return
+    if (old.big === hud.big && old.place === hud.place && old.lap === hud.lap && old.item === hud.item && old.warn === hud.warn && old.rolling === hud.rolling && old.touch === hud.touch && old.drift === hud.drift && old.tested === hud.tested && old.order.join() === hud.order.join() && JSON.stringify(old.views) === JSON.stringify(hud.views)) return
     this.hud = hud
     this.stage.emit({ t: "hud", hud })
   }
