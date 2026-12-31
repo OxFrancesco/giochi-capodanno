@@ -3,7 +3,7 @@ namespace client
 
 pub fn course_name(l: Lang, course: u8) -> str {
     if l is .It { match course { 0 => "Laguna", 1 => "Vulcano", 2 => "Ghiacciaio", 3 => "Skyline", _ => "Orbita" } }
-    else { match course { 0 => "Lagoon", 1 => "Volcano", 2 => "Glacier", 3 => "Skyline", _ => "Orbita" } }
+    else { match course { 0 => "Lagoon", 1 => "Volcano", 2 => "Glacier", 3 => "Skyline", _ => "Orbit" } }
 }
 
 /// Everybody who is here stands on the grid, with the camera in front of them.
