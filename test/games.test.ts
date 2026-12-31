@@ -7,8 +7,9 @@ import { begin, playBack, type Step, take } from "../src/game/replay.ts"
 import * as Rooms from "../src/game/room.ts"
 import * as Uno from "../src/game/uno.ts"
 import { BOARDS, notPicked } from "../src/shared/boards.ts"
+import { keepCards } from "../src/shared/account.ts"
 import { cardsFor, DARES, FIRST_MOODS, type Mood, MOODS, promptOf, TRUTHS } from "../src/shared/bottle.ts"
-import { cleanMods, MAX_OWN_CARDS, ORIGINAL, OWN_CARD_LENGTH, type OwnCard } from "../src/shared/mods.ts"
+import { cleanMods, MAX_OWN_CARDS, type Mods, ORIGINAL, OWN_CARD_LENGTH, type OwnCard } from "../src/shared/mods.ts"
 import { type Action, COLORS, type GameId, GRID, MAX_PLAYERS, playable, shipCells, Snapshot } from "../src/shared/protocol.ts"
 import { sayAll } from "../src/shared/say.ts"
 import { Schema } from "effect"
@@ -465,11 +466,46 @@ describe("the bottle", () => {
     expect(promptOf(mine, "it")).toBe(mine.text!)
     expect(promptOf(mine, "en")).toBe(mine.text!)
   })
+  test("when a mood runs out only its cards start over, and never with the one that just came up", () => {
+    Rooms.random.next = seeded(21)
+    const room = setup(3, "bottle")
+    for (let k = 0; k < 40; k++) {
+      Rooms.act(room, "p0", { t: "lobby" })
+      Rooms.act(room, "p0", { t: "start", game: "bottle" })
+      only(room, ["spicy"])
+      const spicy = ask(room, 20).map((c) => c.i)
+      only(room, ["kisses"])
+      const kisses = ask(room, 45).map((c) => c.i)
+      expect(kisses.some((i, at) => i === kisses[at - 1])).toBe(false)
+      only(room, ["spicy"])
+      const rest = cardsFor(false, ["spicy"], time).length - spicy.length
+      expect(ask(room, rest).filter((c) => spicy.includes(c.i))).toEqual([])
+    }
+  })
+  test("a game that was already going when moods came says that spicy cards are in it", () => {
+    const room = setup(3, "bottle")
+    delete room.moods
+    expect(Rooms.view(room, "p1").moods).toEqual(["calm", "funny", "spicy"])
+    Rooms.act(room, "p0", { t: "mood", mood: "spicy", on: false })
+    expect(room.moods as unknown).toEqual(["calm", "funny"])
+  })
+  test("an account keeps the cards when an old page or terminal saves the rules without them", () => {
+    const cards = [{ dare: true, text: "Balla come Luca" }]
+    const kept = (bottle: Mods["bottle"]) => ({ variants: [{ id: "a", mods: { ...ORIGINAL, name: "Casa", bottle } }], look: null, lang: null })
+    const after = (bottle: Mods["bottle"]) => keepCards(kept(bottle), kept({ sips: 2, cards })).variants[0].mods.bottle
+    expect(after({ sips: 4 })).toEqual({ sips: 4, cards })
+    expect(after(undefined)).toEqual({ sips: 2, cards })
+    expect(after({ sips: 2, cards: [] })).toEqual({ sips: 2, cards: [] })
+    expect(keepCards(kept({ sips: 1 }), { variants: [], look: null, lang: null }).variants[0].mods.bottle).toEqual({ sips: 1 })
+  })
   test("cleans what a phone sends as cards, and still reads rules from before them", () => {
     const own = (cards: Array<OwnCard>) => cleanMods({ ...ORIGINAL, bottle: { sips: 2, cards } }).bottle!.cards!
     expect(own([{ dare: true, text: "  a\n\u0007 b " }, { dare: true, text: "a b" }, { dare: false, text: "a b" }, { dare: false, text: " " }])).toEqual([{ dare: true, text: "a b" }, { dare: false, text: "a b" }])
     expect(own([{ dare: true, text: "x".repeat(500) }])[0].text.length).toBe(OWN_CARD_LENGTH)
     expect(own(Array.from({ length: 200 }, (_, i) => ({ dare: true, text: `n ${i}` }))).length).toBe(MAX_OWN_CARDS)
+    const couple = "\u{1f469}\u200d\u2764\ufe0f\u200d\u{1f48b}\u200d\u{1f469}"
+    expect(own([{ dare: true, text: `Bacia ${couple}` }, { dare: true, text: " \u200d " }])).toEqual([{ dare: true, text: `Bacia ${couple}` }])
+    expect(own([{ dare: true, text: `${"x".repeat(OWN_CARD_LENGTH - 1)}\u{1f48b}` }])[0].text).toBe("x".repeat(OWN_CARD_LENGTH - 1))
     expect(cleanMods({ ...ORIGINAL, bottle: { sips: 3 } }).bottle).toEqual({ sips: 3, cards: [] })
   })
   test("a game recorded before moods asks the same things again", () => {

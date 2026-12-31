@@ -300,7 +300,8 @@ export const currentTurn = (room: Room): string | null => {
   return g.turn
 }
 
-export const moodsOf = (room: Room): ReadonlyArray<Mood> => room.moods ?? FIRST_MOODS
+/** A bottle that was already spinning when moods came has the cards from before, and some of those are spicy. */
+export const moodsOf = (room: Room): ReadonlyArray<Mood> => room.moods ?? (room.game?.kind === "bottle" ? ["calm", "funny", "spicy"] : FIRST_MOODS)
 export const diceOf = (room: Room) => room.dice ?? (room.players.length > BIG_TABLE ? 2 : 1)
 
 const start = (room: Room, game: GameId) => {

@@ -116,7 +116,9 @@ export const TEXT_LENGTH = 90
 export const MAX_OWN_CARDS = 60
 export const OWN_CARD_LENGTH = 120
 
-const text = (s: string, most: number) => s.replace(/[\p{C}\s]+/gu, " ").trim().slice(0, most).trim()
+/** Without line breaks and invisible characters, except the one that joins emoji such as a family. */
+const text = (s: string, most: number) =>
+  s.replace(/(?:(?!\u200d)[\p{C}\s])+/gu, " ").trim().slice(0, most).replace(/[\ud800-\udbff]$/, "").replace(/^[\u200d\s]+|[\u200d\s]+$/g, "")
 const within = (n: number, low: number, high: number) => (Number.isFinite(n) ? Math.min(high, Math.max(low, Math.round(n))) : low)
 const sips = (n: number) => within(n, 0, MAX_SIPS)
 

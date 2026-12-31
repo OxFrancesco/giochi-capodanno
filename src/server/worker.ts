@@ -5,7 +5,7 @@ import { Duelists } from "../game/duelists.ts"
 import { Racers } from "../game/racers.ts"
 import { begin, type Entry, RECORD_VERSION, type Recording, type Step, take, winners } from "../game/replay.ts"
 import * as Rooms from "../game/room.ts"
-import { cleanKept, Kept, NOTHING } from "../shared/account.ts"
+import { cleanKept, keepCards, Kept, NOTHING } from "../shared/account.ts"
 import { FIRST_MOODS } from "../shared/bottle.ts"
 import { said } from "../shared/i18n.ts"
 import { type Action, cleanLive, ClientMessage, type Join, type Live, PROTOCOL, type ServerMessage } from "../shared/protocol.ts"
@@ -447,9 +447,10 @@ const me = async (request: Request, env: AuthEnv, account: (id: string) => Pick<
   if (origin !== null && origin !== new URL(request.url).origin) return json({ error: "wrong origin" }, 403)
   const text = await request.text()
   if (text.length > 1_000_000) return json({ error: "too big" }, 413)
+  const stored = JSON.parse(await account(session.id).read()) as Kept
   let kept: Kept
   try {
-    kept = cleanKept(decodeKept(JSON.parse(text)))
+    kept = cleanKept(keepCards(decodeKept(JSON.parse(text)), stored))
   } catch {
     return json({ error: "not valid" }, 400)
   }

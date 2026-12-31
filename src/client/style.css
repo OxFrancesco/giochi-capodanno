@@ -425,6 +425,7 @@ h2 {
   color: inherit;
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
   touch-action: manipulation;
 }

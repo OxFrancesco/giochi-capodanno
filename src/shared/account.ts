@@ -17,6 +17,16 @@ export const cleanKept = (k: Kept): Kept => ({
   lang: k.lang
 })
 
+/** A page or a terminal from before people wrote cards sends their rules back without them. That isn't deleting them. */
+export const keepCards = (next: Kept, stored: Kept): Kept => ({
+  ...next,
+  variants: next.variants.map((v) => {
+    const before = stored.variants.find((x) => x.id === v.id)?.mods.bottle
+    if (v.mods.bottle?.cards !== undefined || before?.cards === undefined) return v
+    return { id: v.id, mods: { ...v.mods, bottle: { ...before, ...v.mods.bottle, cards: before.cards } } }
+  })
+})
+
 /** A guest who signs in keeps both: the account's things first, then what only this phone had. The language is the one on the screen. */
 export const merge = (account: Kept, phone: Kept): Kept => {
   const known = new Set(account.variants.map((v) => v.id))

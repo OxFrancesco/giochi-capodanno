@@ -48,7 +48,13 @@ const draw = (room: Room, g: State, dare: boolean) => {
   const left = <A extends number | string>(cards: ReadonlyArray<A>) => cards.filter((c) => !g.used[key].includes(c))
   const all = cardsFor(dare, room.moods, clock.now())
   const written = (modsOf(room).bottle?.cards ?? []).filter((c) => c.dare === dare).map((c) => c.text)
-  if (left(all).length + left(written).length === 0) g.used[key] = []
+  if (left(all).length + left(written).length === 0) {
+    // Only these start over, without the one that just came up: what came up in other moods still did. Games recorded
+    // before moods started everything over.
+    const now: ReadonlyArray<number | string> = [...all, ...written]
+    const last = g.used[key].at(-1)
+    g.used[key] = room.moods === undefined ? [] : g.used[key].filter((c) => !now.includes(c) || (c === last && now.length > 1))
+  }
   const game = left(all)
   const theirs = left(written)
   const mine = theirs.length > 0 && (game.length === 0 || int(THEIRS) === 0)

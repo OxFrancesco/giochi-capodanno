@@ -113,7 +113,8 @@ WorkOS. The checks in `test/e2e`: `full.mjs` (a whole game, start to finish, in 
 `rules.mjs` (house rules, languages, accounts), `server.mjs`, `cli.mjs`, `room.mjs`, `skip.mjs`, `draw.mjs`, `follow.mjs`,
 `styles.mjs`, `party.mjs`, `phones.mjs` and `look.mjs`. For the race and the duel, `motion.mjs` tilts and swings real pages,
 and `crowd.mjs` fills a room with 30. `home.mjs` goes through every way in from the front page, `back.mjs` through
-leaving, coming back and changing language, `bottle.mjs` plays the bottle, and `update.mjs`
+leaving, coming back and changing language, `bottle.mjs` plays the bottle, `cards.mjs` tries its moods and
+people's own cards, `still.mjs` checks that nothing in the lobby moves by itself, and `update.mjs`
 puts a new version online in the middle of a game.
 
 ## License
