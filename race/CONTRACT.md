@@ -105,3 +105,47 @@ Everyone works in the same folder at the same time. Only touch files in your own
 report. Do not run git commands that change anything: no commit, stash, checkout or reset. Heavy jobs go through
 `heavy race-<you> <command>` (`heavy --light` for a quick check): this laptop has 16 GB and other people's work on it. No temporary files in /tmp.
 Tests are worth writing when they catch a real mistake; no smoke tests.
+
+## Second round: gravity, drifting, real sound
+
+Francesco's words: "The sounds are atrocious pls fix them, also add a drifting mechanism and more map gimmicks like in Super Mario Galaxy". The feeling
+is wanted, never the names, shapes, tunes or characters: everything stays our own bar-and-fruit world.
+
+### Gravity roads (`Strand`)
+
+`Kart.at` and `Kart.vel` stay in world space for everyone, so contact, wire and drawing keep working. New: `Kart.way: u8 = 0`. 0 is the land as before;
+1 and up is a strand, a road with an up of its own at every point: a loop, a corkscrew, a ceiling, a wall, a ring around a small planet.
+On a strand `drive` works in the strand's own coordinates (metres along, metres across, height over it), with the same speeds, drift, boosts and walls,
+and gives world space back. Yaw is measured from the strand's forward. Karts enter and leave a strand by driving over its ends, or by a launcher.
+Over the edge of a strand without a wall is a fall, and the kart comes back on it.
+
+    pub struct Turn { at: Vec3, up: Vec3, half: f32, surface: Surface }          // a knot of a strand
+    pub struct Strand { from: Join, to: Join, knots: Vec<Turn>, wall: Wall, boosts, boxes, planet: Option<Planet> }
+    pub struct Planet { at: Vec3, radius: f32, model: u16 }                      // models 200 and up
+    pub fn Course.strands(c) -> u64;   Course.strand_spots(c, i) -> [Spot]       // Spot.up may point anywhere
+    pub fn Kart.stand(k: Kart, c: Course) -> (Vec3 ahead, Vec3 up)               // for bodies, camera, particles and sound, on land too
+
+### Launchers, fields and movers
+
+    Launcher    drive in and be fired along a curve through space to a strand or a road. The driver can lean, and do tricks for a boost.
+    Field       a ball or a box in space: low gravity, a pull towards its middle (a well to swing around), or wind.
+    Mover       something whose place is a pure function of the tick: tiles that flip or vanish on a beat, rolling things, lifts, geysers, waves.
+    pub fn Course.mover_at(c, i, tick: u32) -> MoverPose                         // the same on server and phone, so nothing about them is sent
+
+`drive` gets the tick: `drive(c, mut k, want, tick, mut out)`.
+
+Each of the four maps gets at least two signature gimmicks that fit it, on the main lap where everybody meets them, and there is a fifth map, Orbita: a
+chain of small planets in space, almost all strands and launchers. Lap time stays 60 to 90 s.
+
+### Drifting
+
+Press: a small hop. Steering before or up to 0.35 s after the hop picks the side. The kart then slides at an angle everybody can see (25 to 35 degrees between
+where it points and where it goes), the wheel makes it wider or tighter, and holding it charges three levels with their own spark colour and sound. Letting go
+gives a boost worth taking: a good driver who drifts must beat one who never does by at least 3 s a lap at the same skill. Works on strands. Computer drivers
+at levels 1 and 2 do it in every bend that is worth it, where people can see them.
+
+### Sound
+
+Recordings, not synthesis: CC0 or an equally free licence for games, with source, author and licence of every file in `engine/sounds/LICENSES.md`. The Blood mixer
+plays them: engine loops crossfaded by speed and load, skids, impacts, items, crowd, and one real piece of music for each map and the lobby. Packs: `web/packs/sounds.pack`
+(kind 6: u32 rate, u32 channels, u32 loop start, u32 loop end, u32 format, data) and `web/packs/music-<n>.*`, which the browser decodes and hands over as samples.
