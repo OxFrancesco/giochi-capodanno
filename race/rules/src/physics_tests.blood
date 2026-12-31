@@ -1,0 +1,271 @@
+/// The things that must never happen: a kart in a wall, in a tree, in another kart or in the ground.
+namespace rules
+
+fn put_kart(at: math.Vec3, yaw: f32, speed: f32) -> Kart {
+    let h = heading(yaw)
+    Kart { at, vel: h.scale(speed), yaw, up: math.Vec3.Y, lap: 0, gate: 1 }
+}
+
+fn say(mut out: str, name: str, x: f32) {
+    let y = std.f32.round(x * 1000.0) / 1000.0
+    out.push(" $name $y")
+}
+
+/// How far a kart is in the wall beside it, or -1 where there is no wall.
+fn in_wall(c: Course, k: Kart) -> f32 {
+    let p = c.probe(k.at)
+    let a = c.all[p.near]
+    if a.wall is .None || a.surface is .Void || p.x.abs() > p.half + 6.0 { return -1.0 }
+    if p.x > 0.0 && !(a.wall is .Right | .Both) || p.x < 0.0 && !(a.wall is .Left | .Both) { return -1.0 }
+    let y = a.at.y + a.right.y * p.x
+    if k.at.y > y + 1.4 || k.at.y < y - 2.0 || !k.grounded { return -1.0 }
+    // From either side.
+    reach_of(k.yaw, math.Vec3.new(a.right.x, 0.0, a.right.z).normalize_or_zero()) - (p.x.abs() - p.half).abs()
+}
+
+test "nobody drives through a wall" {
+    let bad = false
+    for p in move plans() {
+        let c = Course.build(move p)
+        let runs: u32 = 0
+        let through: u32 = 0
+        let worst: f32 = 0.0
+        let out: Vec<Happening> = []
+        let where_: Vec<i32> = []
+        let notes = ""
+        for i in 0..c.all.len() {
+            if i % 4 != 0 { continue }
+            let a = c.all[i]
+            if a.wall is .None || a.surface is .Void { continue }
+            for to in [-1.0f32, 1.0] {
+                if to > 0.0 && !(a.wall is .Right | .Both) || to < 0.0 && !(a.wall is .Left | .Both) { continue }
+                for lean in [0.12f32, 0.5, 1.0, 1.5] {
+                    for speed in [12.0f32, 30.0, 42.0, 56.0] {
+                        let k = put_kart(a.at.add(a.right.scale(to * (a.half - 2.6))), yaw_of(a.ahead) - to * lean, speed)
+                        k.at.y = c.probe(k.at).y
+                        runs += 1
+                        let gone = false
+                        for n in 0..50 {
+                            let before = c.probe(k.at)
+                            drive(c, mut k, Controls { gas: 127, steer: if n % 20 < 10 { 0 } else { (to * 90.0).to_i8() } }, mut out)
+                            out.clear()
+                            if k.respawn > 0.0 { break }
+                            let deep = in_wall(c, k)
+                            if deep > 0.1 && notes.len() < 300 { notes.push(" [i $i s ${k.s.to_i32()} n $n d ${(deep * 100.0).to_i32()} lean ${(lean * 100.0).to_i32()} v ${speed.to_i32()} was ${((before.x.abs() - before.half) * 100.0).to_i32()} road ${c.road_of(c.probe(k.at).near)} ${c.road_of(before.near)}]") }
+                            if deep > worst { worst = deep }
+                            let now = c.probe(k.at)
+                            let b = c.all[now.near]
+                            let side = if now.x > 0.0 { b.wall is .Right | .Both } else { b.wall is .Left | .Both }
+                            if k.grounded && side && now.x.abs() > now.half && before.x.abs() <= before.half { gone = true }
+                        }
+                        if gone {
+                            through += 1
+                            if where_.len() < 8 { where_.push(i.to_i32()) }
+                        }
+                    }
+                }
+            }
+        }
+        let line = "${c.it.name}: $runs runs at walls, $through got through,"
+        say(mut line, "deepest", worst)
+        for i in where_ { line.push(" $i") }
+        line.push(notes)
+        dbg(line)
+        if through > 0 || worst > 0.16 { bad = true }
+    }
+    assert !bad
+}
+
+test "nobody drives through a tree or a house" {
+    let all_bad: u32 = 0
+    for p in move plans() {
+        let c = Course.build(move p)
+        let worst: f32 = 0.0
+        let runs: u32 = 0
+        let bad: u32 = 0
+        let out: Vec<Happening> = []
+        for o in c.it.solids {
+            for n in 0..8 {
+                for speed in [20.0f32, 42.0, 56.0] {
+                    let yaw = n.to_f32() * TURN / 8.0
+                    let k = put_kart(o.at.sub(heading(yaw).scale(o.radius + 5.0)), yaw, speed)
+                    k.at.y = c.land(k.at.x, k.at.z)
+                    if c.probe(k.at).on || (k.at.y - o.at.y).abs() > 1.5 { continue }
+                    // Only where nothing else stands in the way of the start.
+                    let free = true
+                    for q in c.it.solids { if touch_round(k, q.at, q.radius).deep > 0.0 { free = false } }
+                    if !free { continue }
+                    runs += 1
+                    let most: f32 = 0.0
+                    for t in 0..40 {
+                        drive(c, mut k, Controls { gas: 127 }, mut out)
+                        out.clear()
+                        if k.respawn > 0.0 { break }
+                        if k.at.y > o.at.y + o.height || k.at.y < o.at.y - 3.0 { continue }
+                        most = std.f32.max(most, touch_round(k, o.at, o.radius).deep)
+                    }
+                    if most > 0.09 {
+                        bad += 1
+                        dbg("tree ${c.it.name} x${o.at.x.to_i32()} z${o.at.z.to_i32()} r${(o.radius * 100.0).to_i32()} deep ${(most * 100.0).to_i32()} n $n v ${speed.to_i32()}")
+                    }
+                    worst = std.f32.max(worst, most)
+                }
+            }
+        }
+        let line = "${c.it.name}: ${c.it.solids.len()} solid things, $runs runs, $bad too deep,"
+        say(mut line, "deepest", worst)
+        dbg(line)
+        all_bad += bad
+    }
+    assert all_bad == 0
+}
+
+test "twelve karts in a crowd stay out of each other and inside the walls" {
+    let bad = false
+    for p in move plans() {
+        let c = Course.build(move p)
+        let n = noise.Noise { seed: 9 }
+        let worst: f32 = 0.0
+        let deep_ticks: u32 = 0
+        let pairs: u32 = 0
+        let wall: f32 = 0.0
+        let notes = ""
+        let through: u32 = 0
+        let out: Vec<(u8, Happening)> = []
+        for round in 0..24 {
+            // Everybody close together somewhere on the road, wheels turned anywhere.
+            let s = c.length() * round.to_f32() / 24.0
+            let w = World.new(0, 12, 9, 5)
+            w.start(c)
+            w.tick = 1
+            for i in 0..12 {
+                let me = c.spot(s + (i / 3).to_f32() * 3.0)
+                let at = me.at.add(me.right.scale(((i % 3).to_f32() - 1.0) * 2.4))
+                w.karts[i] = put_kart(at, yaw_of(me.ahead), 26.0)
+                w.karts[i].gate = ((std.f32.rem_euclid(s, c.length()) / c.length() * GATES.to_f32()).to_u8() + 1) % GATES.to_u8()
+                w.karts[i].at.y = c.probe(at.add(math.Vec3.new(0.0, 0.5, 0.0))).y
+            }
+            let was: Vec<Probe> = Vec.filled(12, c.probe(w.karts[0].at))
+            let wants: Vec<Controls> = Vec.filled(12, Controls {})
+            for t in 0..360 {
+                for i in 0..12 {
+                    was[i] = c.probe(w.karts[i].at)
+                    let side = n.signed(i.to_i32(), (t / 18).to_i32(), round.to_i32(), 0)
+                    // They all push towards one side, and then the other.
+                    let lean: f32 = if (t / 60) % 2 == 0 { 0.7 } else { -0.7 }
+                    wants[i] = Controls { gas: 127, steer: (limit(side * 0.6 + lean, -1.0, 1.0) * 127.0).to_i8() }
+                }
+                out.clear()
+                w.step(c, wants, mut out)
+                for i in 0..12 {
+                    let k = w.karts[i]
+                    if k.respawn > 0.0 { continue }
+                    let now = c.probe(k.at)
+                    let b = c.all[now.near]
+                    let side = if now.x > 0.0 { b.wall is .Right | .Both } else { b.wall is .Left | .Both }
+                    if k.grounded && side && now.x.abs() > now.half && was[i].x.abs() <= was[i].half {
+                        through += 1
+                        if notes.len() < 260 { notes.push(" [out s ${k.s.to_i32()} t $t x ${(now.x * 10.0).to_i32()} ${(was[i].x * 10.0).to_i32()} half ${(now.half * 10.0).to_i32()} near ${now.near} ${was[i].near} wall ${c.all[was[i].near].wall}]") }
+                    }
+                    if w.karts[i].grounded {
+                        let deep = in_wall(c, k)
+                        if deep > 0.1 && notes.len() < 260 { notes.push(" [wall s ${k.s.to_i32()} t $t d ${(deep * 100.0).to_i32()} road ${c.road_of(now.near)} was ${c.road_of(was[i].near)}]") }
+                        wall = std.f32.max(wall, deep)
+                    }
+                    for j in i + 1..12 {
+                        let o = w.karts[j]
+                        if o.respawn > 0.0 || (o.at.y - k.at.y).abs() > 1.0 { continue }
+                        let deep = touch(k, o).deep
+                        if deep > -0.3 { pairs += 1 }
+                        if deep > 0.05 {
+                            deep_ticks += 1
+                            if deep > 0.25 && notes.len() < 260 { notes.push(" [s ${k.s.to_i32()} t $t d ${(deep * 100.0).to_i32()} y ${((o.at.y - k.at.y) * 100.0).to_i32()} g ${k.grounded} ${o.grounded}]") }
+                        }
+                        worst = std.f32.max(worst, deep)
+                    }
+                }
+            }
+        }
+        let line = "${c.it.name}: $through times through a wall, $deep_ticks of $pairs close pairs in each other,"
+        say(mut line, "deepest", worst)
+        say(mut line, "in a wall", wall)
+        line.push(notes)
+        dbg(line)
+        if through > 0 || worst > 0.12 || wall > 0.16 { bad = true }
+    }
+    assert !bad
+}
+
+test "karts touch where they are drawn to touch" {
+    let all = plans()
+    let c = Course.build(all.pop()?)
+    // Nose to tail, side by side, nose into a side: which way the first points, the second points, and the second stands.
+    let quarter = TURN * 0.25
+    let cases: [(f32, f32, f32); 3] = [(0.0, 0.0, 2.54), (quarter, quarter, 1.74), (0.0, quarter, 2.14)]
+    let line = "karts touch at"
+    let worst: f32 = 0.0
+    for one in cases {
+        let (yaw_a, yaw_b, should) = one
+        let gap: f32 = 3.2
+        let out: Vec<(u8, Happening)> = []
+        while gap > 1.0 {
+            let w = World.new(0, 2, 1, 1)
+            w.karts[0] = put_kart(math.Vec3.new(0.0, 150.0, 0.0), yaw_a, 0.0)
+            w.karts[1] = put_kart(math.Vec3.new(0.0, 150.0, -gap), yaw_b, 0.0)
+            bump(c, mut w.karts, mut out)
+            if w.karts[1].at.z != -gap { break }
+            gap -= 0.01
+        }
+        say(mut line, "", gap)
+        worst = std.f32.max(worst, (gap - should).abs())
+    }
+    dbg(line)
+    assert worst < 0.02
+}
+
+test "wheels stay on the ground, and the ground is smooth" {
+    let bad = false
+    for p in move plans() {
+        let c = Course.build(move p)
+        let w = World.new(0, 12, 2, 3)
+        let wants: Vec<Controls> = Vec.filled(12, Controls {})
+        let out: Vec<(u8, Happening)> = []
+        let under: f32 = 0.0
+        let hops: u32 = 0
+        let bumps: u32 = 0
+        let ticks: u32 = 0
+        let air: Vec<u32> = Vec.filled(12, 0)
+        let where_: Vec<i32> = []
+        let notes = ""
+        while w.tick < 60 * 150 {
+            for i in 0..12 { wants[i] = think(c, w, i.to_u8(), 2) }
+            let was = w.karts.clone()
+            out.clear()
+            w.step(c, wants, mut out)
+            for i in 0..12 {
+                let k = w.karts[i]
+                let b = was[i]
+                if k.respawn > 0.0 || b.respawn > 0.0 { air[i] = 0; continue }
+                let g = c.probe(k.at)
+                if k.grounded && g.y - k.at.y > 0.1 && notes.len() < 300 { notes.push(" [s ${k.s.to_i32()} t ${w.tick} under ${((g.y - k.at.y) * 100.0).to_i32()} air ${!k.grounded} was ${!b.grounded} on ${g.on} x ${g.x.to_i32()} half ${g.half.to_i32()} ${g.surface}]") }
+                if k.grounded { under = std.f32.max(under, g.y - k.at.y) }
+                if !k.grounded { air[i] += 1; continue }
+                ticks += 1
+                // A short hop on a plain road is a mistake of the ground, not a jump.
+                if air[i] > 0 && air[i] < 9 && g.on { hops += 1; if where_.len() < 10 { where_.push(k.s.to_i32()); notes.push(" [hop air ${air[i]} x ${g.x.to_i32()} ${g.surface}]") } }
+                if air[i] == 0 && b.grounded && g.on && (k.vel.y - b.vel.y).abs() > 3.0 {
+                    bumps += 1
+                    if !(g.surface is .Ramp) && !(c.probe(b.at).surface is .Ramp) && notes.len() < 300 { notes.push(" [bump s ${k.s.to_i32()} ${(b.vel.y * 10.0).to_i32()} ${(k.vel.y * 10.0).to_i32()} ${g.surface}]") }
+                }
+                air[i] = 0
+            }
+        }
+        let line = "${c.it.name}: $ticks ticks on wheels, $hops short hops, $bumps hard bumps,"
+        say(mut line, "deepest under the ground", under)
+        for i in where_ { line.push(" $i") }
+        line.push(notes)
+        dbg(line)
+        if under > 0.05 || hops > 4 { bad = true }
+    }
+    assert !bad
+}

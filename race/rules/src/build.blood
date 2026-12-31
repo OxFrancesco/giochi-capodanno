@@ -89,8 +89,54 @@ priv fn trace_branch(b: Branch, main: Road, mut all: Vec<Spot>) -> Road {
     knots.push(Knot { at: all[to].at, half: last.half, wall: .None })
     knots.push(Knot { at: all[main.near(to, 12)].at, ..last })
     let r = trace(knots, false, mut all)
+    join_level(main, r, from, 1, mut all)
+    join_level(main, r, to, -1, mut all)
     Road { from_s: b.from_s, span: std.f32.rem_euclid(b.to_s - b.from_s, main.span), ..r }
 }
+
+/// Where a branch lies on the main road or close to it, it takes the main road's height and lean, so there is no step between them.
+/// Goes from one end of the branch until it is clear of the main road. `by` is 1 from the start and -1 from the end.
+priv fn join_level(main: Road, r: Road, at: u64, by: i64, mut all: Vec<Spot>) {
+    let last = r.count - 1
+    let end = r.count / 2
+    let n: u64 = 0
+    let near: i64 = 0
+    while n < end {
+        let i = r.first + (if by > 0 { n } else { last - n })
+        n += 1
+        let me = all[i]
+        // The nearest sample of the main road goes along with the branch.
+        let best: f32 = 1.0e9
+        let found = near
+        for m in near - 3..near + 9 {
+            let far = flat_gap(all[main.near(at, m * by)].at, me.at)
+            if far < best { best = far; found = m }
+        }
+        near = found
+        let a = all[main.near(at, near * by)]
+        let flat = std.f32.sqrt(a.right.x * a.right.x + a.right.z * a.right.z)
+        let x = ((me.at.x - a.at.x) * a.right.x + (me.at.z - a.at.z) * a.right.z) / flat
+        let gap = x.abs() - a.half
+        if gap > me.half + JOIN { break }
+        // All of it while they overlap, and then less and less.
+        let k = 1.0 - ease(limit((gap - me.half) / JOIN, 0.0, 1.0))
+        let normal = a.up
+        let along = (me.at.x - a.at.x) * a.ahead.x + (me.at.z - a.at.z) * a.ahead.z
+        let edge = limit(x, -a.half - me.half, a.half + me.half)
+        let y = a.at.y + a.right.y / flat * edge + a.ahead.y * along
+        all[i].at.y = mix(me.at.y, y, k)
+        // The same lean, seen from the branch's own direction.
+        let side = math.Vec3.new(-me.ahead.z, 0.0, me.ahead.x).normalize_or_zero()
+        let right = side.sub(math.Vec3.Y.scale((side.x * normal.x + side.z * normal.z) / normal.y)).normalize_or_zero()
+        let front = math.Vec3.new(me.ahead.x, 0.0, me.ahead.z).normalize_or_zero()
+        let ahead = front.sub(math.Vec3.Y.scale((front.x * normal.x + front.z * normal.z) / normal.y)).normalize_or_zero()
+        all[i].right = me.right.lerp(right, k).normalize_or_zero()
+        all[i].ahead = me.ahead.lerp(ahead, k).normalize_or_zero()
+        all[i].up = all[i].right.cross(all[i].ahead).normalize_or_zero()
+    }
+}
+/// Metres beyond the main road's edge in which a branch goes over to its own height.
+priv const JOIN: f32 = 10.0
 
 // ---------- roads ----------
 

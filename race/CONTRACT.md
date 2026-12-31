@@ -33,6 +33,7 @@ The types in `rules/src/{course,kart,wire}.blood` are fixed. Adding a field with
     pub fn Course.grid(c: Course, place: u64) -> Kart           // where racer `place` starts
 
     pub fn drive(c: Course, mut k: Kart, want: Controls, mut out: Vec<Happening>)      // one tick, karts alone
+    pub fn bump(c: Course, mut karts: Vec<Kart>, mut out: Vec<(u8, Happening)>)       // contact: karts are capsules, 1.74 m wide and 2.54 m long
     pub fn World.new(course: u8, racers: u8, laps: u8, seed: u32) -> World
     pub fn World.step(mut w: World, c: Course, wants: [Controls], mut out: Vec<(u8, Happening)>)
     pub fn World.place(w: World, i: u8) -> u8                   // 1 is first

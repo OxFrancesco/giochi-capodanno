@@ -1,0 +1,33 @@
+/// Roads that meet must meet without a step.
+namespace rules
+
+test "roads that meet are level" {
+    let bad = false
+    for p in move plans() {
+        let c = Course.build(move p)
+        let line = "${c.it.name}:"
+        let worst: f32 = 0.0
+        let steep: f32 = 0.0
+        let n = c.roads[0].count
+        for i in n..c.all.len() {
+            let me = c.all[i]
+            if c.after(i) != i { steep = std.f32.max(steep, me.ahead.y.abs()) }
+            for m in 0..5 {
+                let q = me.at.add(me.right.scale((m.to_f32() / 2.0 - 1.0) * me.half))
+                for j in 0..n {
+                    if flat_gap(c.all[j].at, q) > 12.0 || c.all[j].surface is .Void || me.surface is .Void { continue }
+                    let .Some(b) = beside(c.all[j], c.all[c.after(j)], q.x, q.z) else { continue }
+                    if b.x.abs() > b.half || (b.y - q.y).abs() > 4.0 { continue }
+                    let step = (b.y - q.y).abs()
+                    if step > worst { worst = step }
+                    if step > 0.3 && line.len() < 420 { line.push(" [r${c.road_of(i)} s${c.s_of(i, 0.0).to_i32()} step ${(step * 100.0).to_i32()}]") }
+                }
+            }
+        }
+        say(mut line, "highest step", worst)
+        say(mut line, "steepest branch", steep)
+        dbg(line)
+        if worst > 0.15 { bad = true }
+    }
+    assert !bad
+}

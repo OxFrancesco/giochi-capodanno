@@ -27,6 +27,9 @@ fn run_race(c: Course, course: u8, level: u8, racers: u8, laps: u8, seed: u32) -
                 .Finished(_) => { t.finished += 1 }
                 .Respawned => {
                     t.falls += 1
+                    // Whoever missed a jump drives up to it again. That is no standstill.
+                    still[i] = 0
+                    went[i] = w.racers[i].far
                 }
                 .Wall => {
                     t.walls += 1
@@ -82,7 +85,7 @@ test "twelve computers finish three laps on every course at every level" {
                     assert !t.bad
                     assert t.finished == 12
                     assert t.laps.len() == 36
-                    assert t.stuck < 5.0
+                    assert t.stuck < 5.0 && t.falls <= 10
                     if level == 2 { assert mean(t.laps) > 60.0 && mean(t.laps) < 90.0 }
                 }
             }

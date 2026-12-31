@@ -83,6 +83,7 @@ pub fn World.step(mut w: World, c: Course, wants: [Controls], mut out: Vec<(u8, 
         let want = if w.done[i] != 0 { Controls { item: false, ..think(c, w, i.to_u8(), 1) } } else if i < wants.len() { wants[i] } else { Controls {} }
         let mine = std.mem.take(mut w.heard)
         mine.clear()
+        let from = w.karts[i].at
         drive(c, mut w.karts[i], want, mut mine)
         for h in mine {
             // Laps after the finish don't count.
@@ -90,11 +91,12 @@ pub fn World.step(mut w: World, c: Course, wants: [Controls], mut out: Vec<(u8, 
             out.push((i.to_u8(), h))
         }
         w.heard = move mine
+        if w.karts[i].respawn > 0.0 { w.find_room(c, i) }
         w.racers[i].safe = std.f32.max(w.racers[i].safe - DT, 0.0)
-        w.free_stuck(i, want)
+        w.free_stuck(i, want, from)
         w.press(c, i, want, mut out)
     }
-    w.bump(mut out)
+    bump(c, mut w.karts, mut out)
     w.open_boxes(c, mut out)
     w.move_flying(c, mut out)
     w.rank(c)
@@ -119,9 +121,10 @@ fn World.pace(mut w: World) {
 }
 
 /// Whoever hardly moves for three seconds with the pedal down is stuck, and is put back.
-fn World.free_stuck(mut w: World, i: u64, want: Controls) {
+fn World.free_stuck(mut w: World, i: u64, want: Controls, from: math.Vec3) {
     let k = w.karts[i]
-    let slow = k.vel.x * k.vel.x + k.vel.z * k.vel.z < 25.0
+    // Where it really got to counts, not how fast it would like to go.
+    let slow = flat_gap(k.at, from) < 5.0 * DT
     if slow && want.gas.to_i32() * want.gas.to_i32() > 900 && k.spin <= 0.0 && k.respawn <= 0.0 { w.racers[i].still += DT } else { w.racers[i].still = std.f32.max(w.racers[i].still - DT * 0.5, 0.0) }
     w.racers[i].back = std.f32.max(w.racers[i].back - DT, 0.0)
     if w.racers[i].still == 0.0 { w.racers[i].tried = false }
@@ -132,6 +135,30 @@ fn World.free_stuck(mut w: World, i: u64, want: Controls) {
     if w.racers[i].still > 3.0 {
         w.racers[i].still = 0.0
         fall(mut w.karts[i])
+    }
+}
+
+/// Two that come back at the same time don't come back in the same place.
+fn World.find_room(mut w: World, c: Course, i: u64) {
+    let k = w.karts[i]
+    if !k.placed() { return }
+    let right = math.Vec3.new(std.f32.cos(k.yaw), 0.0, -std.f32.sin(k.yaw))
+    let behind = heading(k.yaw).scale(-3.2)
+    for n in 0..20 {
+        let lane = [0.0f32, 2.4, -2.4, 4.8, -4.8][n % 5]
+        let free = true
+        let me = Kart { at: k.at.add(right.scale(lane)).add(behind.scale((n / 5).to_f32())), ..k }
+        let p = c.probe(me.at)
+        if n != 0 && (!p.on || p.x.abs() > p.half - 1.6) { continue }
+        for j in 0..w.karts.len() {
+            let o = w.karts[j]
+            if j == i || o.respawn > 0.0 && !(o.placed() && j < i) || (o.at.y - me.at.y).abs() > 2.5 { continue }
+            if touch(me, o).deep > -0.1 { free = false }
+        }
+        if free {
+            w.karts[i].at = math.Vec3.new(me.at.x, std.f32.max(p.y, me.at.y), me.at.z)
+            return
+        }
     }
 }
 
@@ -169,44 +196,6 @@ fn World.ahead_of(w: World, a: u8, b: u8) -> bool {
 pub fn World.place(w: World, i: u8) -> u8 {
     for p in 0..w.order.len() { if w.order[p] == i { return (p + 1).to_u8() } }
     w.order.len().to_u8()
-}
-
-/// Karts are solid: two that touch are moved apart and give each other a push.
-fn World.bump(mut w: World, mut out: Vec<(u8, Happening)>) {
-    let room = BODY * 2.0 + 0.2
-    for i in 0..w.karts.len() {
-        for j in i + 1..w.karts.len() {
-            let a = w.karts[i]
-            let b = w.karts[j]
-            let x = b.at.x - a.at.x
-            let z = b.at.z - a.at.z
-            let far = x * x + z * z
-            if far >= room * room || (a.at.y - b.at.y).abs() > 1.6 || a.respawn > 0.0 || b.respawn > 0.0 { continue }
-            let d = std.f32.sqrt(far)
-            let nx = if d > 0.01 { x / d } else { 1.0 }
-            let nz = if d > 0.01 { z / d } else { 0.0 }
-            // A bubble makes a kart heavy.
-            let ma: f32 = if a.shield > 0.0 { 3.0 } else { 1.0 }
-            let mb: f32 = if b.shield > 0.0 { 3.0 } else { 1.0 }
-            let part = mb / (ma + mb)
-            let deep = room - d
-            w.karts[i].at.x -= nx * deep * part
-            w.karts[i].at.z -= nz * deep * part
-            w.karts[j].at.x += nx * deep * (1.0 - part)
-            w.karts[j].at.z += nz * deep * (1.0 - part)
-            let meet = (a.vel.x - b.vel.x) * nx + (a.vel.z - b.vel.z) * nz
-            if meet <= 0.0 { continue }
-            let push = std.f32.min(meet * 1.35, 14.0)
-            w.karts[i].vel.x -= nx * push * part
-            w.karts[i].vel.z -= nz * push * part
-            w.karts[j].vel.x += nx * push * (1.0 - part)
-            w.karts[j].vel.z += nz * push * (1.0 - part)
-            if meet > 3.0 {
-                out.push((i.to_u8(), .Bumped(j.to_u8())))
-                out.push((j.to_u8(), .Bumped(i.to_u8())))
-            }
-        }
-    }
 }
 
 pub fn World.snapshot(w: World, ack: u32, happened: [(u8, Happening)]) -> Snapshot {
