@@ -84,6 +84,17 @@ const lobby = async (size) => {
   }
   const level = host.locator(".tab", { hasText: it.levels[2] })
   await still(host, `${at}: another level`, () => level.click(), { near: level })
+  // Faster than the answers: every tap counts.
+  const drinking = host.getByRole("group", { name: it.howMuch }).locator(".tab", { hasText: it.levels[1] })
+  await more.evaluate((e) => e.scrollIntoView({ block: "center" }))
+  for (let i = 0; i < 3; i++) await more.click()
+  await drinking.click()
+  await wait(LATE + 700)
+  const bots = host.locator(".bots .count"), players = host.getByRole("button", { name: it.players, exact: true })
+  check(`${at}: three quick taps are three bots, and the level after them counts too`, await bots.innerText() === "3" && (await players.innerText()).trim() === "5" && await drinking.getAttribute("aria-pressed") === "true", [await bots.innerText(), await players.innerText()].join(" "))
+  for (let i = 0; i < 3; i++) await less.click()
+  await wait(LATE + 700)
+  check(`${at}: and three taps back are none`, await bots.innerText() === "0" && (await players.innerText()).trim() === "2", await bots.innerText())
   await still(host, `${at}: somebody leaves`, async () => (await guest.context().close(), await wait(300)), { pause: 900 })
   await host.context().close()
 }

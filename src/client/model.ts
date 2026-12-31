@@ -67,6 +67,7 @@ export const Model = Schema.Struct({
   snap: Schema.NullOr(Snapshot),
   lost: Schema.Boolean,
   sending: Schema.Boolean, // a move is on its way: taps wait for the answer
+  asked: Schema.NullOr(Schema.Struct({ n: Schema.Number, level: Schema.Number })), // the bots the host wants, until the room has them
   settled: Schema.Number, // the last dice throw whose animation is over
   acked: Schema.Number, // the last "Bevi" already seen
   game: GameId, // what the host is about to start

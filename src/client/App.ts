@@ -393,13 +393,25 @@ const diceChoice = (h: H, model: Model, snap: Snapshot) => {
   )
 }
 
+const botsOf = (snap: Snapshot) => {
+  const bots = snap.players.filter((p) => isBot(p))
+  return { n: bots.length, level: bots[0]?.bot ?? 1 }
+}
+const roomForBots = (snap: Snapshot) => Math.min(MAX_BOTS, MAX_PLAYERS - (snap.players.length - botsOf(snap).n))
+/** Whether the room has the bots the host asked for. */
+const cameIn = (asked: { readonly n: number; readonly level: number }, snap: Snapshot) => {
+  const { level, n } = botsOf(snap)
+  return n === Math.min(asked.n, roomForBots(snap)) && (n === 0 || level === asked.level)
+}
+/** Choices of the host that can follow each other without waiting. A move can't: pressed twice it would count twice. */
+const CHOICES: ReadonlyArray<Action["t"]> = ["level", "dice", "mood", "bots"]
+
 /** Computer players: how many, and how good they all are. */
 const botsChoice = (h: H, model: Model, snap: Snapshot) => {
   const w = words(model.lang)
-  const bots = snap.players.filter((p) => isBot(p))
-  const n = bots.length
-  const level = bots[0]?.bot ?? 1
-  const most = Math.min(MAX_BOTS, MAX_PLAYERS - (snap.players.length - n))
+  const most = roomForBots(snap)
+  // What they asked for, before the room has it: otherwise three quick taps on + would each ask for the same one.
+  const { level, n } = model.asked === null ? botsOf(snap) : { ...model.asked, n: Math.min(model.asked.n, most) }
   return h.div.class("options", "bots").attrs({ role: "group", "aria-label": w.bots }).children(
     Stepper(h, { label: w.bots, value: n, low: 0, high: most, less: w.less, more: w.more, onChange: (n) => act({ t: "bots", n, level }) }),
     // Always here, also without bots: if it came with the first one, everything below would move under the next tap.
@@ -1129,6 +1141,7 @@ const AppNoDeps = AppDef.make({
     snap: null,
     lost: false,
     sending: false,
+    asked: null,
     settled: 0,
     acked: 0,
     game: "alcolizzato" as const,
@@ -1175,6 +1188,7 @@ const AppNoDeps = AppDef.make({
             // The rules can't change once the game is on, or for someone who no longer runs the room.
             editing: (e) => (snap.game === null && snap.host === m.you ? e : null),
             sending: false,
+            asked: (a) => (a === null || snap.game !== null || snap.host !== m.you || cameIn(a, snap) ? null : a),
             settled: roll === 0 ? 0 : Math.min(m.settled, roll),
             ...(turn === m.turn ? {} : {
               turn,
@@ -1279,7 +1293,7 @@ const AppNoDeps = AppDef.make({
       const bottle = editing.mods.bottle ?? BOTTLE_RULES
       return $.combine(changeRules({ ...editing.mods, bottle: { ...bottle, cards: (bottle.cards ?? []).filter((_, k) => k !== i) } }))
     },
-    LostConnection: ($) => $.evolve({ lost: true, sending: false }),
+    LostConnection: ($) => $.evolve({ lost: true, sending: false, asked: () => null }),
     Refused: ($, { message, fatal }) => {
       const tell = message === "" ? AppDef.update(($) => $.model) : toast(say($.model.lang, message))
       if (!fatal) {
@@ -1287,12 +1301,13 @@ const AppNoDeps = AppDef.make({
         return $.combine(($) =>
           $.evolve({
             sending: false,
+            asked: () => null,
             styling: (s) => s && { ...s, look: lookOf($.model.snap, $.model.you) }
           }), tell)
       }
       if ($.props.tv && $.props.code === "") return $.run(NewTvRoom.make({}))
       return $.combine(
-        ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, code: message === "" ? $.model.code : "", settled: 0 }),
+        ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, asked: () => null, code: message === "" ? $.model.code : "", settled: 0 }),
         tell
       ).run(LeaveRoom.make({}))
     },
@@ -1335,7 +1350,9 @@ const AppNoDeps = AppDef.make({
     StartedStage: ($, { kind }) =>
       kind === "none" ? $.combine(toast(words($.model.lang).no3d)) : $.model,
     Acted: ($, { action }) =>
-      $.model.sending ? $.model : $.evolve({ sending: true, wild: null, sheet: action.t === "lobby" || action.t === "leave" ? null : $.model.sheet })
+      $.model.sending ? $.model : CHOICES.includes(action.t)
+        ? $.evolve({ asked: (old) => (action.t === "bots" ? { n: action.n, level: action.level } : old) }).run(SendAction.make({ action }))
+        : $.evolve({ sending: true, wild: null, sheet: action.t === "lobby" || action.t === "leave" ? null : $.model.sheet })
         .run(SendAction.make({ action })),
     PressedReady: ($) => $.run(SendAction.make({ action: { t: "ready" } })),
     ToggledMusic: ($, { on }) => $.evolve({ music: () => on }).run(PlayMusic.make({ on })),
@@ -1378,7 +1395,7 @@ const AppNoDeps = AppDef.make({
     PressedCopy: ($) => $.model.snap ? $.run(CopyLink.make({ url: link($.props.origin, $.model.snap) })) : $.model,
     CopiedLink: ($) => $.combine(toast(words($.model.lang).linkCopied)),
     ExpiredToast: ($, { id }) => $.evolve({ toasts: (list) => list.filter((t) => t.id !== id) }),
-    FailedSend: ($) => $.combine(($) => $.evolve({ sending: false }), toast(words($.model.lang).noNetwork))
+    FailedSend: ($) => $.combine(($) => $.evolve({ sending: false, asked: () => null }), toast(words($.model.lang).noNetwork))
   },
   subscriptions: ({ model, props }) => [
     !props.tv && Subscription.make("me", 0, () =>
