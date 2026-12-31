@@ -1,0 +1,5 @@
+Package {
+    name: "server"
+    src: "src"
+    deps: [Dep { name: "rules" }]
+}

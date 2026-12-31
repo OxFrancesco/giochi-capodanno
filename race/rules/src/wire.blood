@@ -1,0 +1,50 @@
+/// The messages between phone and server. Little-endian, one WebSocket binary frame each, first byte is the kind.
+namespace rules
+
+pub const WIRE_VERSION: u8 = 1
+
+pub struct Player { pub id: u8, pub name: str, pub look: u8, pub bot: bool, pub ready: bool, pub online: bool }
+
+@derive(Copy, Eq, Show)
+pub struct Settings { pub course: u8 = 0, pub laps: u8 = 3, pub bots: u8 = 7, pub level: u8 = 1 }
+
+@derive(Copy)
+pub struct Flying { pub id: u16, pub item: Item, pub at: math.Vec3, pub yaw: f32 }
+
+/// The race at one tick. Positions go as i16/i32 fixed point: `rules.wire` decides the rounding.
+pub struct Snapshot {
+    pub tick: u32
+    /// The last input of this phone that the server has used, so the phone can replay the ones after it.
+    pub ack: u32
+    pub karts: Vec<Kart>
+    pub flying: Vec<Flying>
+    /// Bit per item box: 1 when it is there.
+    pub boxes: u64
+    pub happened: Vec<(u8, Happening)>
+}
+
+pub enum ToServer {
+    /// `room` empty makes a new one. `token` empty for somebody new; otherwise it gives the old seat back.
+    Hello { version: u8, room: str, token: str, name: str, look: u8 }
+    Ready { ready: bool }
+    /// Host only.
+    Set { settings: Settings }
+    Start
+    Again
+    /// The last few ticks of controls, newest last, so one lost message costs nothing.
+    Drive { seq: u32, last: Vec<Controls> }
+    Ping { at: u32 }
+}
+
+pub enum ToClient {
+    Welcome { id: u8, room: str, token: str }
+    Lobby { host: u8, settings: Settings, players: Vec<Player> }
+    /// The lights. `go_tick` is when the race starts; `tick` is now.
+    Grid { settings: Settings, players: Vec<Player>, tick: u32, go_tick: u32 }
+    State { snap: Snapshot }
+    /// Milliseconds per player id, 0 for somebody who did not finish. In order of arrival.
+    Results { order: Vec<u8>, times: Vec<u32> }
+    Pong { at: u32, tick: u32 }
+    /// 1 room not found, 2 room full, 3 old version, 4 race running and no seat.
+    Refused { why: u8 }
+}

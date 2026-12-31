@@ -1,0 +1,10 @@
+/// The race itself, with no I/O: courses, driving, items, computer drivers and the messages. The server and every phone run this same code.
+Package {
+    name: "rules"
+    src: "src"
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "noise", source: .Blood, caps: [] }
+    ]
+}

@@ -1,0 +1,4 @@
+out/
+target/
+*.wasm
+test/shots/

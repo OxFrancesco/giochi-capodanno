@@ -1,0 +1,13 @@
+/// The game engine: renderer, particles, 2D and text, sound, input. It reaches the browser only through `engine.Host`.
+Package {
+    name: "engine"
+    src: "src"
+    caps: []
+    deps: [
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "noise", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["gl_*", "host_*"]
+    }
+}

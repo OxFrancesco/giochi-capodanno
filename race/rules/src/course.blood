@@ -1,0 +1,79 @@
+/// A course is a big open piece of land with a road through it. Karts drive anywhere on it, in world space.
+/// Units are metres, seconds and radians. Right-handed, +Y up. Yaw 0 looks along -Z, and grows to the left (about +Y).
+namespace rules
+
+@derive(Copy, Eq, Show)
+pub enum Surface { Road, Dirt, Grass, Sand, Snow, Ice, Boost, Ramp, Water, Void }
+
+/// One control point of the closed centre line. The line is a Catmull-Rom spline through them.
+@derive(Copy)
+pub struct Knot {
+    pub at: math.Vec3
+    /// Half of the road's width here.
+    pub half: f32 = 7.0
+    /// Lean into the turn, in radians. Positive lifts the right side.
+    pub bank: f32 = 0.0
+    pub surface: Surface = .Road
+}
+
+/// A second road that leaves the main one and comes back: a shortcut, or the other way around a hill.
+pub struct Branch { pub from_s: f32, pub to_s: f32, pub knots: Vec<Knot> }
+
+/// Something solid, for driving into. A cylinder that stands on `at`.
+@derive(Copy)
+pub struct Solid { pub at: math.Vec3, pub radius: f32, pub height: f32 }
+
+/// A strip on the road. `s` is metres along the lap, `x` metres to the right of the middle.
+@derive(Copy)
+pub struct Strip { pub s: f32, pub x: f32, pub half_wide: f32, pub long: f32 }
+
+/// What a scenery model is, for the renderer and the bake. The numbers are ids of models in the course's asset pack.
+@derive(Copy)
+pub struct Prop { pub model: u16, pub at: math.Vec3, pub yaw: f32, pub scale: f32 }
+
+/// How a course looks, shared by the live renderer and the Bloodshot bake so both light it alike. Colours are linear.
+@derive(Copy)
+pub struct Mood {
+    pub sun_dir: math.Vec3
+    pub sun: math.Vec3
+    pub ambient: math.Vec3
+    pub fog: math.Vec3
+    /// Metres until about two thirds of the light is fog.
+    pub fog_far: f32
+    pub exposure: f32 = 1.0
+}
+
+/// What a course author writes. `Course.build` turns it into something to drive on.
+pub struct Plan {
+    pub name: str
+    pub knots: Vec<Knot>
+    pub branches: Vec<Branch>
+    pub boosts: Vec<Strip>
+    pub ramps: Vec<Strip>
+    /// Rows of item boxes, metres along the lap.
+    pub boxes: Vec<f32>
+    pub props: Vec<Prop>
+    pub solids: Vec<Solid>
+    pub mood: Mood
+    pub seed: u32
+    /// Side of the square of land, centred on the origin.
+    pub size: f32
+    /// Everything below is water, or a fall when `void` is true.
+    pub sea: f32
+    pub void: bool = false
+}
+
+/// A sample of the finished centre line, evenly spaced.
+@derive(Copy)
+pub struct Spot { pub at: math.Vec3, pub ahead: math.Vec3, pub right: math.Vec3, pub up: math.Vec3, pub half: f32, pub surface: Surface }
+
+/// What is under a kart.
+@derive(Copy)
+pub struct Ground {
+    pub y: f32
+    pub normal: math.Vec3
+    pub surface: Surface
+    /// Metres along the lap of the nearest piece of road, and metres to the right of its middle.
+    pub s: f32
+    pub x: f32
+}

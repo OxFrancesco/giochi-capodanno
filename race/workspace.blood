@@ -1,0 +1,5 @@
+/// A kart race for the browser. The engine, the rules and the server are Blood.
+Workspace {
+    toolchain: "0.0.26"
+    members: ["rules", "engine", "client", "server"]
+}
