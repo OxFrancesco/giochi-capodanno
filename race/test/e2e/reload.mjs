@@ -6,7 +6,7 @@ let bad = 0
 try {
   const bunches = p => p.addInitScript(() => {
     const W = WebSocket
-    globalThis.WebSocket = class extends W { set onmessage(f) { const q = []; this.addEventListener('message', e => q.push(e)); setInterval(() => { for (const e of q.splice(0)) f(e) }, 150) } }
+    globalThis.WebSocket = class extends W { set onopen(f) { this.addEventListener('open', e => setTimeout(f, 200, e)) } set onmessage(f) { const q = []; this.addEventListener('message', e => q.push(e)); setInterval(() => { for (const e of q.splice(0)) f(e) }, 150) } }
   })
   const a = await open(b, s.url + '/?name=Fran&laps=3&bots=11&course=4&drive=1', { before: bunches })
   const x = 1280 - 16 - 210
