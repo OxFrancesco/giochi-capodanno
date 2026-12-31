@@ -47,9 +47,9 @@ pub fn skyline() -> Plan {
             // A back street between the towers.
             Branch { from_s: 1825.0, to_s: 2085.0, knots: [at(116.0, 0.0, 52.0).wide(3.6), at(140.0, 0.0, 104.0).wide(3.6), at(158.0, 0.0, 150.0).wide(3.6)] }
         ]
-        boosts: [Strip { s: 1290.0, x: 0.0, half_wide: 4.5, long: 7.0 }, Strip { s: 40.0, x: -3.0, half_wide: 1.9, long: 7.0 }, Strip { s: 285.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 540.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 905.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1150.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1555.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1760.0, x: 2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 2190.0, x: -2.0, half_wide: 1.9, long: 7.0 }]
+        boosts: [Strip { s: 1290.0, x: 0.0, half_wide: 4.5, long: 7.0 }, Strip { s: 40.0, x: -3.0, half_wide: 1.9, long: 7.0 }, Strip { s: 285.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 540.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 868.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1555.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1760.0, x: 2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 2190.0, x: -2.0, half_wide: 1.9, long: 7.0 }]
         ramps: [Strip { s: 1327.0, x: 0.0, half_wide: 5.5, long: 12.0 }, Strip { s: 1655.0, x: -3.0, half_wide: 3.0, long: 9.0 }]
-        boxes: [110.0, 410.0, 970.0, 1480.0, 1870.0, 2260.0]
+        boxes: [110.0, 410.0, 1480.0, 1870.0, 2260.0]
         props: []
         solids: []
         mood: Mood {
@@ -73,6 +73,19 @@ pub fn skyline() -> Plan {
             Lay { ax: -180.0, az: -420.0, bx: 90.0, bz: -420.0, radius: 60.0, soft: 6.0, level: -0.3, square: true }
             // The gap between the two halves of the city.
             Lay { ax: -590.0, az: -100.0, bx: 590.0, bz: -112.0, radius: 24.0, soft: 6.0, level: -70.0 }
+        ]
+        rides: [
+            // The motorway loops, and then runs upside down over the gap.
+            Ride { from_s: 884.0, to_s: 1232.0, moves: [
+                .Go(10.0), .Curl { radius: 15.0, turn: 6.2831855, side: 19.0 }, .Go(12.0), .Roll { long: 44.0, turn: 3.1415927 }, .Boxes, .Go(16.0), .Pad { x: 0.0, half_wide: 2.4 }
+                .Go(34.0), .Roll { long: 44.0, turn: 3.1415927 }
+            ] }
+        ]
+        // Kegs that somebody rolls across the street.
+        movers: [
+            Mover { kind: .Roller, s: 2215.0, x: 5.0, half: 1.2, every: 4.2, model: 222 }
+            Mover { kind: .Roller, s: 2250.0, x: 5.0, half: 1.2, every: 4.2, ahead: 0.35, model: 222 }
+            Mover { kind: .Roller, s: 2285.0, x: 5.0, half: 1.2, every: 4.2, ahead: 0.7, model: 222 }
         ]
         scatter: [
             Scatter { model: 166, how: .Over, every: 150.0, from_s: 60.0 }

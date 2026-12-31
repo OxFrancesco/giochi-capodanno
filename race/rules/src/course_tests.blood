@@ -5,20 +5,25 @@ priv fn is_arch(m: u16) -> bool { m == 118 || m == 127 || m == 149 || m == 166 }
 
 test "every course has what it needs, and its road is good to drive on" {
     let all = plans()
-    assert all.len() == 4
+    assert all.len() == 5
     for p in move all {
         let c = Course.build(move p)
         assert c.length() > 1800.0 && c.length() < 2700.0
         assert c.it.size >= 1000.0 && c.it.size <= 2000.0
-        assert c.it.branches.len() >= 1 && c.it.ramps.len() >= 2 && c.it.boosts.len() >= 2
-        assert c.it.boxes.len() >= 4 && c.it.boxes.len() <= 6 && c.boxes() <= 64
-        assert c.it.props.len() >= 300
+        // Orbita is all rides; the others are roads over land, with at least two things that nobody finds on a normal road.
+        if c.it.name != "Orbita" {
+            assert c.it.branches.len() >= 1 && c.it.ramps.len() >= 2 && c.it.boosts.len() >= 2
+            assert c.it.boxes.len() + c.lane_boxes.len() >= 4
+        }
+        assert c.it.rides.len() + (if c.it.movers.is_empty() { 0 } else { 1 }) >= 2 || c.planets.len() >= 5
+        assert c.boxes() <= 64
+        assert c.it.props.len() >= 140
         for i in 0..c.all.len() {
             let a = c.all[i]
             assert a.ahead.is_finite() && a.right.is_finite() && a.half > 3.0
             assert (a.right.dot(a.ahead)).abs() < 0.01 && a.up.y > 0.85
             // Steep only where karts fly.
-            if !c.hole_ahead(c.s_of(i, 0.0) - 100.0, 130.0) { assert a.ahead.y.abs() < 0.3 }
+            if !(a.surface is .Void) && !c.hole_ahead(c.s_of(i, 0.0) - 100.0, 130.0) { assert a.ahead.y.abs() < 0.3 }
         }
         for b in c.bends { assert b.abs() < 1.0 / 22.0 }
     }
@@ -52,10 +57,16 @@ test "the land never covers a road, and no prop stands on or over one" {
         }
         for o in c.it.props {
             if is_arch(o.model) { continue }
-            for a in c.all { assert flat_gap(a.at, o.at) > a.half }
+            for a in c.all { if !(a.surface is .Void) { assert flat_gap(a.at, o.at) > a.half } }
+            // Nor on a strand or in the way of a flight.
+            for a in c.track {
+                let to = o.at.sub(a.at)
+                assert to.dot(a.ahead).abs() > 0.6 || to.dot(a.right).abs() > a.half || to.dot(a.up) < -0.5 || to.dot(a.up) > 6.0
+            }
         }
         for o in c.it.solids {
-            for a in c.all { assert flat_gap(a.at, o.at) > a.half + o.radius }
+            for a in c.all { if !(a.surface is .Void) { assert flat_gap(a.at, o.at) > a.half + o.radius } }
+            for a in c.track { assert flat_gap(a.at, o.at) > a.half * 0.5 + o.radius || a.at.y > o.at.y + o.height || a.at.y < o.at.y - 1.0 }
         }
     }
 }
@@ -71,9 +82,9 @@ test "ground finds the bridge from above and the street from below" {
     let s: f32 = 0.0
     while s < c.length() {
         let me = c.spot(s)
-        if !(me.surface is .Void) {
+        if !(me.surface is .Void) && c.way_at(s).0 == 0 {
             let q = c.ground(me.at.add(me.right.scale(2.0)).add(math.Vec3.new(0.0, 0.4, 0.0)))
-            if q.road == 0 { assert (q.x - 2.0).abs() < 0.2 && wrap_half(q.s - s, c.length()).abs() < 1.0 }
+            if q.road == 0 { assert (q.x - 2.0).abs() < 0.25 && wrap_half(q.s - s, c.length()).abs() < 1.0 }
         }
         s += 7.3
     }

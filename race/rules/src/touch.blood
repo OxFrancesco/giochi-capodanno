@@ -176,6 +176,12 @@ priv fn may_touch(a: Kart, b: Kart) -> bool {
     x * x + z * z < 9.0
 }
 
+/// After a push from something that isn't a kart: on its road, and out of walls and trees.
+fn settle(c: Course, mut k: Kart, from: math.Vec3) {
+    let held = math.Vec3.ZERO
+    hold(c, mut k, from, mut held)
+}
+
 /// Takes a kart that was pushed back out of the wall or the tree it was pushed into, and remembers what holds it.
 priv fn hold(c: Course, mut k: Kart, from: math.Vec3, mut held: math.Vec3) {
     if k.way > 0 { return hold_on_way(c, mut k, mut held) }

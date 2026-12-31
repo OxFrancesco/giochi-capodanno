@@ -37,7 +37,7 @@ pub fn glacier() -> Plan {
             // Over the thin ice on the far side of the lake, then through deep snow.
             Branch { from_s: 495.0, to_s: 845.0, knots: [at(-122.0, 17.0, 4.0).wide(4.0).on(.Ice), at(-72.0, 17.5, -58.0).wide(4.0).on(.Ice), at(-34.0, 20.0, -112.0).wide(4.0).on(.Snow)] }
         ]
-        boosts: [Strip { s: 60.0, x: -2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 335.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 640.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 900.0, x: -2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1400.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1600.0, x: 2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2130.0, x: -2.0, half_wide: 1.9, long: 7.0 }]
+        boosts: [Strip { s: 60.0, x: -2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 335.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 590.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 850.0, x: -2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1400.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1600.0, x: 2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2070.0, x: -2.0, half_wide: 1.9, long: 7.0 }]
         ramps: [Strip { s: 535.0, x: 0.0, half_wide: 4.0, long: 9.0 }, Strip { s: 2290.0, x: -3.0, half_wide: 3.0, long: 9.0 }]
         boxes: [150.0, 440.0, 1000.0, 1500.0, 1950.0, 2360.0]
         props: []
@@ -62,12 +62,28 @@ pub fn glacier() -> Plan {
             Lay { ax: -60.0, az: -470.0, bx: 0.0, bz: -230.0, radius: 14.0, soft: 26.0, level: 6.0 }
         ]
         patches: [Patch { x: -43.0, z: 16.0, radius: 108.0, surface: .Ice }]
+        rides: [
+            // Off the lake, around a planet of ice above it, and back to the climb.
+            Ride { from_s: 612.0, to_s: 800.0, moves: [
+                .Wide(6.5)
+                .Fly { long: 58.0, up: 40.0, side: -8.0, turn: 1.25, dip: 0.0, roll: 0.0, high: 6.0 }, .Around { radius: 14.0, turn: 6.2831855, side: 16.0, model: 207 }
+                .Land { high: 4.0 }
+            ] }
+            // Through a wave that froze as it broke.
+            Ride { from_s: 2092.0, to_s: 2275.0, moves: [.Go(8.0), .Barrel { radius: 11.0, long: 96.0, turn: 6.2831855 }, .Go(6.0)] }
+        ]
+        // Snowballs that come down the climb.
+        movers: [
+            Mover { kind: .Roller, s: 890.0, x: -3.2, half: 1.5, long: 280.0, every: 13.0, model: 221 }
+            Mover { kind: .Roller, s: 890.0, x: 3.4, half: 1.3, long: 280.0, every: 13.0, ahead: 0.35, model: 221 }
+            Mover { kind: .Roller, s: 890.0, x: 0.3, half: 1.4, long: 280.0, every: 13.0, ahead: 0.7, model: 221 }
+        ]
         scatter: [
             Scatter { model: 148, how: .Rows, every: 24.0, near: 0.5, far: 0.7, wide: 0.3, low: -100.0 }
             Scatter { model: 145, every: 25.0, near: 4.0, chance: 0.6, small: 0.9, large: 1.2, wide: 12.0, solid: 5.0, tall: 9.0, high: 22.0, steep: 0.35, x: 0.0, z: 320.0, radius: 190.0 }
             Scatter { model: 146, how: .Rows, every: 60.0, near: 1.5, far: 5.0, chance: 0.5, small: 0.8, large: 1.5, wide: 1.6, solid: 0.7, tall: 2.4 }
             Scatter { model: 143, every: 24.0, near: 2.0, chance: 0.4, small: 0.5, large: 1.4, wide: 3.0, solid: 1.2, tall: 9.0, x: -43.0, z: 16.0, radius: 126.0, steep: 1.0 }
-            Scatter { model: 143, how: .Rows, every: 19.0, near: 2.0, far: 6.0, chance: 0.6, small: 0.7, large: 1.7, wide: 3.0, solid: 1.2, tall: 9.0, steep: 3.0, from_s: 1660.0, to_s: 2100.0 }
+            Scatter { model: 143, how: .Rows, every: 19.0, near: 2.0, far: 6.0, chance: 0.6, small: 0.7, large: 1.7, wide: 3.0, solid: 1.2, tall: 9.0, steep: 3.0, from_s: 1660.0, to_s: 2080.0 }
             Scatter { model: 149, how: .Over, every: 62.0, from_s: 1700.0, to_s: 2090.0 }
             Scatter { model: 144, every: 52.0, near: 3.0, chance: 0.45, small: 0.6, large: 1.2, wide: 9.0, solid: 3.8, tall: 6.0, steep: 0.8 }
             Scatter { model: 140, every: 15.0, near: 2.5, far: 34.0, chance: 0.5, small: 0.6, large: 1.4, wide: 3.0, solid: 0.7, tall: 10.0, high: 75.0, steep: 1.0 }

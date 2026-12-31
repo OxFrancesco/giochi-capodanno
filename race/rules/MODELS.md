@@ -59,7 +59,8 @@ after building (the list from `plans()` only has the few placed by hand).
 ## Second round
 
 Planets are placed by `Course.planets`: `at`, `radius`, and `up`, the axis across the road, which is the model's +Y. Make them with a radius of exactly 10 m
-and the origin in the middle; they are scaled by radius / 10. The road is a flat belt around the equator, 0.35 m above it, so keep the equator smooth
+and the origin in the middle; they are scaled by radius / 10. `Planet.ahead` is the model's -Z: it points to where the road first touches the planet,
+for the melon to the middle of its open belt, and for the pomegranate to the middle of the cut. The road is a flat belt around the equator, 0.35 m above it, so keep the equator smooth
 (6 m to each side) and put the interesting things towards the poles.
 
 | id | name | size | look | where |
@@ -67,7 +68,7 @@ and the origin in the middle; they are scaled by radius / 10. The road is a flat
 | 200 | orange planet | radius 10 | a peeled-looking orange, dimpled skin, one leaf and a tiny tree at a pole | Orbita |
 | 201 | plum planet | radius 10 | deep violet plum with frost, craters. Rings are road, not part of the model | Orbita |
 | 202 | hollow melon | inside radius 10, wall 0.8 | a hollow shell, dark green stripes outside, red with glowing seeds inside. Open belt 3 m wide on one side, where karts fly in and out | Orbita |
-| 203 | split pomegranate | radius 10 | cut in two halves along the plane through the axis, 5 m apart, ruby seeds glowing in the cut faces | Orbita |
+| 203 | split pomegranate | radius 10 | cut in two halves by a gap 5 m wide. The gap holds the +Y axis and the -Z direction, so the halves are at -X and +X. Karts fly through it from -Z to +Z. Ruby seeds glow in the cut faces | Orbita |
 | 204 | lemon planet | radius 10 | lemon with small hills like zest, a paper umbrella at each pole | Orbita |
 | 205 | the whirl | radius 10 | a dark drain in space: black middle of radius 2, a flat swirl of coffee and cream around it, glowing rim | Orbita |
 | 206 | lava rock | radius 10 | black rock floating in the air, glowing cracks, drips | Volcano |

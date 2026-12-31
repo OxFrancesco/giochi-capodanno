@@ -18,6 +18,11 @@ pub enum Move {
     Around { radius: f32, turn: f32, side: f32, model: u16 }
     /// Around the inside of a hollow one.
     Inside { radius: f32, turn: f32, side: f32, model: u16 }
+    /// A bend with a planet in its middle, `size` in radius. It draws karts towards it, `pull` metres a second.
+    Orbit { radius: f32, turn: f32, lean: f32, climb: f32, size: f32, pull: f32, model: u16 }
+    /// Over half of a planet that is cut in two, down through the cut, and on around the other side. `before` and `after` are how far around,
+    /// and `side` how far to the right the second part ends, so that it doesn't meet the first.
+    Through { radius: f32, before: f32, after: f32, side: f32, model: u16 }
     /// Fired through space, to a place `long` ahead, `up` above and `side` to the right. There the road goes on, turned by `turn` to the left,
     /// by `dip` nose up and by `roll` to the right. The path rises `high` above the straight way.
     Fly { long: f32, up: f32, side: f32, turn: f32, dip: f32, roll: f32, high: f32 }
@@ -35,9 +40,10 @@ pub enum Move {
 /// Takes the main road's place from `from_s` to `to_s`. If the last move isn't `.Land`, the road curves back to the main one by itself.
 pub struct Ride { pub from_s: f32, pub to_s: f32, pub moves: Vec<Move>, pub wall: Wall = .Both }
 
-/// A round thing a ride goes around or through. `up` is the axis across the road. Models from 200 are made for a radius of 10 metres.
+/// A round thing a ride goes around or through. `up` is the axis across the road, and `ahead` points from its middle to where the road first
+/// touches it, or to the middle of the cut. Models from 200 are made for a radius of 10 metres, with `ahead` along -Z.
 @derive(Copy)
-pub struct Planet { pub at: math.Vec3, pub radius: f32, pub model: u16, pub up: math.Vec3 }
+pub struct Planet { pub at: math.Vec3, pub radius: f32, pub model: u16, pub up: math.Vec3, pub ahead: math.Vec3 }
 
 /// One piece of a ride: a strand to drive on, or a flight. `Kart.way` is its number plus 1.
 @derive(Copy)
@@ -83,6 +89,8 @@ struct Walker {
     boxes: Vec<f32> = []
     far: f32 = 0.0
 }
+/// How wide the road is where the walker stands.
+fn Walker.last_half(w: Walker) -> f32 { if w.line.is_empty() { w.half } else { w.line[w.line.len() - 1].half } }
 fn Walker.mark(mut w: Walker, at: math.Vec3, up: math.Vec3) {
     if !w.line.is_empty() { w.far += at.distance(w.line[w.line.len() - 1].at) }
     w.line.push(Spot { at, ahead: w.now.ahead, right: math.Vec3.X, up, half: w.half, surface: w.surface, bridge: true, wall: w.wall })
@@ -114,16 +122,32 @@ fn Course.lay_rides(mut c: Course) {
             match m {
                 .Fly { long, up, side, turn, dip, roll, high } => {
                     let s = w.now
+                    let from_half = w.last_half()
                     let to = Frame { at: s.at.add(s.ahead.scale(long)).add(s.up.scale(up)).add(s.right().scale(side)), ..s }.turn(turn).pitch(dip).roll(roll)
                     c.finish_lane(mut w)
-                    c.fly(s, to, w.half, w.half, high)
+                    c.fly(s, to, from_half, w.half, high, 1.0 / 3.0, dip, roll)
                     w.now = to
                     w.mark(to.at, to.up)
                 }
-                .Land(high) => {
+                .Through { radius, before, after, side, model } => {
+                    let axis = w.now.right()
+                    w.curl(radius, -before, 0.0)
                     let s = w.now
                     c.finish_lane(mut w)
-                    c.fly(s, end, w.half, z.half, high)
+                    // As far into the cut as the path swings out, so that it stays between the two halves.
+                    let to = Frame { at: s.at.sub(s.up.scale(radius * 2.0)), ..s }.pitch(-TURN * 0.5)
+                    let middle = s.at.sub(s.up.scale(radius)).add(s.ahead.scale(radius * 0.25))
+                    c.planets.push(Planet { at: middle, radius, model, up: axis, ahead: s.up })
+                    c.fly(s, to, w.half, w.half, 0.0, 1.0 / 3.0, -TURN * 0.5, 0.0)
+                    w.now = to
+                    w.mark(to.at, to.up)
+                    w.curl(radius, -after, side)
+                }
+                .Land(high) => {
+                    let s = w.now
+                    let from_half = w.last_half()
+                    c.finish_lane(mut w)
+                    c.fly(s, end, from_half, z.half, high, 1.0 / 3.0, 0.0, 0.0)
                     landed = true
                 }
                 _ => c.walk_move(mut w, m)
@@ -163,29 +187,23 @@ fn Course.walk_move(mut c: Course, mut w: Walker, m: Move) {
         .Curl { radius, turn, side } => w.curl(radius, turn, side)
         .Around { radius, turn, side, model } => {
             let axis = w.now.right()
-            c.planets.push(Planet { at: w.now.at.sub(w.now.up.scale(radius)).add(axis.scale(side * 0.5)), radius: radius - 0.35, model, up: axis })
+            c.planets.push(Planet { at: w.now.at.sub(w.now.up.scale(radius)).add(axis.scale(side * 0.5)), radius: radius - 0.35, model, up: axis, ahead: w.now.up })
             w.curl(radius, -turn, side)
         }
         .Inside { radius, turn, side, model } => {
             let axis = w.now.right()
             // The shell is outside of the road's edges.
             let shell = std.f32.sqrt(radius * radius + w.half * w.half) + 0.6
-            c.planets.push(Planet { at: w.now.at.add(w.now.up.scale(radius)).add(axis.scale(side * 0.5)), radius: shell, model, up: axis })
+            c.planets.push(Planet { at: w.now.at.add(w.now.up.scale(radius)).add(axis.scale(side * 0.5)), radius: shell, model, up: axis, ahead: w.now.up.neg() })
             w.curl(radius, turn, side)
         }
-        .Bend { radius, turn, lean, climb } => {
-            let n = parts(radius * turn.abs())
-            let by = turn / n.to_f32()
-            let up = w.now.up
-            for i in 0..n {
-                let t = (i + 1).to_f32() / n.to_f32()
-                let f = w.now.turn(by * 0.5)
-                f = f.walk(f.ahead.scale(2.0 * radius * std.f32.sin(by.abs() * 0.5))).walk(up.scale(climb * (ease(t) - ease(i.to_f32() / n.to_f32()))))
-                w.now = f.turn(by * 0.5)
-                // Into the bend, growing and fading at its ends.
-                let much = ease(std.f32.min(t, 1.0 - t) * 4.0) * lean * (if turn > 0.0 { -1.0f32 } else { 1.0 })
-                w.mark(w.now.at, w.now.roll(much).up)
-            }
+        .Bend { radius, turn, lean, climb } => w.bend(radius, turn, lean, climb)
+        .Orbit { radius, turn, lean, climb, size, pull, model } => {
+            let to = w.now.right().scale(if turn > 0.0 { -1.0 } else { 1.0 })
+            let middle = w.now.at.add(to.scale(radius)).add(w.now.up.scale(climb * 0.5))
+            c.planets.push(Planet { at: middle, radius: size, model, up: w.now.up, ahead: to.neg() })
+            if pull > 0.0 { c.it.fields.push(Field { kind: .Well, at: middle, radius: radius + w.half + 6.0, power: pull }) }
+            w.bend(radius, turn, lean, climb)
         }
         .Roll { long, turn } => {
             let n = parts(long)
@@ -230,6 +248,21 @@ fn Walker.curl(mut w: Walker, radius: f32, turn: f32, side: f32) {
     }
 }
 
+fn Walker.bend(mut w: Walker, radius: f32, turn: f32, lean: f32, climb: f32) {
+    let n = parts(radius * turn.abs())
+    let by = turn / n.to_f32()
+    let up = w.now.up
+    for i in 0..n {
+        let t = (i + 1).to_f32() / n.to_f32()
+        let f = w.now.turn(by * 0.5)
+        f = f.walk(f.ahead.scale(2.0 * radius * std.f32.sin(by.abs() * 0.5))).walk(up.scale(climb * (ease(t) - ease(i.to_f32() / n.to_f32()))))
+        w.now = f.turn(by * 0.5)
+        // Into the bend, growing and fading at its ends.
+        let much = ease(std.f32.min(t, 1.0 - t) * 4.0) * lean * (if turn > 0.0 { -1.0f32 } else { 1.0 })
+        w.mark(w.now.at, w.now.roll(much).up)
+    }
+}
+
 /// Curves over to where the main road goes on.
 fn Walker.home(mut w: Walker, to: Frame, half: f32) {
     let a = w.now
@@ -240,20 +273,19 @@ fn Walker.home(mut w: Walker, to: Frame, half: f32) {
     for i in 0..n {
         let t = (i + 1).to_f32() / n.to_f32()
         w.half = mix(from_half, half, ease(t))
-        w.mark(hermite(a, to, far, t), a.up.lerp(to.up, ease(t)).normalize_or_zero())
+        w.mark(hermite(a, to, far / 3.0, t), a.up.lerp(to.up, ease(t)).normalize_or_zero())
     }
     w.now = to
 }
-priv fn hermite(a: Frame, b: Frame, pull: f32, t: f32) -> math.Vec3 {
+priv fn hermite(a: Frame, b: Frame, k: f32, t: f32) -> math.Vec3 {
     let u = 1.0 - t
-    let k = pull / 3.0
     let p1 = a.at.add(a.ahead.scale(k))
     let p2 = b.at.sub(b.ahead.scale(k))
     a.at.scale(u * u * u).add(p1.scale(3.0 * u * u * t)).add(p2.scale(3.0 * u * t * t)).add(b.at.scale(t * t * t))
 }
 
 /// The path of a launch.
-fn Course.fly(mut c: Course, a: Frame, b: Frame, from_half: f32, to_half: f32, high: f32) {
+fn Course.fly(mut c: Course, a: Frame, b: Frame, from_half: f32, to_half: f32, high: f32, pull: f32, dip: f32, roll: f32) {
     let far = a.at.distance(b.at)
     let n = parts(far)
     let line: Vec<Spot> = []
@@ -261,8 +293,8 @@ fn Course.fly(mut c: Course, a: Frame, b: Frame, from_half: f32, to_half: f32, h
     for i in 0..n + 1 {
         let t = i.to_f32() / n.to_f32()
         line.push(Spot {
-            at: hermite(a, b, far, t).add(up.scale(high * 4.0 * t * (1.0 - t))), ahead: a.ahead, right: math.Vec3.X
-            up: a.up.lerp(b.up, ease(t)).normalize_or_zero(), half: mix(from_half, to_half, t), surface: .Void, bridge: true, wall: .None
+            at: hermite(a, b, far * pull, t).add(up.scale(high * 4.0 * t * (1.0 - t))), ahead: a.ahead, right: math.Vec3.X
+            up: a.pitch(dip * ease(t)).roll(roll * ease(t)).up.lerp(b.up, ease(t)).normalize_or_zero(), half: mix(from_half, to_half, t), surface: .Void, bridge: true, wall: .None
         })
     }
     c.add_lane(line, true, a.ahead, b.ahead)

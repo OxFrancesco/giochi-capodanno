@@ -126,7 +126,7 @@ which nobody draws. Everything that asks by metres along the lap (`Course.spot`,
     pub fn Course.ways(c) -> u64;  Course.way_spots(c, way) -> [Spot]        // way from 1; a metre apart; Spot.up may point anywhere
     pub fn Course.is_flight(c, way) -> bool                                  // no road to draw: the launcher at its first spot, a dotted path at most
     pub fn Course.way_boosts(c) -> [(u8, Strip)]                             // `s` in metres along the way
-    pub fn Course.planets(c) -> [Planet { at, radius, model, up }]           // models 200 and up, made for a radius of 10 m; `up` is the axis across the road
+    pub fn Course.planets(c) -> [Planet { at, radius, model, up, ahead }]    // models 200 and up, made for a radius of 10 m; `up` is +Y, the axis across the road; `ahead` is -Z
     pub fn Kart.stand(k, c) -> (Vec3 ahead, Vec3 up);  Flying.stand(f, c)    // for bodies, camera, particles and sound, on land too
     pub fn Course.way_at(c, s) -> (u8, f32);  on_way(c, way, u) -> Spot;  lap_at(c, way, u) -> f32;  further(c, s, metres) -> f32
 

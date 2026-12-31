@@ -33,6 +33,7 @@ pub fn think(c: Course, w: World, i: u8, level: u8) -> Controls {
     // ---------- where to go ----------
     let look = 7.0 + v * 0.36
     let there = k.s + look
+    let wait = false
     let road = c.choose_road(k, look, { r => chance_of(dice, who, lap, 900 + r.to_i32()) < SHORTCUTS[l] })
     let to = if road > 0 { c.on_branch(road, there) } else {
         let half = c.spot(there).half
@@ -45,6 +46,11 @@ pub fn think(c: Course, w: World, i: u8, level: u8) -> Controls {
         let g = c.ground(k.at)
         let over = g.x.abs() - (half - 2.2)
         if over > 0.0 && g.road == 0 { x -= limit(over * 2.0, 0.0, half) * (if g.x > 0.0 { 1.0f32 } else { -1.0 }) }
+        if !c.it.movers.is_empty() && (chance_of(dice, who, piece, 6) < WATCHES[l] + 0.1 || c.tiled(k.s + 12.0) || c.tiled(k.s)) {
+            let d = c.dodge(k.s, v, 1.0, w.tick, x, g.x, half)
+            x = d.0
+            wait = d.1
+        }
         x = limit(x, 1.9 - half, half - 1.9)
         let spot = c.spot(there)
         spot.at.add(spot.right.scale(x))
@@ -67,6 +73,7 @@ pub fn think(c: Course, w: World, i: u8, level: u8) -> Controls {
     let can = std.f32.max(most_turn(v), 0.4) * (if k.drift_side != 0 { 1.35 } else { 1.0 }) / std.f32.max(sharp, 0.001)
     if road == 0 && v > can * 0.94 + 1.0 { gas = if v > can + 7.0 { -0.5 } else { 0.0 } }
     if off.abs() > 1.2 && v > 12.0 { gas = 0.0 }
+    if wait && v > 12.0 { gas = -0.6 }
     // Far in front of everyone they take it easy.
     if w.order.len() > 1 && w.order[0] == i && w.racers[me].far - w.racers[w.order[1].to_u64()].far > 70.0 { gas *= 0.96 }
     if w.racers[me].back > 0.0 {
@@ -94,13 +101,13 @@ priv fn steer_for(k: Kart, v: f32, aim: f32, go: f32, far: f32, near_bend: f32, 
         // Bends to the left are positive, and a drift to the left is -1. The widest a drift can go is still a bend: when even that is too
         // tight, it lets go.
         let charged = charge_level(k.drift_charge)
-        let holds = !k.grounded || steer * side > (if charged > 0 { 0.32 } else { 0.16 }) && (-bend * side > 0.004 || -near_bend * side > 0.012)
+        let holds = !k.grounded || steer * side > (if charged > 0 && -bend * side < 0.008 { 0.26 } else { 0.1 }) && (-bend * side > 0.003 || -near_bend * side > 0.010)
         if !(holds && charged < 3 && off.abs() < 0.9) { return Wheel { steer, drift: false, off } }
         let tight = side * limit((steer * side - 0.86) / (if steer * side > 0.86 { 0.62 } else { 0.66 }), -1.0, 1.0)
         return Wheel { steer: tight, drift: true, off }
     }
     let into = steer * (if bend > 0.0 { -1.0f32 } else { 1.0 })
-    let drift = k.grounded && v > 17.0 && bend.abs() > 0.013 && near_bend * bend > 0.0 && starts && into > 0.25
+    let drift = k.grounded && v > 17.0 && bend.abs() > 0.0095 && near_bend * bend > 0.0 && starts && into > 0.17
     Wheel { steer, drift, off }
 }
 
@@ -130,6 +137,12 @@ priv fn think_on_way(c: Course, w: World, me: u64, l: u64) -> Controls {
     x = w.make_room(me, x)
     if greedy && k.item is .None { x = c.want_box(w, k, u, x) }
     x = w.avoid_on_way(c, me, h.u, x, to.half, chance_of(dice, who, piece, 3) < WATCHES[l])
+    let wait = false
+    if !c.it.movers.is_empty() && chance_of(dice, who, piece, 6) < WATCHES[l] + 0.1 {
+        let d = c.dodge(k.s, v, lane.long / lane.span, w.tick, x, h.x, to.half)
+        x = d.0
+        wait = d.1
+    }
     let over = h.x.abs() - (to.half - 2.2)
     if over > 0.0 { x -= limit(over * 2.0, 0.0, to.half) * (if h.x > 0.0 { 1.0f32 } else { -1.0 }) }
     x = limit(x, 2.2 - to.half, to.half - 2.2)
@@ -141,7 +154,7 @@ priv fn think_on_way(c: Course, w: World, me: u64, l: u64) -> Controls {
     let bend = (near_bend + c.way_bend(k.way, h.u + 14.0) + c.way_bend(k.way, h.u + 24.0)) / 3.0
     let wheel = steer_for(k, v, yaw_of(aim), yaw_of(go_to), far, near_bend, bend, h.u + 12.0 < lane.long, chance_of(dice, who, piece, 4) < DRIFTS[l])
     let item = !w.racers[me].held && w.should_use(c, me, l, dice, bend)
-    Controls { steer: (wheel.steer * 127.0).to_i8(), gas, drift: wheel.drift, item, back: k.item is .Cork && w.place(me.to_u8()) == 1 }
+    Controls { steer: (wheel.steer * 127.0).to_i8(), gas: if wait && v > 12.0 { -70 } else { gas }, drift: wheel.drift, item, back: k.item is .Cork && w.place(me.to_u8()) == 1 }
 }
 fn Course.way_bend(c: Course, way: u8, u: f32) -> f32 {
     let l = c.lanes[way.to_u64() - 1]

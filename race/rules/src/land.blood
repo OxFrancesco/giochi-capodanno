@@ -78,7 +78,30 @@ fn Course.raise_land(mut c: Course) {
     for v in 0..n * n {
         if weights[v] > 0.0 { c.heights[v] = mix(c.heights[v], sums[v] / weights[v], most[v]) }
     }
+    c.carve_land()
     c.press_land()
+}
+
+/// Strands and flights cut their way through whatever is in it.
+fn Course.carve_land(mut c: Course) {
+    let side = c.it.size * 0.5
+    let k: u64 = 0
+    while k < c.track.len() {
+        let me = c.track[k]
+        k += 3
+        let low = me.at.y - me.right.y.abs() * me.half - 0.8
+        let box = c.points_near(me.at, me.half + 34.0)
+        for j in box.2..box.3 + 1 {
+            for i in box.0..box.1 + 1 {
+                let dx = i.to_f32() * c.land_step - side - me.at.x
+                let dz = j.to_f32() * c.land_step - side - me.at.z
+                let d = std.f32.sqrt(dx * dx + dz * dz) - me.half
+                let v = j * c.land_n + i
+                if d < c.clear[v] { c.clear[v] = d }
+                c.heights[v] = std.f32.min(c.heights[v], low + std.f32.max(d - 4.0, 0.0) * 1.1)
+            }
+        }
+    }
 }
 
 /// The points of the land's grid around a place: from x, to x, from z, to z.

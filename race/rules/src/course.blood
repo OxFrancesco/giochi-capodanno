@@ -77,6 +77,8 @@ pub enum Spread {
     Field
     /// Along the main road, one every `every` metres on each side, facing the road.
     Rows
+    /// Anywhere in the air of the whole square, `every` times, between `low` and `high`, off the roads and strands by `near` and at most `far`.
+    Space
     /// Over the road, such as an arch. Scaled so that its legs stand outside: at scale 1 the opening is 20 m wide.
     Over
 }

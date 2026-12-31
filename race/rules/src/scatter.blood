@@ -26,6 +26,7 @@ fn Course.place_props(mut c: Course) {
             .Field => c.place_field(rule, field, r.to_i32())
             .Rows => c.place_rows(rule, field, r.to_i32())
             .Over => c.place_over(rule)
+            .Space => c.place_space(rule, field, r.to_i32())
         }
     }
 }
@@ -84,11 +85,36 @@ fn Course.place_rows(mut c: Course, r: Scatter, n: noise.Noise, id: i32) {
 }
 /// Is there another road close to a thing on a bridge, above, below or beside it?
 fn Course.near_other(c: Course, me: Spot, at: math.Vec3, half: f32) -> bool {
+    for o in c.track { if flat_gap(o.at, at) < o.half + half + 0.3 { return true } }
     for o in c.all {
         if flat_gap(o.at, me.at) > 60.0 { continue }
         if flat_gap(o.at, at) < o.half + half { return true }
     }
     false
+}
+
+/// Floating things, seen from the road and never in the way.
+fn Course.place_space(mut c: Course, r: Scatter, n: noise.Noise, id: i32) {
+    for i in 0..r.every.to_i32() {
+        if c.it.props.len() >= MAX_PROPS { return }
+        // Beside some sample of a strand or a flight, in any direction.
+        let k = (chance_of(n, i, 0, id * 8) * (c.track.len() - 1).to_f32()).to_u64()
+        let me = c.track[k]
+        let to = math.Vec3.new(chance_of(n, i, 1, id * 8) - 0.5, (chance_of(n, i, 2, id * 8) - 0.5) * 0.7, chance_of(n, i, 3, id * 8) - 0.5).normalize_or_zero()
+        let scale = mix(r.small, r.large, chance_of(n, i, 4, id * 8))
+        let room = r.near + r.wide * 0.5 * scale
+        let at = me.at.add(to.scale(room + me.half + (r.far - r.near) * chance_of(n, i, 5, id * 8)))
+        let free = at.y > r.low && at.y < r.high
+        let j: u64 = 0
+        while free && j < c.track.len() {
+            let o = c.track[j]
+            if o.at.distance_sq(at) < (room + o.half) * (room + o.half) { free = false }
+            j += 4
+        }
+        for o in c.all { if free && !(o.surface is .Void) && o.at.distance_sq(at) < (room + o.half) * (room + o.half) { free = false } }
+        for p in c.planets { if p.at.distance(at) < p.radius + room { free = false } }
+        if free { c.it.props.push(Prop { model: r.model, at, yaw: chance_of(n, i, 6, id * 8) * TURN, scale }) }
+    }
 }
 
 /// Arches over the road.

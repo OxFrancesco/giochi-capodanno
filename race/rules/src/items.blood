@@ -246,6 +246,8 @@ priv fn roll_on_way(c: Course, mut a: Flying, mut f: Flight) -> bool {
     let h = c.locate(a.way, a.at.add(f.vel.scale(DT)), c.along(a.way, f.s) + f.vel.dot(c.on_way(a.way, c.along(a.way, f.s)).ahead) * DT)
     let flat = Flat.of(h.spot)
     let v = flat.into(f.vel)
+    // It slowly straightens out along the strand, or no cork would get around a loop.
+    v.x *= 0.975
     let x = h.x
     if x.abs() > h.spot.half - 0.5 {
         if !has_wall(h.spot, x > 0.0) { return false }

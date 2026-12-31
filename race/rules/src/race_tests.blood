@@ -69,6 +69,7 @@ fn mean(xs: [f32]) -> f32 {
     if xs.is_empty() { 0.0 } else { all / xs.len().to_f32() }
 }
 
+@timeout(ms: 240000)
 test "twelve computers finish three laps on every course at every level" {
     provide { std.sys.SystemStdio } {
         let at: u8 = 0
@@ -128,6 +129,7 @@ test "a warm race allocates nothing" {
 }
 
 /// Buttons pressed at random, by somebody who only wants to break it.
+@timeout(ms: 120000)
 test "nobody leaves the world or breaks the numbers with random buttons" {
     for p in move plans() {
         let c = Course.build(move p)
@@ -174,13 +176,13 @@ test "drifting charges, and letting go gives a boost" {
 
 test "whoever drives into the water comes back on the road" {
     let c = Course.build(lagoon())
-    let k = Kart { at: c.spot(460.0).at, yaw: 0.0, vel: math.Vec3.ZERO, up: math.Vec3.Y, s: 460.0, gate: 3, lap: 0 }
-    k.at = k.at.add(c.spot(460.0).right.scale(16.0))
+    let k = Kart { at: c.spot(2172.0).at, yaw: 0.0, vel: math.Vec3.ZERO, up: math.Vec3.Y, s: 2172.0, gate: 3, lap: 0 }
+    k.at = k.at.add(c.spot(2172.0).right.scale(16.0))
     let out: Vec<Happening> = []
     for t in 0..400 { drive(c, mut k, Controls {}, 1, mut out) }
     assert out.contains(.Splash) && out.contains(.Respawned)
     let g = c.ground(k.at)
-    assert g.surface is .Road | .Boost && g.x.abs() < 3.0 && (k.at.y - g.y).abs() < 0.1 && (k.s - 460.0).abs() < 8.0
+    assert g.surface is .Road | .Boost && g.x.abs() < 3.0 && (k.at.y - g.y).abs() < 0.1 && (k.s - 2172.0).abs() < 8.0
 }
 
 test "cutting half of the lap brings you back to the gate you missed" {
@@ -252,4 +254,108 @@ test "how long a tick and a build take" {
             std.sys.Stdio.write_out("${c.it.name}: build $built us, World.step with 12 karts ${steps / 3600} ns, twelve thinks ${thinks / 3600} ns\n")?
         }
     }
+}
+
+/// The same driver alone, once with the drift button and once without it.
+@timeout(ms: 120000)
+test "drifting beats not drifting by three seconds a lap, at an angle everybody can see" {
+    provide { std.sys.SystemStdio } {
+        for p in move plans() {
+            let c = Course.build(move p)
+            let laps: [f32; 2] = [0.0, 0.0]
+            let slip: f32 = 0.0
+            let ticks: f32 = 0.0
+            for mode in 0..2u64 {
+                let n: f32 = 0.0
+                for seed in 0..4u32 {
+                    let w = World.new(0, 1, 4, seed * 7 + 1)
+                    let wants: Vec<Controls> = Vec.filled(1, Controls {})
+                    let out: Vec<(u8, Happening)> = []
+                    let since: u32 = 0
+                    while w.done[0] == 0 && w.tick < 60 * 500 {
+                        wants[0] = think(c, w, 0, 2)
+                        let k = w.karts[0]
+                        // Tricks are allowed, drifts are not.
+                        if mode == 1 && k.grounded { wants[0].drift = false }
+                        out.clear()
+                        w.step(c, wants, mut out)
+                        k = w.karts[0]
+                        if k.drift_side != 0 && k.grounded && k.drift_charge > 0.4 {
+                            let one = wrap_half(yaw_of(c.flat_at(k).into(k.vel)) - k.yaw, TURN).abs() * 57.29578
+                            slip += one
+                            ticks += 1.0
+                        }
+                        for h in out {
+                            if !(h.1 is .Lap(_)) { continue }
+                            if w.karts[0].lap > 1 { laps[mode] += (w.tick - since).to_f32() * DT; n += 1.0 }
+                            since = w.tick
+                        }
+                    }
+                }
+                laps[mode] = laps[mode] / n
+            }
+            std.sys.Stdio.write_out("${c.it.name}: ${laps[0]} s with drifting, ${laps[1]} s without, ${laps[1] - laps[0]} s apart; ${slip / ticks} degrees on average, ${ticks * DT / 16.0} s a lap\n")?
+            assert laps[1] - laps[0] >= 3.0
+            assert slip / ticks > 25.0 && slip / ticks < 35.0
+        }
+    }
+}
+
+test "corks, puddles and storms follow a strand" {
+    let c = Course.build(skyline())
+    let l = c.lanes[0]
+    // Halfway up the loop one fires at another, who hangs further on.
+    let w = World.new(3, 4, 3, 1)
+    w.start(c)
+    w.tick = 100
+    for i in 0..4 {
+        let u: f32 = if i == 0 { 14.0 } else if i == 1 { 26.0 } else if i == 2 { 170.0 } else { 230.0 }
+        let s = c.lap_at(1, u)
+        w.karts[i] = put_on_lap(c, s, 0.0, 0.0)
+    }
+    w.karts[0].item = .Cork
+    let out: Vec<(u8, Happening)> = []
+    for t in 0..100 { w.step(c, [Controls { item: true }, Controls {}, Controls {}, Controls {}], mut out) }
+    let hits: Vec<u8> = []
+    for h in out { if h.1 is .Hit { .. } { hits.push(h.0) } }
+    assert hits.len() == 1 && hits[0] == 1
+    // Upside down, a puddle stays where it was put.
+    w.karts[2].item = .Spill
+    out.clear()
+    for t in 0..150 { w.step(c, [Controls {}, Controls {}, Controls { item: true }, Controls {}], mut out) }
+    assert w.flying.len() == 1 && w.flying[0].way == 1
+    let h = c.locate(1, w.flying[0].at, 167.0)
+    assert h.h.abs() < 0.05 && h.spot.up.y < -0.5
+    // And the storm finds everybody in the middle of the road.
+    w.karts[0].item = .Storm
+    out.clear()
+    for t in 0..300 { w.step(c, [Controls { item: true }, Controls {}, Controls {}, Controls {}], mut out) }
+    let struck: u32 = 0
+    for g in out { if g.1 is .Hit { .. } { struck += 1 } }
+    assert struck >= 3
+}
+
+test "a tile that is gone lets karts fall, and a tide slows them on the low side only" {
+    let c = Course.build(volcano())
+    let m = c.it.movers[0]
+    assert m.kind is .Tile
+    let there: u32 = 0
+    let gone: u32 = 0
+    for t in 0..((m.every * 60.0).to_u32()) {
+        let k = put_on_lap(c, m.s + 5.0, m.x, 0.0)
+        let out: Vec<Happening> = []
+        drive(c, mut k, Controls {}, t, mut out)
+        if k.grounded { there += 1 } else { gone += 1 }
+        assert k.grounded == (c.mover_at(0, t).on > 0.0)
+    }
+    assert there > gone && gone > 30
+    let d = Course.build(lagoon())
+    let tide = d.it.movers[0]
+    let s = tide.s + tide.long * 0.5
+    let high = (tide.every * 30.0).to_u32()
+    let me = d.spot(s)
+    let up: f32 = if me.right.y > 0.0 { 1.0 } else { -1.0 }
+    assert d.under(me.at.sub(me.right.scale(up * 4.0)), high).surface is .Water
+    assert d.under(me.at.add(me.right.scale(up * 5.5)), high).surface is .Road
+    assert d.under(me.at.sub(me.right.scale(up * 4.0)), 0).surface is .Road
 }

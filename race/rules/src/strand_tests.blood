@@ -1,0 +1,322 @@
+/// Strands and flights: the same demands as on the land, wherever up points.
+namespace rules
+
+/// A course that has every kind of move, tighter than any real one.
+fn gym() -> Plan {
+    let round: Vec<Knot> = []
+    for i in 0..24 {
+        let a = i.to_f32() / 24.0 * TURN
+        round.push(Knot { at: math.Vec3.new(420.0 * std.f32.cos(a), 30.0, -420.0 * std.f32.sin(a)), bridge: true, wall: .Both })
+    }
+    Plan {
+        name: "Gym", knots: round, branches: [], boosts: [], ramps: [], boxes: [], props: [], solids: []
+        mood: Mood { sun_dir: math.Vec3.Y, sun: math.Vec3.ONE, ambient: math.Vec3.ONE, fog: math.Vec3.ONE, fog_far: 900.0 }
+        seed: 1, size: 1200.0, sea: -200.0, wild: Wild { base: -40.0, rough: 0.0 }
+        rides: [
+            Ride { from_s: 200.0, to_s: 290.0, moves: [.Go(8.0), .Curl { radius: 10.0, turn: TURN, side: 18.0 }, .Go(8.0)] }
+            Ride { from_s: 500.0, to_s: 640.0, moves: [.Barrel { radius: 9.0, long: 60.0, turn: TURN }, .Boxes, .Roll { long: 40.0, turn: TURN }] }
+            Ride { from_s: 900.0, to_s: 1150.0, moves: [
+                .Fly { long: 70.0, up: 20.0, side: 10.0, turn: 0.2, dip: 0.0, roll: 0.3, high: 8.0 }, .Around { radius: 9.0, turn: 9.0, side: 16.0, model: 200 }, .Go(10.0)
+                .Fly { long: 60.0, up: 6.0, side: -20.0, turn: -0.4, dip: 0.5, roll: 0.0, high: 6.0 }, .Walls(.None), .Bend { radius: 30.0, turn: 2.0, lean: 0.5, climb: 6.0 }, .Land { high: 10.0 }
+            ] }
+            Ride { from_s: 1500.0, to_s: 1700.0, moves: [.Walls(.Left), .Inside { radius: 14.0, turn: TURN, side: 16.0, model: 202 }, .Bend { radius: 24.0, turn: -1.2, lean: 0.4, climb: 0.0 }, .Bend { radius: 24.0, turn: 1.2, lean: 0.4, climb: 0.0 }] }
+        ]
+    }
+}
+/// The gym and every real course.
+fn all_plans() -> Vec<Plan> {
+    let all = plans()
+    all.push(gym())
+    all
+}
+
+@timeout(ms: 240000)
+test "strands are smooth, and karts stay on them and inside their walls" {
+    let bad = false
+    for p in move all_plans() {
+        let c = Course.build(move p)
+        let out: Vec<Happening> = []
+        let runs: u32 = 0
+        let deep: f32 = 0.0
+        let jump: f32 = 0.0
+        let twist: f32 = 0.0
+        let escaped: u32 = 0
+        let notes = ""
+        for n in 0..c.lanes.len() {
+            let l = c.lanes[n]
+            if l.flight { continue }
+            let u: f32 = 0.5
+            while u < l.long - 1.0 {
+                let spot = c.on_way((n + 1).to_u8(), u)
+                for lean in [0.0f32, 0.12, 0.5, 1.5, -0.12, -0.5, -1.5, 3.0] {
+                    for speed in [2.0f32, 12.0, 30.0, 42.0, 56.0] {
+                        let k = Kart { at: spot.at.sub(spot.right.scale(if lean > 0.0 { spot.half - 2.6 } else if lean < 0.0 { 2.6 - spot.half } else { 0.0 })), vel: math.Vec3.ZERO, yaw: lean, up: spot.up, way: (n + 1).to_u8(), s: c.lap_at((n + 1).to_u8(), u), lap: 0, gate: 1 }
+                        k.vel = points(spot, lean).scale(speed)
+                        k.gate = ((k.s / c.length() * GATES.to_f32()).to_u8() + 1) % GATES.to_u8()
+                        runs += 1
+                        let last: f32 = -1.0
+                        for t in 0..45u32 {
+                            let was = k
+                            let stood = k.stand(c)
+                            drive(c, mut k, Controls { gas: 127, steer: if t % 20 < 10 { 0 } else { (-lean * 80.0).to_i8() }, drift: t > 25 && speed > 20.0 }, t, mut out)
+                            let hard = out.contains(.Wall) || at_wall(c, was)
+                            let hop = out.contains(.Hop)
+                            out.clear()
+                            if k.respawn > 0.0 { if has_wall(spot, true) && has_wall(spot, false) && c.on_way(was.way, c.along(was.way, was.s)).wall is .Both { escaped += 1 }; break }
+                            if k.way != was.way { break }
+                            let d = off_strand(c, k)
+                            if d > 0.05 && notes.len() < 200 { notes.push(" [way ${k.way} u ${u.to_i32()} t $t d ${(d * 100.0).to_i32()} lean ${(lean * 100.0).to_i32()} v ${speed.to_i32()}]") }
+                            deep = std.f32.max(deep, d)
+                            // Every step about as long as the one before, and never turned around all at once.
+                            let far = k.at.distance(was.at)
+                            if at_wall(c, k) { hard = true }
+                            let step = if last < 0.0 || hard || hop { 0.0 } else { (far - last).abs() }
+                            last = if hard { -1.0 } else { far }
+                            if step > 0.1 && notes.len() < 200 { notes.push(" [jump way ${k.way} u ${u.to_i32()} t $t ${(step * 100.0).to_i32()} hop $hop]") }
+                            jump = std.f32.max(jump, step)
+                            if !hard {
+                                let now = k.stand(c)
+                                twist = std.f32.max(twist, std.f32.max(now.1.distance(stood.1), now.0.distance(stood.0)))
+                            }
+                        }
+                    }
+                }
+                u += 5.0
+            }
+        }
+        let line = "${c.it.name}: ${c.lanes.len()} ways, $runs runs, $escaped through a wall,"
+        say(mut line, "deepest", deep)
+        say(mut line, "longest jump", jump)
+        say(mut line, "most turned in a tick", twist)
+        line.push(notes)
+        dbg(line)
+        if escaped > 0 || deep > 0.05 || jump > 0.16 || twist > 0.25 { bad = true }
+    }
+    assert !bad
+}
+
+fn at_wall(c: Course, k: Kart) -> bool {
+    let h = c.locate(k.way, k.at, c.along(k.way, k.s))
+    // A strand that comes after a flight ends in the air behind, and that end holds like a wall.
+    let right = h.x > 0.0
+    let soon = c.wall_soon(k.way, h.u, right, true) is .Some(_) || c.wall_soon(k.way, h.u, right, false) is .Some(_)
+    soon && !has_wall(h.spot, right) && h.x.abs() > h.spot.half - 3.0 || h.u < 0.05 && c.lanes[k.way.to_u64() - 1].prev != 0 || has_wall(h.spot, h.x > 0.0) && h.x.abs() > h.spot.half - reach_of(k.yaw, math.Vec3.X) - 0.12
+}
+
+/// From the road onto the strand and off it again, both ways, at any speed.
+@timeout(ms: 240000)
+test "strands begin and end without a step" {
+    let bad = false
+    for p in move all_plans() {
+        let c = Course.build(move p)
+        let out: Vec<Happening> = []
+        let runs: u32 = 0
+        let missed: u32 = 0
+        let jump: f32 = 0.0
+        let turn: f32 = 0.0
+        let notes = ""
+        for n in 0..c.lanes.len() {
+            let l = c.lanes[n]
+            for end in 0..2 {
+                if end == 0 && l.prev != 0 || end == 1 && l.next != 0 || l.flight { continue }
+                let i = l.first + (if end == 0 { 0 } else { l.count - 1 })
+                let spot = c.track[i]
+                for back in 0..2 {
+                    for side in [-0.75f32, 0.0, 0.75] {
+                        for speed in [1.5f32, 8.0, 20.0, 30.0, 42.0, 56.0] {
+                            // Along the lap or against it.
+                            let to: f32 = if back == 0 { 1.0 } else { -1.0 }
+                            let far = std.f32.max(speed * 0.12, 1.0)
+                            let from = std.f32.rem_euclid((if end == 0 { l.from_s } else { l.from_s + l.span }) - to * far, c.length())
+                            let onto = (end == 0) == (back == 0)
+                            let k = if onto { put_on_lap(c, from, side * spot.half, speed) } else {
+                                let u = if end == 0 { far } else { l.long - far }
+                                let q = c.on_way((n + 1).to_u8(), u)
+                                Kart { at: q.at.add(q.right.scale(side * q.half)), vel: math.Vec3.ZERO, yaw: 0.0, up: q.up, way: (n + 1).to_u8(), s: c.lap_at((n + 1).to_u8(), u), lap: 0, gate: 1 }
+                            }
+                            k.gate = ((k.s / c.length() * GATES.to_f32()).to_u8() + 1) % GATES.to_u8()
+                            if back == 1 { k.yaw = wrap_half(k.yaw + TURN * 0.5, TURN) }
+                            k.vel = k.stand(c).0.scale(speed)
+                            runs += 1
+                            let first = k.way
+                            let crossed = false
+                            for t in 0..60u32 {
+                                let was = k
+                                let stood = k.stand(c)
+                                drive(c, mut k, Controls { gas: if speed < 3.0 { 20 } else { 127 } }, t, mut out)
+                                let hard = out.contains(.Wall)
+                                out.clear()
+                                let now = k.stand(c)
+                                let step = k.at.distance(was.at) - std.f32.max(k.vel.length(), was.vel.length()) * DT
+                                jump = std.f32.max(jump, step)
+                                let swing = if hard { 0.0 } else { std.f32.max(now.0.distance(stood.0), now.1.distance(stood.1)) }
+                                turn = std.f32.max(turn, swing)
+                                if swing > 0.2 && notes.len() < 260 { notes.push(" [turn way ${n + 1} end $end back $back v ${speed.to_i32()} t $t ${(now.0.distance(stood.0) * 100.0).to_i32()} ${(now.1.distance(stood.1) * 100.0).to_i32()} ways ${was.way} ${k.way}]") }
+                                if step > 0.12 && notes.len() < 260 { notes.push(" [way ${n + 1} end $end back $back v ${speed.to_i32()} t $t step ${(step * 100.0).to_i32()} ways ${was.way} ${k.way} g ${was.grounded} ${k.grounded}]") }
+                                if k.way != first { crossed = true }
+                                if crossed && t > 40 { break }
+                            }
+                            if !crossed && notes.len() < 260 { notes.push(" [missed way ${n + 1} end $end back $back v ${speed.to_i32()} x ${(side * 100.0).to_i32()}]") }
+                            if !crossed { missed += 1 }
+                        }
+                    }
+                }
+            }
+        }
+        let line = "${c.it.name}: $runs crossings, $missed missed,"
+        say(mut line, "longest jump", jump)
+        say(mut line, "most turned in a tick", turn)
+        line.push(notes)
+        dbg(line)
+        if missed > 0 || jump > 0.15 || turn > 0.2 { bad = true }
+    }
+    assert !bad
+}
+
+/// Twelve at once into every launcher, leaning and pushing, and others already standing where they land.
+@timeout(ms: 240000)
+test "every launch lands on the road, and not in another kart" {
+    let bad = false
+    for p in move all_plans() {
+        let c = Course.build(move p)
+        let n = noise.Noise { seed: 31 }
+        let landed: u32 = 0
+        let launched: u32 = 0
+        let lost: u32 = 0
+        let worst: f32 = 0.0
+        let hop: f32 = 0.0
+        let notes = ""
+        let out: Vec<(u8, Happening)> = []
+        let flights: u32 = 0
+        for way in 0..c.lanes.len() {
+            let l = c.lanes[way]
+            if !l.flight { continue }
+            flights += 1
+            let before = (launched, landed)
+            for round in 0..6i32 {
+                let w = World.new(0, 12, 9, 5)
+                w.start(c)
+                w.tick = 1
+                let start = std.f32.rem_euclid(l.from_s - 0.5, c.length())
+                let end = std.f32.rem_euclid(l.from_s + l.span + 0.5, c.length())
+                for i in 0..12 {
+                    let x = ((i % 3).to_f32() - 1.0) * 2.4
+                    // Nine fly, and three wait on the other side.
+                    w.karts[i] = if i < 9 { put_on_lap(c, back_from(c, start, (i / 3).to_f32() * 3.4 + 0.6), x, 20.0 + round.to_f32() * 6.0) } else { put_on_lap(c, c.further(end, 1.5 + round.to_f32()), x, 0.0) }
+                }
+                let wants: Vec<Controls> = Vec.filled(12, Controls {})
+                let flew: Vec<bool> = Vec.filled(12, false)
+                let down: Vec<bool> = Vec.filled(12, false)
+                for t in 0..(150.0 + l.long * 1.6).to_u64() {
+                    for i in 0..12 { wants[i] = if i < 9 { Controls { gas: 127, steer: (n.signed(i.to_i32(), (t / 15).to_i32(), round, 0) * 127.0).to_i8() } } else { Controls {} } }
+                    let was = w.karts.clone()
+                    out.clear()
+                    w.step(c, wants, mut out)
+                    for i in 0..12 {
+                        let k = w.karts[i]
+                        if k.way.to_u64() == way + 1 && !flew[i] { flew[i] = true; launched += 1 }
+                        if flew[i] && !down[i] && k.way.to_u64() != way + 1 {
+                            down[i] = true
+                            landed += 1
+                            let here = if k.way > 0 { c.locate(k.way, k.at, c.along(k.way, k.s)) } else { c.locate((way + 1).to_u8(), k.at, l.long) }
+                            if here.x.abs() > here.spot.half || k.respawn > 0.0 { lost += 1 }
+                        }
+                        if k.respawn <= 0.0 && was[i].respawn <= 0.0 { hop = std.f32.max(hop, k.at.distance(was[i].at) - std.f32.max(k.vel.length(), was[i].vel.length()) * DT) }
+                        for j in i + 1..12 {
+                            let o = w.karts[j]
+                            if o.respawn > 0.0 || k.respawn > 0.0 || o.at.distance_sq(k.at) > 14.0 { continue }
+                            let q = pair(k, o, c.flat_at(k), c.flat_at(o))
+                            if (q.a.at.y - q.b.at.y).abs() > 1.0 { continue }
+                            let deep = touch(q.a, q.b).deep
+                            if deep > 0.05 && notes.len() < 200 { notes.push(" [way ${way + 1} round $round t $t d ${(deep * 100.0).to_i32()} ways ${k.way} ${o.way}]") }
+                            worst = std.f32.max(worst, deep)
+                        }
+                    }
+                }
+            }
+            if launched - before.0 != landed - before.1 { notes.push(" [way ${way + 1}: ${launched - before.0} up, ${landed - before.1} down, ${l.long.to_i32()} m]") }
+        }
+        let line = "${c.it.name}: $flights flights, $launched launches, $landed landings, $lost beside the road,"
+        say(mut line, "deepest in another kart", worst)
+        say(mut line, "longest push in a tick", hop)
+        line.push(notes)
+        dbg(line)
+        if lost > 0 || worst > 0.12 || flights > 0 && (landed != launched || landed < flights * 20) { bad = true }
+    }
+    assert !bad
+}
+/// Metres before a place on the lap, on whatever is there.
+fn back_from(c: Course, s: f32, far: f32) -> f32 {
+    let now = s
+    let left = far
+    while left > 0.0 {
+        let w = c.way_at(now)
+        let part = std.f32.min(left, 0.25)
+        now -= if w.0 > 0 { part / c.lanes[w.0.to_u64() - 1].long * c.lanes[w.0.to_u64() - 1].span } else { part }
+        now = std.f32.rem_euclid(now, c.length())
+        left -= part
+    }
+    now
+}
+
+/// A strand never runs through itself, through another one or through a road, and leaves room for karts between them.
+test "strands keep clear of each other" {
+    let bad = false
+    for p in move plans() {
+        let c = Course.build(move p)
+        let line = "${c.it.name}:"
+        for m in 0..c.lanes.len() {
+            let a = c.lanes[m]
+            if a.flight { continue }
+            for n in m..c.lanes.len() {
+                let b = c.lanes[n]
+                if b.flight { continue }
+                let worst: f32 = 1.0e9
+                let where_: (u64, u64) = (0, 0)
+                for i in 0..a.count {
+                    let s = c.track[a.first + i]
+                    for j in 0..b.count {
+                        // The same piece of road is not in its own way, and one strand goes over into the next.
+                        if m == n && j < i + (s.half * 2.2 / b.step).to_u64() + 2 || n == m + 1 && a.count - i + j < 20 { continue }
+                        let q = c.track[b.first + j]
+                        let d = q.at.sub(s.at)
+                        if d.length_sq() > 900.0 || d.dot(s.ahead).abs() > 1.0 { continue }
+                        // Half of the other road, seen across this one.
+                        let across = d.dot(s.right).abs() - s.half - q.half * q.right.dot(s.right).abs()
+                        let over = d.dot(s.up).abs() - q.half * q.right.dot(s.up).abs()
+                        let room = std.f32.max(across + 3.0, over)
+                        if room < worst { worst = room; where_ = (i, j) }
+                    }
+                }
+                if worst < 3.0 { line.push(" [ways ${m + 1} at ${where_.0} and ${n + 1} at ${where_.1}: ${(worst * 100.0).to_i32()} cm]"); bad = true }
+            }
+        }
+        // Roads, further away than where a ride begins or ends.
+        let near: f32 = 1.0e9
+        let at: (u64, u64) = (0, 0)
+        for m in 0..c.lanes.len() {
+            let a = c.lanes[m]
+            if a.flight { continue }
+            for i in 0..a.count {
+                let s = c.track[a.first + i]
+                for j in 0..c.all.len() {
+                    let q = c.all[j]
+                    let d = q.at.sub(s.at)
+                    if q.surface is .Void || d.length_sq() > 900.0 || d.dot(s.ahead).abs() > 1.5 { continue }
+                    if a.prev == 0 && i < 30 || a.next == 0 && i + 30 > a.count { continue }
+                    let room = std.f32.max(d.dot(s.right).abs() - s.half - q.half * q.right.dot(s.right).abs() + 3.0, d.dot(s.up).abs() - q.half * q.right.dot(s.up).abs())
+                    if room < near { near = room; at = (c.lap_at((m + 1).to_u8(), i.to_f32() * a.step).to_u64(), j) }
+                }
+            }
+        }
+        if near < 3.0 { line.push(" [a road at lap ${at.0}, sample ${at.1}: ${(near * 100.0).to_i32()} cm]"); bad = true }
+        // Planets: only the ways inside a hollow or a cut one may go through them.
+        for n in 0..c.planets.len() {
+            let q = c.planets[n]
+            if q.model == 202 || q.model == 203 { continue }
+            for s in c.track { if s.at.distance(q.at) < q.radius { line.push(" [planet $n is in the way]"); bad = true; break } }
+        }
+        dbg(line)
+    }
+    assert !bad
+}

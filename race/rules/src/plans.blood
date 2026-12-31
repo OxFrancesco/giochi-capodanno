@@ -1,7 +1,7 @@
 /// The list of courses. Each one is a function in `courses/` that only describes; `Course.build` does the work.
 namespace rules
 
-pub fn plans() -> Vec<Plan> { [lagoon(), volcano(), glacier(), skyline()] }
+pub fn plans() -> Vec<Plan> { [lagoon(), volcano(), glacier(), skyline(), orbita()] }
 
 /// A knot at x, y, z.
 priv fn at(x: f32, y: f32, z: f32) -> Knot { Knot { at: math.Vec3.new(x, y, z) } }

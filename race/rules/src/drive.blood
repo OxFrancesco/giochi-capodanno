@@ -5,9 +5,9 @@ namespace rules
 pub const TOP: f32 = 30.0
 pub const BURST: f32 = 42.0
 /// Seconds of drifting for each level of charge, and how long the boost of each level lasts.
-pub const CHARGE_1: f32 = 0.6
-pub const CHARGE_2: f32 = 1.35
-pub const CHARGE_3: f32 = 2.3
+pub const CHARGE_1: f32 = 0.5
+pub const CHARGE_2: f32 = 1.1
+pub const CHARGE_3: f32 = 1.9
 const GRAVITY: f32 = 27.0
 /// How far the ground may drop in one tick while the wheels stay on it.
 priv const STICK: f32 = 0.4
@@ -32,13 +32,15 @@ priv fn most_turn(v: f32) -> f32 {
 }
 /// Part of the top speed that is left on each kind of ground.
 priv fn rolling(s: Surface) -> f32 {
-    match s { .Road | .Boost | .Ramp => 1.0, .Ice => 0.97, .Dirt => 0.8, .Snow => 0.64, .Grass => 0.62, .Sand => 0.55, .Water | .Void => 0.4 }
+    match s { .Road | .Boost | .Ramp => 1.0, .Ice => 0.97, .Dirt => 0.8, .Snow => 0.64, .Grass => 0.62, .Sand => 0.55, .Water => 0.62, .Void => 0.4 }
 }
 priv fn grip_of(s: Surface) -> f32 { match s { .Ice => 1.7, .Snow | .Sand => 6.5, .Grass | .Dirt => 8.0, _ => 10.0 } }
 
 /// Metres a second upwards when the drift button goes down, and the seconds after it in which the wheel picks a side.
 priv const HOP: f32 = 3.2
-priv const PICK: f32 = 0.35
+const PICK: f32 = 0.35
+/// Seconds after a drift in which the nose comes back to the path.
+priv const SETTLE: f32 = 0.4
 /// The angle between where a drifting kart points and where it goes, with the wheel all the way out of the bend and all the way in.
 priv const SLIP_WIDE: f32 = 0.45
 priv const SLIP_TIGHT: f32 = 0.60
@@ -64,6 +66,7 @@ pub fn drive(c: Course, mut k: Kart, want: Controls, tick: u32, mut out: Vec<Hap
         go(mut k, want, ground, here.normal, wrap_half(yaw_of(c.all[here.near].ahead) - k.yaw, TURN), here.on, mut out)
         travel(c, mut k, want, here, tick, mut out)
     }
+    if k.respawn <= 0.0 { meet_movers(c, mut k, tick, mut out) }
     keep_track(c, mut k, mut out)
 }
 
@@ -133,11 +136,11 @@ fn go(mut k: Kart, want: Controls, ground: Surface, normal: math.Vec3, off: f32,
     // Hands off, it slowly lines up with the road.
     if steer.abs() < 0.08 && on && v > 8.0 && off.abs() < 0.6 { k.yaw += off * near(0.7) }
     // Out of a drift the nose comes back to the path more than the path to the nose.
-    if k.grounded && k.spin <= 0.0 && v > 6.0 && slip.abs() > 0.2 && slip.abs() < 1.0 { k.yaw += slip * near(6.0) * ease((slip.abs() - 0.2) * 5.0) }
+    if k.hop < -1.0 && v > 6.0 && slip.abs() < 1.0 { k.yaw += slip * near(12.0) }
     k.yaw = wrap_half(k.yaw, TURN)
 
     // ---------- tyres: the kart goes where it points, sooner or later. What it loses sideways it mostly keeps as speed ----------
-    let grip = if !k.grounded { 0.6 } else if k.spin > 0.0 { 2.5 } else { grip_of(ground) }
+    let grip = if !k.grounded { 0.6 } else if k.spin > 0.0 { 2.5 } else if k.hop < -1.0 { std.f32.min(grip_of(ground), 3.5) } else { grip_of(ground) }
     let kept = side * std.f32.exp(-grip * DT)
     if v > 3.0 { v = std.f32.sqrt(v * v + (side * side - kept * kept) * 0.9) }
     k.vel.x = ahead.x * v + right.x * kept
@@ -151,13 +154,14 @@ priv fn slide(mut k: Kart, want: Controls, steer: f32, v: f32, mut out: Vec<Happ
         if k.drift_side != 0 {
             let level = charge_level(k.drift_charge)
             if level > 0 {
-                k.boost = std.f32.max(k.boost, if level == 1 { 0.7 } else if level == 2 { 1.25 } else { 1.9 })
+                k.boost = std.f32.max(k.boost, if level == 1 { 1.1 } else if level == 2 { 1.75 } else { 2.6 })
                 out.push(.Burst(level))
             }
         }
+        // For a moment after a drift the nose is still coming back.
+        k.hop = if k.drift_side != 0 { -1.0 - SETTLE } else { std.f32.min(k.hop + DT, -1.0) }
         k.drift_side = 0
         k.drift_charge = 0.0
-        k.hop = -1.0
         return
     }
     if k.hop < 0.0 {

@@ -100,15 +100,23 @@ fn ride_on(c: Course, mut k: Kart, want: Controls, tick: u32, mut out: Vec<Happe
     k.vel = math.Vec3.new(on.x * k_v, k.vel.y, on.z * k_v)
     let x = next.x
     let u = next.u
-    // Walls: whoever is on the road stays on it, however fast.
+    // Walls: whoever is on the road stays on it, however fast. Whoever comes from beside one is moved over softly.
+    let soft = 0.12 + (next.x - here.x).abs()
     let to = if x > 0.0 { 1.0f32 } else { -1.0 }
     if has_wall(next.spot, x > 0.0) {
         let deep = x.abs() - (next.spot.half - reach_of(k.yaw, math.Vec3.X))
         if deep > 0.0 {
             let before = next.spot.half - reach_of(k.yaw, math.Vec3.X) - here.x.abs()
             // Turning its tail into the wall moves it over softly.
-            x -= to * (if k.vel.x * to <= 0.0 && before < 0.0 { std.f32.min(deep, 0.12) } else { deep })
+            x -= to * (if before < 0.0 { std.f32.min(deep, soft) } else { deep })
             glance(mut k, math.Vec3.new(-to, 0.0, 0.0), mut out)
+        }
+    } else if c.wall_soon(k.way, u, x > 0.0, k.vel.z <= 0.0) is .Some(far) && x.abs() < next.spot.half + OVER_EDGE {
+        // A wall that begins a little further on: past its end on the inside, a little at a time.
+        let deep = x.abs() - (next.spot.half - reach_of(k.yaw, math.Vec3.X) + std.f32.max(far - fast * DT - 0.4, 0.0) * 0.16)
+        if deep > 0.0 {
+            x -= to * std.f32.min(deep, soft)
+            if k.vel.x * to > 0.0 { k.vel.x = 0.0 }
         }
     } else if x.abs() > next.spot.half + OVER_EDGE {
         k.vel = g.out(math.Vec3.new(to * 5.0, 0.0, k.vel.z * 0.5))
@@ -129,6 +137,18 @@ fn ride_on(c: Course, mut k: Kart, want: Controls, tick: u32, mut out: Vec<Happe
     k.s = c.lap_at(k.way, u)
     let end = Here { u, x, h: high, spot: next.spot }
     if u < 0.0 { step_off(c, mut k, end) } else if u >= l.long { over(c, mut k, l, end, mut out) }
+}
+
+/// How far it is to where a wall begins on this side, if that is within ten metres.
+fn Course.wall_soon(c: Course, way: u8, u: f32, right: bool, forward: bool) -> Option<f32> {
+    let l = c.lanes[way.to_u64() - 1]
+    let i = limit(u / l.step, 0.0, (l.count - 1).to_f32()).to_u64()
+    for n in 1..11 {
+        if forward && i + n >= l.count || !forward && n > i { break }
+        let j = if forward { i + n } else { i - n }
+        if has_wall(c.track[l.first + j], right) { return .Some((j.to_f32() * l.step - u).abs()) }
+    }
+    .None
 }
 
 /// Past the end of a way, onto the next one.

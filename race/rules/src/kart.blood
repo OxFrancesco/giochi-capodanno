@@ -54,7 +54,7 @@ pub struct Kart {
     /// 0 is the land and its roads. From 1 on it is a strand or a flight (`Course.way_spots`), and `yaw` is measured from its own direction:
     /// use `Kart.stand` to know where the kart points.
     pub way: u8 = 0
-    /// The drift button: -1 while it is up, then the seconds left in which the wheel can still pick a side.
+    /// The drift button: -1 while it is up (a little less just after a drift), then the seconds left in which the wheel can still pick a side.
     pub hop: f32 = -1.0
 }
 

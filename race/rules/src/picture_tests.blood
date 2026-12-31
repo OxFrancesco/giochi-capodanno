@@ -166,3 +166,61 @@ test "numbers of every course" {
         }
     }
 }
+
+/// Three views of every strand and flight: from above, from the south and from the east. Blue faces up, red faces down.
+fn draw_rides(c: Course) -> Vec<u8> {
+    let p = Canvas { px: Vec.filled(WIDE * (WIDE + LOW) * 3, 245) }
+    let lo = math.Vec3.splat(1.0e9)
+    let hi = math.Vec3.splat(-1.0e9)
+    for s in c.track { lo = lo.min(s.at); hi = hi.max(s.at) }
+    let size = hi.sub(lo)
+    let k = std.f32.min(740.0 / std.f32.max(size.x, 60.0), std.f32.min(700.0 / std.f32.max(size.z, 60.0), 480.0 / std.f32.max(size.y, 30.0)))
+    for view in 0..3 {
+        for q in c.planets {
+            let d = q.at.sub(lo)
+            let at = if view == 0 { (20.0 + d.x * k, 20.0 + d.z * k) } else if view == 1 { (20.0 + d.x * k, 1370.0 - d.y * k) } else { (1180.0 - d.y * k, 20.0 + d.z * k) }
+            p.dot(at.0, at.1, q.radius * k, (225, 205, 170))
+        }
+        for i in 0..c.lanes.len() {
+            let l = c.lanes[i]
+            for j in 0..l.count {
+                let s = c.track[l.first + j]
+                let up = s.up.y * 0.5 + 0.5
+                let tint: (u8, u8, u8) = if l.flight { (150, 150, 150) } else { ((230.0 * (1.0 - up)).to_u8(), 60, (230.0 * up).to_u8()) }
+                for m in -4..5i32 {
+                    if l.flight && (m != 0 || j % 4 > 1) { continue }
+                    let d = s.at.add(s.right.scale(s.half * m.to_f32() / 4.0)).sub(lo)
+                    let at = if view == 0 { (20.0 + d.x * k, 20.0 + d.z * k) } else if view == 1 { (20.0 + d.x * k, 1370.0 - d.y * k) } else { (1180.0 - d.y * k, 20.0 + d.z * k) }
+                    p.dot(at.0, at.1, if m == 4 || m == -4 { 1.2 } else { 0.7 }, tint)
+                }
+            }
+        }
+        for s in c.all {
+            if s.surface is .Void { continue }
+            let d = s.at.sub(lo)
+            let at = if view == 0 { (20.0 + d.x * k, 20.0 + d.z * k) } else if view == 1 { (20.0 + d.x * k, 1370.0 - d.y * k) } else { (1180.0 - d.y * k, 20.0 + d.z * k) }
+            if at.0 > 3.0 && at.0 < 1196.0 && at.1 > 3.0 && at.1 < 1396.0 && (view != 0 || at.0 < 790.0 && at.1 < 760.0) && (view != 1 || at.1 > 800.0) && (view != 2 || at.0 > 640.0) { p.dot(at.0, at.1, 1.4, (0, 0, 0)) }
+        }
+    }
+    let out: Vec<u8> = std.bytes.of_str("P6\n$WIDE ${WIDE + LOW}\n255\n")
+    for b in p.px { out.push(b) }
+    out
+}
+
+test "views of every ride" {
+    provide { std.sys.SystemFs } {
+        std.sys.Fs.make_dir_all("out")?
+        for p in move plans() {
+            let c = Course.build(move p)
+            let name = c.it.name.clone()
+            std.sys.Fs.write("out/course-rides-$name.ppm", draw_rides(c))?
+            let line = "$name lap ${c.length().to_i32()}:"
+            for i in 0..c.lanes.len() {
+                let l = c.lanes[i]
+                let z = c.track[l.first + l.count - 1]
+                line.push("\n  ${i + 1} ${if l.flight { "flight" } else { "strand" }} ${l.long.to_i32()} m to ${z.at.x.to_i32()} ${z.at.y.to_i32()} ${z.at.z.to_i32()} heading ${(yaw_of(z.ahead) * 57.3).to_i32()} up ${(z.up.y * 100.0).to_i32()}")
+            }
+            dbg(line)
+        }
+    }
+}

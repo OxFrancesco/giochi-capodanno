@@ -328,7 +328,7 @@ priv fn push_kart(mut out: std.bytes.Bytes, k: Kart) {
     // On a strand up can point down.
     out.push_byte(limit(std.f32.round(k.up.y * 127.0), -127.0, 127.0).to_i8().to_u8())
     out.push_byte(k.way)
-    out.push_byte(if k.hop < 0.0 { 255u8 } else { limit(std.f32.ceil(k.hop * 128.0), 0.0, 254.0).to_u8() })
+    out.push_byte(if k.hop < 0.0 { (255.0 + limit(std.f32.round((k.hop + 1.0) * 64.0), -60.0, 0.0)).to_u8() } else { limit(std.f32.ceil(k.hop * 128.0), 0.0, 180.0).to_u8() })
 }
 fn Reader.kart(mut r: Reader, b: [u8]) -> Kart fails { std.Malformed } {
     let x = r.place(b)?.to_f32() / FINE_PLACE
@@ -363,7 +363,7 @@ fn Reader.kart(mut r: Reader, b: [u8]) -> Kart fails { std.Malformed } {
         at: math.Vec3.new(x, y, z), vel: math.Vec3.new(vx, vy, vz), yaw, yaw_rate
         up: if up.length_sq() > 0.5 { up } else { math.Vec3.Y }, grounded: f & 1 != 0, trick: f & 2 != 0
         drift_side: if side == 1 { -1 } else { side.to_i8() / 2 }
-        drift_charge, boost, spin, shield, respawn, lost, item, more: f >> 4, lap, gate, s, pace, way, hop: if hop == 255 { -1.0 } else { hop.to_f32() / 128.0 }
+        drift_charge, boost, spin, shield, respawn, lost, item, more: f >> 4, lap, gate, s, pace, way, hop: if hop > 190 { (hop.to_f32() - 255.0) / 64.0 - 1.0 } else { hop.to_f32() / 128.0 }
     }
 }
 

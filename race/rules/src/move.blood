@@ -130,3 +130,115 @@ fn Course.pull(c: Course, at: math.Vec3) -> (f32, math.Vec3) {
     }
     (light, push)
 }
+
+/// Rolling things knock a kart aside and make it spin, once. Geysers throw it up.
+fn meet_movers(c: Course, mut k: Kart, tick: u32, mut out: Vec<Happening>) {
+    if c.is_flight(k.way) { return }
+    for i in 0..c.it.movers.len() {
+        let m = c.it.movers[i]
+        if !(m.kind is .Roller | .Geyser) { continue }
+        let p = c.mover_at(i, tick)
+        if p.on == 0.0 || p.at.distance_sq(k.at) > (m.half + 4.0) * (m.half + 4.0) { continue }
+        let flat = c.flat_at(k)
+        let me = seen(k, flat, flat)
+        let at = flat.into(p.at.sub(flat.at))
+        if m.kind is .Geyser {
+            if k.grounded && k.spin <= 0.0 && touch_round(me, at, m.half * 0.6).deep > 0.0 {
+                k.grounded = false
+                k.vel = k.vel.add(flat.up.scale(GEYSER))
+                k.drift_side = 0
+                k.drift_charge = 0.0
+                out.push(.Jumped)
+            }
+            continue
+        }
+        if (at.y - me.at.y - m.half).abs() > m.half + 0.4 { continue }
+        let t = touch_round(me, at, m.half)
+        if t.deep <= 0.0 { continue }
+        let away = flat.out(math.Vec3.new(-t.x, 0.0, -t.z))
+        // Out of it softly: it rolls on, and the wall behind is still a wall.
+        let from = k.at
+        k.at = k.at.add(away.scale(std.f32.min(t.deep, 0.2)))
+        settle(c, mut k, from)
+        if k.spin > 0.0 { continue }
+        out.push(.Wall)
+        if k.shield > 0.0 { k.shield = 0.0 } else {
+            k.spin = 0.9
+            k.boost = 0.0
+            k.drift_side = 0
+            k.drift_charge = 0.0
+        }
+        k.vel = k.vel.scale(0.35).add(away.scale(7.0))
+    }
+}
+priv const GEYSER: f32 = 15.0
+
+/// What a driver who looks ahead does about movers: metres to the right to aim for, and whether to slow down. `x` is where it wanted to go,
+/// `s` where it is on the lap, `v` how fast it goes and `stretch` real metres for one of the lap.
+fn Course.dodge(c: Course, s: f32, v: f32, stretch: f32, tick: u32, x: f32, here: f32, half: f32) -> (f32, bool) {
+    let best = x
+    let slow = false
+    let fast = std.f32.max(v, 8.0)
+    // Tiles: the side that holds the longest.
+    let good = c.tiles_hold(s, fast, stretch, tick, best)
+    if good < 60.0 {
+        let left = c.tiles_hold(s, fast, stretch, tick, -half * 0.5)
+        let right = c.tiles_hold(s, fast, stretch, tick, half * 0.5)
+        best = if left > right { -half * 0.5 } else { half * 0.5 }
+        // Changing sides takes a moment.
+        let mine = c.tiles_hold(s, fast, stretch, tick, here)
+        slow = std.f32.max(left, right) < 14.0 && std.f32.max(left, right) > 0.5 || mine < 12.0 && mine > 1.0 && (best - here).abs() > 4.0
+    }
+    for i in 0..c.it.movers.len() {
+        let m = c.it.movers[i]
+        let far = std.f32.rem_euclid(m.s - s, c.length()) * stretch
+        match m.kind {
+            .Tile => {}
+            .Roller => {
+                let p = c.mover_at(i, tick)
+                if m.long > 0.0 {
+                    let at = m.s + m.long * (1.0 - beat(m, tick))
+                    let gap = std.f32.rem_euclid(at - s, c.length()) * stretch
+                    if gap > 55.0 || (best - m.x).abs() > m.half + 1.9 { continue }
+                    let side = if here > m.x && m.x + m.half + 2.2 < half - 1.4 || m.x - m.half - 2.2 < 1.4 - half { 1.0f32 } else { -1.0 }
+                    best = m.x + side * (m.half + 2.2)
+                } else {
+                    if far > 45.0 { continue }
+                    let there = m.x * std.f32.cos(beat(m, tick + (far / fast * 60.0).to_u32()) * TURN)
+                    if (best - there).abs() < m.half + 1.9 { best = if there > 0.0 { there - m.half - 2.4 } else { there + m.half + 2.4 } }
+                }
+            }
+            .Tide => {
+                let into = std.f32.rem_euclid(s - m.s, c.length())
+                if far > 30.0 && into > m.long { continue }
+                let me = c.spot(s + 10.0)
+                if c.flooded(m.s + m.long * 0.5, me.at.y, tick + 30) { best = if me.right.y > 0.0 { half - 1.9 } else { 1.9 - half } }
+            }
+            .Geyser => {}
+        }
+    }
+    (best, slow)
+}
+/// How far a kart gets at `x` before a tile on its way is gone, at the speed it has. 100 is far enough.
+fn Course.tiles_hold(c: Course, s: f32, fast: f32, stretch: f32, tick: u32, x: f32) -> f32 {
+    let least: f32 = 100.0
+    for m in c.it.movers {
+        if !(m.kind is .Tile) || (x - m.x).abs() > m.half { continue }
+        let far = std.f32.rem_euclid(m.s - s, c.length()) * stretch
+        let into = std.f32.rem_euclid(s - m.s, c.length()) * stretch
+        let left = m.long
+        if into < m.long { far = 0.0; left = m.long - into }
+        if far > 40.0 || far >= least { continue }
+        if !c.holds(m, tick + (far / fast * 60.0).to_u32(), tick + ((far + left + 1.0) / fast * 60.0).to_u32()) { least = far }
+    }
+    least
+}
+/// Whether a tile is there in all ticks from one to another.
+fn Course.holds(c: Course, m: Mover, from: u32, to: u32) -> bool {
+    let t = from
+    while t < to + 6 {
+        if beat(m, t) >= m.part { return false }
+        t += 6
+    }
+    beat(m, to) < m.part
+}

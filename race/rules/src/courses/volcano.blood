@@ -10,13 +10,13 @@ pub fn volcano() -> Plan {
             at(-121.0, 11.0, 363.0)
             at(-215.0, 14.0, 300.0)
             at(-262.0, 19.0, 205.0)
-            at(-245.0, 24.0, 110.0)
+            at(-228.0, 24.0, 112.0)
             at(-315.0, 30.0, 35.0)
             at(-345.0, 36.0, -65.0)
             at(-272.0, 41.0, -145.0)
             at(-232.0, 46.0, -235.0)
             at(-120.0, 50.0, -262.0)
-            at(-25.0, 54.0, -222.0)
+            at(-25.0, 54.0, -200.0)
             at(75.0, 59.0, -262.0)
             at(180.0, 63.0, -240.0)
             at(240.0, 67.0, -155.0)
@@ -35,11 +35,11 @@ pub fn volcano() -> Plan {
         ]
         branches: [
             // A crack in the rock, straight into the crater.
-            Branch { from_s: 1500.0, to_s: 1762.0, knots: [at(204.0, 68.0, -124.0).wide(3.6), at(160.0, 69.0, -95.0).wide(3.6), at(112.0, 70.0, -64.0).wide(3.6)] }
+            Branch { from_s: 1538.0, to_s: 1800.0, knots: [at(204.0, 68.0, -124.0).wide(3.6), at(160.0, 69.0, -95.0).wide(3.6), at(112.0, 70.0, -64.0).wide(3.6)] }
         ]
-        boosts: [Strip { s: 1885.0, x: 0.0, half_wide: 4.5, long: 7.0 }, Strip { s: 60.0, x: -2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 420.0, x: 2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 820.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1150.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1560.0, x: -2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2075.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2470.0, x: 2.0, half_wide: 1.9, long: 7.0 }]
-        ramps: [Strip { s: 300.0, x: 2.5, half_wide: 3.0, long: 9.0 }, Strip { s: 1918.0, x: 0.0, half_wide: 5.0, long: 12.0 }, Strip { s: 2215.0, x: -2.5, half_wide: 3.0, long: 8.0 }]
-        boxes: [180.0, 620.0, 1250.0, 1800.0, 2160.0]
+        boosts: [Strip { s: 1923.0, x: 0.0, half_wide: 4.5, long: 7.0 }, Strip { s: 60.0, x: -2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 420.0, x: 2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 820.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1150.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1598.0, x: -2.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2113.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2508.0, x: 2.0, half_wide: 1.9, long: 7.0 }]
+        ramps: [Strip { s: 300.0, x: 2.5, half_wide: 3.0, long: 9.0 }, Strip { s: 2253.0, x: -2.5, half_wide: 3.0, long: 8.0 }]
+        boxes: [180.0, 620.0, 1265.0, 1902.0, 2198.0]
         props: []
         solids: []
         mood: Mood {
@@ -64,8 +64,29 @@ pub fn volcano() -> Plan {
             Lay { ax: 150.0, az: 130.0, bx: 420.0, bz: 210.0, radius: 15.0, soft: 26.0, level: -6.0, ragged: 8.0 }
         ]
         pools: [Pool { x: 32.0, z: -22.0, radius: 74.0, y: 65.0 }, Pool { x: 9.0, z: 106.0, radius: 32.0, y: 50.0 }]
+        rides: [
+            // Out of the crater through the smoke, once around a rock that floats there, and down to the jungle.
+            Ride { from_s: 1946.0, to_s: 2214.0, moves: [
+                .Wide(6.5)
+                .Fly { long: 92.0, up: 26.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 14.0 }
+                .Around { radius: 15.0, turn: 6.2831855, side: 16.0, model: 206 }, .Land { high: 5.0 }
+            ] }
+        ]
+        movers: [
+            // Stones over the lava that come and go, left and right in turn.
+            Mover { kind: .Tile, s: 1826.0, x: -3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.00, model: 220 }
+            Mover { kind: .Tile, s: 1826.0, x: 3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.50, model: 220 }
+            Mover { kind: .Tile, s: 1838.0, x: -3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.89, model: 220 }
+            Mover { kind: .Tile, s: 1838.0, x: 3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.39, model: 220 }
+            Mover { kind: .Tile, s: 1850.0, x: -3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.78, model: 220 }
+            Mover { kind: .Tile, s: 1850.0, x: 3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.28, model: 220 }
+            Mover { kind: .Tile, s: 1862.0, x: -3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.67, model: 220 }
+            Mover { kind: .Tile, s: 1862.0, x: 3.6, half: 3.7, long: 12.0, every: 3.2, part: 0.68, ahead: 0.17, model: 220 }
+            Mover { kind: .Geyser, s: 700.0, x: 2.5, half: 2.0, every: 3.0, part: 0.4, model: 223 }
+            Mover { kind: .Geyser, s: 1373.0, x: -2.5, half: 2.0, every: 3.0, part: 0.4, ahead: 0.5, model: 223 }
+        ]
         scatter: [
-            Scatter { model: 127, how: .Over, every: 5.0, from_s: 1645.0, to_s: 1750.0 }
+            Scatter { model: 127, how: .Over, every: 5.0, from_s: 1683.0, to_s: 1788.0 }
             Scatter { model: 129, how: .Rows, every: 34.0, near: 0.6, far: 1.0, wide: 0.6, solid: 0.2, tall: 3.0, low: 1.0 }
             Scatter { model: 128, how: .Rows, every: 90.0, near: 3.0, far: 6.0, chance: 0.8, small: 0.9, large: 1.4, wide: 3.6, solid: 1.8, tall: 6.0, low: 1.0 }
             Scatter { model: 130, every: 22.0, near: 5.0, chance: 0.6, small: 0.9, large: 1.2, wide: 8.0, solid: 3.4, tall: 7.0, low: 2.0, high: 26.0, steep: 0.3, x: -30.0, z: 380.0, radius: 150.0 }

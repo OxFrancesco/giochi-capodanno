@@ -1,0 +1,81 @@
+/// A chain of small planets in space, joined by launches and ribbons of road. The only straight piece is the platform where it starts.
+namespace rules
+
+pub fn orbita() -> Plan {
+    Plan {
+        name: "Orbita"
+        // The platform, and then only a guide: a ride takes the place of the rest.
+        knots: [
+            at(0.0, 0.0, 30.0).wide(8.0).over()
+            at(0.0, 0.0, -30.0).wide(8.0).over()
+            at(0.0, 0.0, -90.0).wide(8.0).over()
+            at(0.0, 0.0, -130.0).wide(8.0).over()
+            at(-40.0, 0.0, -330.0).wide(8.0).over()
+            at(-190.0, 0.0, -470.0).wide(8.0).over()
+            at(-380.0, 0.0, -470.0).wide(8.0).over()
+            at(-520.0, 0.0, -330.0).wide(8.0).over()
+            at(-560.0, 0.0, -120.0).wide(8.0).over()
+            at(-540.0, 0.0, 120.0).wide(8.0).over()
+            at(-440.0, 0.0, 330.0).wide(8.0).over()
+            at(-270.0, 0.0, 440.0).wide(8.0).over()
+            at(-100.0, 0.0, 400.0).wide(8.0).over()
+            at(-15.0, 0.0, 290.0).wide(8.0).over()
+            at(0.0, 0.0, 200.0).wide(8.0).over()
+            at(0.0, 0.0, 110.0).wide(8.0).over()
+        ]
+        branches: []
+        boosts: [Strip { s: 40.0, x: 0.0, half_wide: 2.4, long: 7.0 }]
+        ramps: []
+        boxes: [95.0]
+        props: []
+        solids: []
+        mood: Mood {
+            sun_dir: math.Vec3.new(0.5, 0.45, 0.74)
+            sun: math.Vec3.new(5.0, 4.4, 3.6)
+            ambient: math.Vec3.new(0.2, 0.2, 0.38)
+            fog: math.Vec3.new(0.03, 0.02, 0.07)
+            fog_far: 2600.0
+            exposure: 1.2
+        }
+        seed: 101
+        size: 1400.0
+        sea: -45.0
+        void: true
+        wild: Wild { base: -500.0, rough: 0.0 }
+        rides: [Ride { from_s: 156.0, to_s: 2312.0, moves: [
+            .Wide(6.0), .Fly { long: 100.0, up: 22.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 12.0 }
+            // A tiny one: twice around in a few seconds.
+            .Around { radius: 11.0, turn: 12.566371, side: 30.0, model: 200 }, .Go(24.0)
+            .Wide(8.0), .Fly { long: 90.0, up: 14.0, side: -20.0, turn: 0.5, dip: 0.0, roll: 0.0, high: 8.0 }
+            // On the rings of a plum.
+            .Pad { x: 0.0, half_wide: 2.4 }, .Boxes
+            .Orbit { radius: 46.0, turn: 4.0, lean: 0.35, climb: 12.0, size: 26.0, pull: 0.0, model: 201 }, .Go(20.0)
+            .Fly { long: 80.0, up: -6.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 9.0 }
+            // Inside a hollow melon.
+            .Go(6.0), .Inside { radius: 21.0, turn: 6.2831855, side: 20.0, model: 202 }, .Go(10.0)
+            .Bend { radius: 48.0, turn: 1.75, lean: 0.35, climb: 4.0 }
+            .Fly { long: 90.0, up: 16.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 9.0 }
+            // Down through the middle of a planet cut in two, and up again on its other side.
+            .Boxes, .Through { radius: 26.0, before: 1.0, after: 2.1415927, side: 20.0, model: 203 }, .Go(20.0)
+            .Fly { long: 90.0, up: 6.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 9.0 }
+            // Around a whirl that draws everybody in.
+            .Walls(.None), .Orbit { radius: 44.0, turn: -3.2, lean: 0.3, climb: -8.0, size: 24.0, pull: 5.0, model: 205 }, .Walls(.Both), .Go(20.0)
+            .Fly { long: 100.0, up: 0.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 8.0 }
+            .Pad { x: 0.0, half_wide: 2.4 }, .Around { radius: 17.0, turn: 6.2831855, side: 20.0, model: 204 }
+            .Go(10.0)
+            .Fly { long: 110.0, up: 8.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 8.0 }
+            // A ribbon that turns over twice, past the platform.
+            .Roll { long: 60.0, turn: 6.2831855 }, .Boxes, .Go(36.0), .Barrel { radius: 9.0, long: 80.0, turn: -6.2831855 }, .Go(70.0)
+            .Fly { long: 200.0, up: -16.0, side: 0.0, turn: 0.0, dip: 0.0, roll: 0.0, high: 8.0 }
+            // The wide way around and home, with the finish in sight.
+            .Pad { x: 0.0, half_wide: 2.4 }, .Bend { radius: 80.0, turn: -2.95, lean: 0.35, climb: -24.0 }, .Land { high: 8.0 }
+        ] }]
+        scatter: [
+            Scatter { model: 231, how: .Space, every: 70.0, near: 8.0, far: 120.0, small: 0.8, large: 3.0, wide: 9.0 }
+            Scatter { model: 232, how: .Space, every: 60.0, near: 8.0, far: 120.0, small: 0.6, large: 2.4, wide: 9.0 }
+            Scatter { model: 233, how: .Space, every: 14.0, near: 14.0, far: 90.0, wide: 14.0 }
+            Scatter { model: 235, how: .Space, every: 12.0, near: 30.0, far: 160.0, small: 0.8, large: 2.0, wide: 14.0 }
+            Scatter { model: 234, how: .Rows, every: 18.0, near: 0.4, far: 0.5, wide: 1.4, on_bridge: true }
+        ]
+    }
+}
