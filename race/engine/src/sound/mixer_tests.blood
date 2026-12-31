@@ -19,20 +19,43 @@ test "every command comes out as it went in" {
     assert m.command(c.view())
     let h = m.motors[2].want
     assert h.speed == 1.25 && h.gas == 1.0 && h.charge == 2.5 && h.air && h.motor == 5 && h.heard.gain == 0.2 && h.heard.pan == 1.0 && h.heard.pitch == 0.5
-    assert m.next_song == 3 && m.music_to == 0.0 && m.waiting.len() > 10
+    assert m.next_song == 3 && m.volume_to == 0.0 && m.wants() == 3
+}
+
+/// A pack with every number the mixer asks for: noise, half of it packed four bits a frame, loops where loops belong.
+priv fn noise_pack(mut s: u32) -> Vec<u8> {
+    let ids: Vec<u32> = [1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 110, 120, 130, 140, 150, 160, 170, 180]
+    let loops = ids.len()
+    for c in CUE_LIST { for p in sound.cue_parts(c) { for t in 0..p.takes { if !ids.contains(p.id + t) { ids.push(p.id + t) } } } }
+    let b = std.bytes.Bytes.new()
+    b.push_str("TSP1")
+    b.push_u32_le(ids.len().to_u32())
+    let size: u64 = 28 + 2000
+    let first = (8 + ids.len() * 16 + 15) / 16 * 16
+    for i in 0..ids.len() { for x in [6u32, ids[i], (first + i * size).to_u32(), size.to_u32()] { b.push_u32_le(x) } }
+    while b.len() < first { b.push_byte(0) }
+    for i in 0..ids.len() {
+        let packed = i % 2 == 0
+        let frames: u32 = if packed { 4000 } else { 1000 }
+        for x in [44100u32, 1, 0, if i < loops { frames - 8 } else { 0 }, if packed { 1 } else { 0 }, frames] { b.push_u32_le(x) }
+        b.push_u32_le((if i < 9 { 30.0f32 + i.to_f32() * 8.0 } else { 0.0f32 }).to_bits())
+        for _ in 0..2000 { b.push_byte(((sound.dice(mut s) + 1.0) * 127.9).to_u8()) }
+    }
+    std.bytes.Bytes.into_vec(move b)
 }
 
 test "whatever arrives, the sound stays a number between -1 and 1" (seed: u64) {
     let m = Mixer.new(if seed % 2 == 0 { 48000.0 } else { 44100.0 })
     let s = (seed.to_u32() + 3) * 91711
+    assert m.load(noise_pack(mut s))
     let out: [f32; 256] = [0.0; 256]
     let loud: f32 = 0.0
     for turn in 0..1500 {
         let b: Vec<u8> = []
-        let n = ((sound.hiss(mut s) + 1.0) * 20.0).to_u64()
-        for k in 0..n { b.push(if k == 0 { ((sound.hiss(mut s) + 1.0) * 5.4).to_u8() } else { ((sound.hiss(mut s) + 1.0) * 127.9).to_u8() }) }
+        let n = ((sound.dice(mut s) + 1.0) * 20.0).to_u64()
+        for k in 0..n { b.push(if k == 0 { ((sound.dice(mut s) + 1.0) * 5.4).to_u8() } else { ((sound.dice(mut s) + 1.0) * 127.9).to_u8() }) }
         // Half are real commands with random numbers, so all the voices and motors get used.
-        if turn % 2 == 0 { b = [2, (turn % 4).to_u8(), 7, 255, 255, 255, 255, 255, 255, 255, ((sound.hiss(mut s) + 1.0) * 127.0).to_u8(), 255, 1, 255, 255, 1, (turn % 41).to_u8(), 255, 0, 255] }
+        if turn % 2 == 0 { b = [2, (turn % 4).to_u8(), 7, 255, 255, 255, 255, 255, 255, 255, ((sound.dice(mut s) + 1.0) * 127.0).to_u8(), 255, 1, 255, 255, 1, (turn % 41).to_u8(), 255, 0, 255] }
         let _ = m.command(b)
         m.render(mut out)
         for x in out {
@@ -47,8 +70,14 @@ test "a warm mixer allocates nothing" {
     let m = Mixer.new(48000.0)
     let c = Commands.new()
     let out: [f32; 256] = [0.0; 256]
+    let s: u32 = 5
+    assert m.load(noise_pack(mut s))
     c.song(.Volcano)
-    for k in 0..4 { c.kart(k.to_u8(), Hum { speed: 1.0, gas: 1.0, boost: 1.0, skid: 1.0, charge: 2.0 }) }
+    let piece: Vec<f32> = Vec.with_capacity(100000)
+    for _ in 0..100000 { piece.push(sound.dice(mut s) * 0.3) }
+    m.music(2, 50000, piece)
+    assert m.wants() == 2 || m.wants() == -1
+    for k in 0..4 { c.kart(k.to_u8(), Hum { speed: 1.0, gas: 1.0, boost: 1.0, skid: 1.0, charge: 2.0, well: 1.0, flight: 1.0, ground: .Snow }) }
     let _ = m.command(c.view())
     for _ in 0..50 { m.render(mut out) }
     c.clear()
@@ -59,4 +88,29 @@ test "a warm mixer allocates nothing" {
     let _ = m.command(c.view())
     for _ in 0..2000 { m.render(mut out) }
     assert std.perf.heap_allocs() == before
+}
+
+test "a damaged pack is refused or loses only what is broken, and the game goes on" (seed: u64) {
+    let s = (seed.to_u32() + 9) * 55511
+    let good = noise_pack(mut s)
+    let out: [f32; 256] = [0.0; 256]
+    for _ in 0..12 {
+        let b = good.clone()
+        for _ in 0..40 {
+            // Mostly in the lists and the heads, where a wrong number could lead outside.
+            let at = ((sound.dice(mut s) + 1.0) * 0.4999 * (if sound.dice(mut s) > 0.0 { 1200.0 } else { b.len().to_f32() })).to_u64()
+            b[at] = ((sound.dice(mut s) + 1.0) * 127.9).to_u8()
+        }
+        if sound.dice(mut s) > 0.5 { b.truncate(((sound.dice(mut s) + 1.0) * 0.4999 * b.len().to_f32()).to_u64()) }
+        let m = Mixer.new(48000.0)
+        let _ = m.load(b)
+        let c = Commands.new()
+        for x in CUE_LIST { c.cue(x) }
+        for k in 0..4 { c.kart(k.to_u8(), Hum { speed: 1.0, gas: 1.0, boost: 1.0, skid: 1.0, charge: 2.0, motor: k.to_u8(), well: 1.0, flight: 1.0, ground: .Ice }) }
+        let _ = m.command(c.view())
+        for _ in 0..60 {
+            m.render(mut out)
+            for x in out { assert x >= -1.0 && x <= 1.0 }
+        }
+    }
 }

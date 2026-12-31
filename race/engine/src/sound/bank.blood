@@ -1,0 +1,189 @@
+/// The recordings, unpacked once when `sounds.pack` arrives.
+namespace engine.sound
+
+/// Frames in one block. Everything inside the mixer happens in these steps.
+pub const BLOCK: u64 = 32
+
+/// One recording. `from` and `frames` are places in `Bank.data`.
+@derive(Copy)
+pub struct Clip {
+    pub id: u32 = 0
+    pub from: u64 = 0
+    pub frames: u64 = 0
+    pub rate: f32 = 44100.0
+    pub looped: bool = false
+    /// The pitch of an engine loop, 0 for anything else.
+    pub hz: f32 = 0.0
+}
+
+/// Where a song turns back, in seconds, and how loud it is.
+@derive(Copy)
+pub struct Turn { pub song: u32, pub from: f32, pub long: f32, pub gain: f32, pub bpm: f32 }
+
+pub struct Bank { pub data: Vec<i16>, pub clips: Vec<Clip>, pub turns: Vec<Turn> }
+
+pub fn Bank.new() -> Bank { Bank { data: [], clips: [], turns: [] } }
+
+priv const STEPS: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190,
+    209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
+    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500,
+    20350, 22385, 24623, 27086, 29794, 32767,
+]
+
+priv fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+priv fn f32_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(u32_at(b, at)) }
+
+/// Four guard frames before and after every clip, so that reading between frames never has to look out.
+pub const GUARD: u64 = 4
+
+/// Reads a pack. A damaged entry is left out, and only that one.
+pub fn Bank.read(b: [u8]) -> Bank {
+    let bank = Bank.new()
+    let entries = engine.pack_entries(b) catch { _ => return bank }
+    let room: u64 = 0
+    for e in entries { if e.kind == 6 { room += e.size.to_u64() * 2 + 32 } }
+    bank.data = Vec.with_capacity<i16>(room)
+    for e in entries {
+        let d: [u8] = b[e.from.to_u64()..(e.from.to_u64() + e.size.to_u64())]
+        if e.kind == 7 && d.len() >= 16 {
+            let t = Turn { song: e.id, from: f32_at(d, 0), long: f32_at(d, 4), gain: f32_at(d, 8), bpm: f32_at(d, 12) }
+            if t.from >= 0.0 && t.long > 1.0 && t.long < 1000.0 && t.gain >= 0.0 && t.gain < 8.0 { bank.turns.push(t) }
+        }
+        if e.kind == 6 && d.len() > 28 { bank.add(e.id, d) }
+    }
+    bank
+}
+
+/// One entry of kind 6: rate, channels, loop start, loop end, format, then the number of frames, the pitch and the data.
+priv fn Bank.add(mut bank: Bank, id: u32, d: [u8]) {
+    let rate = u32_at(d, 0)
+    let loop_end = u32_at(d, 12).to_u64()
+    let format = u32_at(d, 16)
+    let frames = u32_at(d, 20).to_u64()
+    let hz = f32_at(d, 24)
+    let data: [u8] = d[28..d.len()]
+    let need = if format == 0 { frames * 2 } else { (frames + 1) / 2 }
+    if rate < 4000 || rate > 96000 || u32_at(d, 4) != 1 || format > 1 || frames < 8 || need > data.len() || loop_end > frames || !(hz >= 0.0 && hz < 2000.0) { return }
+    for _ in 0..GUARD { bank.data.push(0) }
+    let from = bank.data.len()
+    if format == 0 {
+        for i in 0..frames {
+            let v = data[i * 2].to_i32() | (data[i * 2 + 1].to_i32() << 8)
+            bank.data.push((if v >= 32768 { v - 65536 } else { v }).to_i16())
+        }
+    } else {
+        let value: i32 = 0
+        let at: i32 = 0
+        for i in 0..frames {
+            let two = data[i / 2]
+            let c = (if i % 2 == 0 { two & 15 } else { two >> 4 }).to_i32()
+            let step = STEPS[at.to_u64()]
+            let d = (step >> 3) + (if c & 4 != 0 { step } else { 0 }) + (if c & 2 != 0 { step >> 1 } else { 0 }) + (if c & 1 != 0 { step >> 2 } else { 0 })
+            value = std.num.clamp(if c & 8 != 0 { value - d } else { value + d }, -32768, 32767)
+            at = std.num.clamp(at + (if c & 4 == 0 { -1 } else { ((c & 3) + 1) * 2 }), 0, 88)
+            bank.data.push(value.to_i16())
+        }
+    }
+    let long = if loop_end > 0 { loop_end } else { frames }
+    let looped = loop_end > 0
+    if looped {
+        // Past the end comes the beginning again, and before the beginning the end.
+        for i in 0..frames - long { bank.data[from + i] = bank.data[from + long + i] }
+        bank.data.truncate(from + long)
+        for i in 0..GUARD { bank.data[from - GUARD + i] = bank.data[from + long - GUARD + i] }
+        for i in 0..GUARD {
+            let v = bank.data[from + i]
+            bank.data.push(v)
+        }
+    } else {
+        for _ in 0..GUARD { bank.data.push(0) }
+    }
+    bank.clips.push(Clip { id, from, frames: long, rate: rate.to_f32(), looped, hz })
+}
+
+pub const NONE: u64 = 0xffff
+
+/// The place of clip number `id`, `NONE` when the pack does not have it.
+pub fn Bank.find(b: Bank, id: u32) -> u64 {
+    for i in 0..b.clips.len() { if b.clips[i].id == id { return i } }
+    NONE
+}
+
+/// The sound between four frames, `t` of the way from the second to the third.
+@inline
+pub fn between(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    let c1 = 0.5 * (c - a)
+    let c2 = a - 2.5 * b + 2.0 * c - 0.5 * d
+    let c3 = 0.5 * (d - a) + 1.5 * (b - c)
+    ((c3 * t + c2) * t + c1) * t + b
+}
+
+/// Reads one place of `data`. `at` is at least one frame in, and two before the end.
+@inline
+pub fn read(data: [i16], at: u64, t: f32) -> f32 {
+    between(data[at - 1].to_f32(), data[at].to_f32(), data[at + 1].to_f32(), data[at + 2].to_f32(), t) * 3.0517578e-5
+}
+
+/// Everything of one block, left and right.
+pub struct Desk { pub left: [f32; 32], pub right: [f32; 32] }
+
+pub fn Desk.new() -> Desk { Desk { left: [0.0; 32], right: [0.0; 32] } }
+
+/// White noise, -1 to 1. Only for choosing and for small differences, it is never heard.
+@inline
+@overflow(wrap)
+pub fn dice(mut s: u32) -> f32 {
+    s ^= s << 13
+    s ^= s >> 17
+    s ^= s << 5
+    std.f32.from_bits((s >> 9) | 0x4000_0000) - 3.0
+}
+
+/// Loudness left and right for a place from -1 to 1.
+pub fn panned(pan: f32) -> (f32, f32) {
+    let (s, c) = std.f32.sin_cos((std.f32.clamp(pan, -1.0, 1.0) + 1.0) * 0.78539816)
+    (c, s)
+}
+
+/// How much of the way to go in one block, when most of it should take `time` seconds.
+pub fn pace(step: f32, time: f32) -> f32 { 1.0 - (-step / time).exp() }
+
+/// One playing recording.
+@derive(Copy)
+pub struct Voice {
+    pub live: bool = false
+    pub clip: u64 = 0
+    pub at: f64 = 0.0
+    pub step: f64 = 1.0
+    pub left: f32 = 0.0
+    pub right: f32 = 0.0
+    /// Higher ones never give way to lower ones.
+    pub rank: u8 = 0
+    /// 1 while it plays, on its way to 0 when it has to stop.
+    pub level: f32 = 1.0
+    pub ending: bool = false
+}
+
+/// Adds one block. `from` and `to` are the loudness of the effects at its start and end.
+pub fn Voice.run(mut v: Voice, mut d: Desk, b: Bank, from: f32, to: f32) {
+    let c = b.clips[v.clip]
+    let next = if v.ending { std.f32.max(v.level - 0.12, 0.0) } else { v.level }
+    let g = v.level * from
+    let rise = (next * to - g) / 32.0
+    let end = c.frames.to_f64()
+    for i in 0..BLOCK {
+        if v.at >= end {
+            v.live = false
+            return
+        }
+        let whole = v.at.to_u64()
+        let x = read(b.data, c.from + whole, (v.at - whole.to_f64()).to_f32()) * g
+        g += rise
+        d.left[i] += x * v.left
+        d.right[i] += x * v.right
+        v.at += v.step
+    }
+    v.level = next
+    if v.ending && next <= 0.0 { v.live = false }
+}

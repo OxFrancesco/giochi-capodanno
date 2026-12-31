@@ -1,50 +1,48 @@
-/// Turns commands into sound. It lives in an audio worklet with its own Wasm instance.
+/// Turns commands and recordings into sound. It lives in an audio worklet with its own Wasm instance.
 namespace engine
 
-priv const VOICES: u64 = 64
+priv const VOICES: u64 = 40
 priv const NO_SONG: u64 = 99
-/// The last lap is this much faster, and this many semitones higher.
-priv const HURRY: f32 = 1.12
-priv const HURRY_KEYS: f32 = 2.0
 /// Nothing gets louder than this: one decibel under full scale.
 priv const CEILING: f32 = 0.89
+/// The music sits under the effects.
+priv const MUSIC: f32 = 0.62
 
-/// A note of a cue that has not started yet.
+/// A part of a cue that has not started yet.
 @derive(Copy)
-priv struct Waiting { strike: sound.Strike, left: f32, gain: f32, pan: f32, keys: f32 }
+priv struct Waiting { clip: u64, left: f32, gain: f32, pan: f32, pitch: f32, rank: u8 }
 
 pub struct Mixer {
     priv rate: f32
+    priv bank: sound.Bank
     priv voices: Vec<sound.Voice>
     priv motors: Vec<sound.Motor>
     priv desk: sound.Desk
-    priv room: sound.Room
-    priv echo: sound.Echo
 
     // Music.
-    priv tunes: Vec<sound.Tune>
+    priv reels: Vec<sound.Reel>
+    priv player: sound.Player
     priv song: u64
     priv next_song: u64
-    /// In sixteenths since the song began.
-    priv clock: f32
+    priv soon: u64
     priv fade: f32
-    priv pace: f32
     priv hurry: bool
-    priv pump: f32
 
     // Effects.
-    priv strikes: Vec<sound.Strike>
-    /// Where the strikes of each cue begin, and the end of the last one.
+    priv parts: Vec<sound.Part>
+    /// Where the parts of each cue begin, and the end of the last one.
     priv begins: Vec<u64>
     priv since: Vec<f32>
+    /// Which take each part played last.
+    priv last_take: Vec<u32>
     priv waiting: Vec<Waiting>
     priv duck: f32
     priv duck_to: f32
     priv duck_left: f32
 
     // Loudness, now and wanted.
-    priv music: f32
-    priv music_to: f32
+    priv volume: f32
+    priv volume_to: f32
     priv effects: f32
     priv effects_to: f32
     priv open: f32
@@ -56,33 +54,74 @@ pub struct Mixer {
     priv given: u64
     priv held_peak: f32
     priv limit: f32
-    priv dc: [f32; 4]
     priv seed: u32
-    priv stolen: u32
+    priv pressed: f32
 }
 
-/// `rate` is the sample rate of the audio context, usually 48000 or 44100. Allocates everything it will ever need.
+/// `rate` is the sample rate of the audio context, usually 48000 or 44100. Silent until `load` brings the recordings.
 pub fn Mixer.new(rate: f32) -> Mixer {
     let hz = if rate >= 8000.0 && rate <= 192000.0 { rate } else { 48000.0 }
-    let tunes: Vec<sound.Tune> = []
-    for i in 0..5 { tunes.push(sound.score(i).tune()) }
-    let strikes: Vec<sound.Strike> = []
+    let parts: Vec<sound.Part> = []
     let begins: Vec<u64> = [0]
     for i in 0..CUES {
-        for s in sound.cue_strikes(CUE_LIST[i]) { strikes.push(s) }
-        begins.push(strikes.len())
+        for p in sound.cue_parts(CUE_LIST[i]) { parts.push(p) }
+        begins.push(parts.len())
     }
     Mixer {
-        rate: hz
+        rate: hz, bank: sound.Bank.new()
         voices: Vec.filled<sound.Voice>(VOICES, sound.Voice {})
         motors: Vec.filled<sound.Motor>(4, sound.Motor {})
-        desk: sound.Desk.new(), room: sound.Room.new(hz), echo: sound.Echo.new()
-        tunes, song: NO_SONG, next_song: NO_SONG, clock: 0.0, fade: 1.0, pace: 1.0, hurry: false, pump: 0.0
-        strikes, begins, since: Vec.filled<f32>(CUES, 9.0), waiting: Vec.with_capacity<Waiting>(128)
+        desk: sound.Desk.new()
+        reels: [sound.Reel.empty(), sound.Reel.empty()], player: sound.Player.new()
+        song: NO_SONG, next_song: NO_SONG, soon: NO_SONG, fade: 1.0, hurry: false
+        last_take: Vec.filled<u32>(parts.len(), 0), parts, begins, since: Vec.filled<f32>(CUES, 9.0), waiting: Vec.with_capacity<Waiting>(128)
         duck: 0.0, duck_to: 0.0, duck_left: 0.0
-        music: 1.0, music_to: 1.0, effects: 1.0, effects_to: 1.0, open: 1.0, paused: false
-        held: [0.0; 64], ready: [0.0; 64], given: 64, held_peak: 0.0, limit: 1.0, dc: [0.0; 4], seed: 1, stolen: 0
+        volume: 1.0, volume_to: 1.0, effects: 1.0, effects_to: 1.0, open: 1.0, paused: false
+        held: [0.0; 64], ready: [0.0; 64], given: 64, held_peak: 0.0, limit: 1.0, seed: 1, pressed: 0.0
     }
+}
+
+/// The bytes of `sounds.pack`. False when there is nothing to use in them: then there is no sound, and nothing else happens.
+pub fn Mixer.load(mut m: Mixer, b: [u8]) -> bool {
+    let bank = sound.Bank.read(b)
+    if bank.clips.is_empty() { return false }
+    for v in mut m.voices { v.live = false }
+    m.waiting.clear()
+    m.bank = move bank
+    for e in mut m.motors { e.reload() }
+    true
+}
+
+/// A piece of the music for song number `song`: interleaved stereo at the rate of the mixer. `total` is the number of frames of the whole song.
+/// The pieces come in order. A song that is not needed any more makes room for this one.
+pub fn Mixer.music(mut m: Mixer, song: u32, total: u32, piece: [f32]) {
+    let n = song.to_u64()
+    if n > 5 || total < 48000 || total > 20_000_000 { return }
+    let at: u64 = 2
+    for i in 0..2 { if m.reels[i].song == n { at = i } }
+    if at == 2 {
+        at = if m.reels[0].song == m.song { 1 } else { 0 }
+        let r = sound.Reel { song: n, data: Vec.with_capacity<i16>(total.to_u64() * 2), total: total.to_u64(), have: 0, from: 0.0, long: 0.0, gain: 1.0 }
+        for t in m.bank.turns {
+            if t.song != song { continue }
+            r.gain = t.gain
+            // Room to go on past the end while the beginning fades in.
+            if (t.from + t.long + 0.05) * m.rate <= total.to_f32() {
+                r.from = (t.from * m.rate).to_f64()
+                r.long = t.long.to_f64() * m.rate.to_f64()
+            }
+        }
+        m.reels[at] = move r
+    }
+    let room = m.reels[at].total * 2 - m.reels[at].data.len()
+    for i in 0..std.num.min(piece.len() / 2 * 2, room) { m.reels[at].data.push((std.f32.clamp(piece[i], -1.0, 1.0) * 32767.0).to_i16()) }
+    m.reels[at].have = m.reels[at].data.len() / 2
+}
+
+/// The number of the song whose file is missing here, -1 for none.
+pub fn Mixer.wants(m: Mixer) -> i32 {
+    for n in [m.next_song, m.soon] { if n <= 5 && m.reels[0].song != n && m.reels[1].song != n { return n.to_i32() } }
+    -1
 }
 
 /// Reads the bytes of `Commands.view`. False when they are damaged; everything before the damage still counts.
@@ -112,6 +151,9 @@ pub fn Mixer.command(mut m: Mixer, b: [u8]) -> bool {
                     skid: sound.from_unit(b[at + 6])
                     charge: sound.from_ratio(b[at + 7])
                     rough: sound.from_unit(b[at + 8])
+                    ground: ROLLING_LIST[std.num.min(b[at + 12], 5).to_u64()]
+                    well: sound.from_unit(b[at + 13])
+                    flight: sound.from_unit(b[at + 14])
                     heard: Heard { gain: sound.from_unit(b[at + 9]), pan: sound.from_signed(b[at + 10]), pitch: sound.from_ratio(b[at + 11]) }
                 }
             },
@@ -122,23 +164,25 @@ pub fn Mixer.command(mut m: Mixer, b: [u8]) -> bool {
             sound.C_SONG => {
                 let n = b[at + 1].to_u64()
                 if n > 5 { return false }
-                if n == 5 { n = 4 }
                 if n != m.song || m.next_song != n {
                     m.next_song = n
                     if m.song == n { m.hurry = false }
                 }
             },
-            sound.C_PREPARE => {},
+            sound.C_PREPARE => {
+                if b[at + 1] > 5 { return false }
+                m.soon = b[at + 1].to_u64()
+            },
             sound.C_HUSH => { m.next_song = NO_SONG },
             sound.C_HURRY => { m.hurry = b[at + 1] != 0 },
             sound.C_VOLUME => {
-                m.music_to = sound.from_unit(b[at + 1])
+                m.volume_to = sound.from_unit(b[at + 1])
                 m.effects_to = sound.from_unit(b[at + 2])
             },
             sound.C_PAUSE => { m.paused = b[at + 1] != 0 },
             _ => {
                 m.waiting.clear()
-                for v in mut m.voices { if v.bus is .Effects { v.end() } }
+                for v in mut m.voices { v.ending = true }
                 for e in mut m.motors { e.want.heard.gain = 0.0 }
                 m.duck_left = 0.0
             },
@@ -148,108 +192,54 @@ pub fn Mixer.command(mut m: Mixer, b: [u8]) -> bool {
     true
 }
 
-/// Queues the notes of cue number `n`. The same cue twice within a moment is one.
+/// Queues the parts of cue number `n`. The same cue twice within a moment is one.
 priv fn Mixer.play(mut m: Mixer, n: u64, h: Heard) {
-    if m.since[n] < 0.03 || h.gain <= 0.0 { return }
+    if m.since[n] < 0.045 || h.gain <= 0.0 { return }
     m.since[n] = 0.0
-    let keys = if h.pitch > 0.05 { 12.0 * h.pitch.log2() } else { 0.0 }
-    let loud = h.gain * sound.cue_gain(CUE_LIST[n])
     let last: f32 = 0.0
+    let rank = sound.cue_rank(CUE_LIST[n])
     for i in m.begins[n]..m.begins[n + 1] {
-        let s = m.strikes[i]
-        last = std.f32.max(last, s.at + s.hold * 0.6)
-        if m.waiting.len() < 128 { m.waiting.push(Waiting { strike: s, left: s.at, gain: loud * s.gain, pan: h.pan + s.pan, keys }) }
+        let p = m.parts[i]
+        // Another take than the last time, so that it never sounds like a machine.
+        let take = if p.takes > 1 { (m.last_take[i] + 1 + ((sound.dice(mut m.seed) + 1.0) * 0.4999 * (p.takes - 1).to_f32()).to_u32()) % p.takes } else { 0 }
+        m.last_take[i] = take
+        let clip = m.bank.find(p.id + take)
+        if clip == sound.NONE { continue }
+        let pitch = p.pitch * (1.0 + p.loose * sound.dice(mut m.seed)) * h.pitch
+        let loud = p.gain * h.gain * (if p.loose > 0.0 { 1.0 + 0.1 * sound.dice(mut m.seed) } else { 1.0 })
+        last = std.f32.max(last, p.at + m.bank.clips[clip].frames.to_f32() / (m.bank.clips[clip].rate * std.f32.max(pitch, 0.1)))
+        if m.waiting.len() < 128 { m.waiting.push(Waiting { clip, left: p.at, gain: loud, pan: h.pan + p.pan, pitch, rank }) }
     }
     let duck = sound.cue_duck(CUE_LIST[n]) * h.gain
     if duck > m.duck_to || m.duck_left <= 0.0 { m.duck_to = duck }
-    if duck > 0.0 { m.duck_left = std.f32.max(m.duck_left, last) }
+    if duck > 0.0 { m.duck_left = std.f32.max(m.duck_left, last * 0.8) }
 }
 
-/// Finds a free voice. When all are busy the quietest one gives way.
-priv fn Mixer.start(mut m: Mixer, v: sound.Voice) {
-    let best: u64 = 0
+/// Finds a free voice. When all are busy, one that matters less gives way.
+priv fn Mixer.start(mut m: Mixer, w: Waiting) {
+    let best = VOICES
     let least: f32 = 1.0e9
     for i in 0..VOICES {
-        if !m.voices[i].live {
-            m.voices[i] = v
-            return
-        }
-        let l = m.voices[i].loudness()
-        if l < least {
-            least = l
+        let v = m.voices[i]
+        let worth = if v.live { v.rank.to_f32() * 10.0 + v.left + v.right + (if v.at < 2000.0 { 1.0 } else { 0.0 }) } else { -1.0 }
+        if worth < least && (!v.live || v.rank <= w.rank) {
+            least = worth
             best = i
         }
     }
-    m.stolen += 1
-    m.voices[best] = v
+    if best == VOICES { return }
+    if m.voices[best].live { m.pressed += 1.0 }
+    let (l, r) = sound.panned(w.pan)
+    m.voices[best] = sound.Voice {
+        live: true, clip: w.clip, step: (m.bank.clips[w.clip].rate / m.rate * std.f32.clamp(w.pitch, 0.2, 4.0)).to_f64()
+        left: l * w.gain * 1.2, right: r * w.gain * 1.2, rank: w.rank
+    }
 }
 
-@overflow(wrap)
-priv fn Mixer.dice(mut m: Mixer) -> u32 {
-    m.seed = m.seed * 1664525 + 1013904223
-    m.seed
-}
-
-/// Starts the notes that are due in the next block.
-priv fn Mixer.conduct(mut m: Mixer, step: f32) {
-    if m.song != m.next_song {
-        m.fade -= step / (if m.song == NO_SONG { 0.001 } else { 0.35 })
-        if m.fade > 0.0 { return }
-        for v in mut m.voices { if !(v.bus is .Effects) { v.end() } }
-        m.song = m.next_song
-        m.clock = 0.0
-        m.fade = 1.0
-        m.hurry = false
-        m.pace = 1.0
-        if m.song < 5 {
-            for l in mut m.tunes[m.song].lines { l.next = 0 }
-            // Three sixteenths of the new song.
-            m.echo.want = 45.0 / m.tunes[m.song].bpm * m.rate
-        }
-    } else if m.fade < 1.0 {
-        // It was about to change, and then stayed.
-        m.fade = std.f32.min(1.0, m.fade + step / 0.35)
-    }
-    if m.song > 4 { return }
-    m.pace += ((if m.hurry { HURRY } else { 1.0 }) - m.pace) * (1.0 - (-step / 0.3).exp())
-    let keys = if m.hurry { HURRY_KEYS } else { 0.0 }
-    let sixteenth = 15.0 / (m.tunes[m.song].bpm * m.pace)
-    let lines = m.tunes[m.song].lines.len()
-    for i in 0..lines {
-        loop {
-            let l = m.tunes[m.song].lines[i].next
-            if l >= m.tunes[m.song].lines[i].notes.len() { break }
-            let n = m.tunes[m.song].lines[i].notes[l]
-            if m.tunes[m.song].swung(n.at.to_f32()) > m.clock { break }
-            m.tunes[m.song].lines[i].next = l + 1
-            let patch = m.tunes[m.song].lines[i].patch
-            let drum = m.tunes[m.song].lines[i].drum
-            let gain = m.tunes[m.song].lines[i].gain * n.loud.to_f32() / 100.0
-            let pan = m.tunes[m.song].lines[i].pan
-            let wide = m.tunes[m.song].lines[i].wide
-            let hold = n.long.to_f32() * sixteenth * m.tunes[m.song].lines[i].gate
-            if drum > 0 {
-                if drum == 2 { m.pump = m.tunes[m.song].pump }
-                let v = sound.Voice.start(patch, .Drums, n.key.to_f32(), std.f32.min(patch.decay, 0.5), gain, pan, m.dice())
-                m.start(v)
-            } else if wide > 0.0 {
-                let key = n.key.to_f32() + keys
-                let a = sound.Voice.start(patch, .Music, key - wide / 100.0, hold, gain * 0.72, pan - 0.5, m.dice())
-                m.start(a)
-                let b = sound.Voice.start(patch, .Music, key + wide / 100.0, hold, gain * 0.72, pan + 0.5, m.dice())
-                m.start(b)
-            } else {
-                let v = sound.Voice.start(patch, .Music, n.key.to_f32() + keys, hold, gain, pan, m.dice())
-                m.start(v)
-            }
-        }
-    }
-    m.clock += step / sixteenth
-    let steps = m.tunes[m.song].steps
-    if m.clock >= steps {
-        m.clock -= steps
-        for l in mut m.tunes[m.song].lines { l.next = 0 }
-    }
+/// Which reel holds the song that plays, 2 when it has not come.
+priv fn Mixer.reel(m: Mixer) -> u64 {
+    for i in 0..2 { if m.reels[i].song == m.song && m.song != NO_SONG { return i } }
+    2
 }
 
 /// Makes the next 32 frames in `ready`.
@@ -261,22 +251,26 @@ priv fn Mixer.block(mut m: Mixer) {
         m.ready = [0.0; 64]
         return
     }
-
-    // Loudness of the three groups, before and after this block.
-    let soft = 1.0 - (-step / 0.05).exp()
-    let tune_gain = if m.song < 5 { m.tunes[m.song].gain } else { 1.0 }
-    let drums0 = m.music * m.fade * (1.0 - m.duck) * tune_gain
-    let music0 = drums0 * (1.0 - m.pump)
+    let soft = sound.pace(step, 0.05)
+    let music0 = m.volume * m.fade * (1.0 - m.duck) * MUSIC
     let effects0 = m.effects
-    m.conduct(step)
-    m.music += (m.music_to - m.music) * soft
+    if m.song != m.next_song {
+        m.fade = if m.song == NO_SONG { 0.0 } else { m.fade - step / 0.45 }
+        if m.fade <= 0.0 {
+            m.fade = 0.0
+            m.song = m.next_song
+            m.player.rewind()
+            m.hurry = false
+        }
+    } else {
+        m.fade = std.f32.min(m.fade + step / 0.02, 1.0)
+    }
+    m.volume += (m.volume_to - m.volume) * soft
     m.effects += (m.effects_to - m.effects) * soft
     m.duck_left -= step
-    if m.duck_left > 0.0 { m.duck += (m.duck_to - m.duck) * (1.0 - (-step / 0.02).exp()) } else { m.duck *= (-step / 0.35).exp() }
-    m.pump *= (-step / 0.11).exp()
-    let gain1 = if m.song < 5 { m.tunes[m.song].gain } else { 1.0 }
-    let drums1 = m.music * std.f32.max(m.fade, 0.0) * (1.0 - m.duck) * gain1
-    let music1 = drums1 * (1.0 - m.pump)
+    m.duck += ((if m.duck_left > 0.0 { m.duck_to } else { 0.0 }) - m.duck) * sound.pace(step, if m.duck_left > 0.0 { 0.08 } else { 0.5 })
+    let music1 = m.volume * m.fade * (1.0 - m.duck) * MUSIC
+    m.player.hurry = std.f32.clamp(m.player.hurry + (if m.hurry { step } else { -step }) / 0.6, 0.0, 1.0)
 
     for t in mut m.since { t += step }
     let i: u64 = 0
@@ -287,52 +281,41 @@ priv fn Mixer.block(mut m: Mixer) {
             let last = m.waiting.len() - 1
             m.waiting[i] = m.waiting[last]
             m.waiting.truncate(last)
-            let v = sound.Voice.start(w.strike.patch, .Effects, w.strike.key + w.keys, w.strike.hold, w.gain, w.pan, m.dice())
-            m.start(v)
+            m.start(w)
             continue
         }
         i += 1
     }
 
-    m.desk.clear()
-    for v in mut m.voices {
-        if !v.live { continue }
-        match v.bus {
-            .Drums => v.run(mut m.desk, m.rate, drums0, drums1),
-            .Music => v.run(mut m.desk, m.rate, music0, music1),
-            .Effects => v.run(mut m.desk, m.rate, effects0, m.effects),
-        }
+    for k in 0..sound.BLOCK {
+        m.desk.left[k] = 0.0
+        m.desk.right[k] = 0.0
     }
-    for k in 0..4 { m.motors[k].run(mut m.desk, m.rate, effects0, m.effects, k == 0) }
-    m.echo.run(mut m.desk)
-    m.room.run(mut m.desk)
+    for v in mut m.voices { if v.live { v.run(mut m.desk, m.bank, effects0, m.effects) } }
+    for k in 0..4 { m.motors[k].run(mut m.desk, m.bank, m.rate, effects0, m.effects, k == 0) }
+    let r = m.reel()
+    if r < 2 && (music0 > 0.0 || music1 > 0.0) { let _ = m.player.run(mut m.desk, m.reels[r], music0, music1) }
 
-    // The way out: no hum under 20 Hz, and a limiter that knows one block ahead.
-    let keep = 1.0 - 110.0 / m.rate
+    // The way out: a limiter that knows one block ahead and lets go slowly, so it is never heard working.
     let fresh: [f32; 64] = [0.0; 64]
     let peak: f32 = 0.0
-    let (lx, ly, rx, ry) = (m.dc[0], m.dc[1], m.dc[2], m.dc[3])
-    let rise = (m.open - open) / sound.BLOCK.to_f32()
+    let rise = (m.open - open) / 32.0
     for f in 0..sound.BLOCK {
-        let l = m.desk.left[f]
-        let r = m.desk.right[f]
-        ly = l - lx + keep * ly
-        ry = r - rx + keep * ry
-        lx = l
-        rx = r
         let g = open + rise * f.to_f32()
-        fresh[f * 2] = ly * g
-        fresh[f * 2 + 1] = ry * g
-        peak = std.f32.max(peak, std.f32.max((ly * g).abs(), (ry * g).abs()))
+        let l = m.desk.left[f] * g
+        let x = m.desk.right[f] * g
+        fresh[f * 2] = l
+        fresh[f * 2 + 1] = x
+        peak = std.f32.max(peak, std.f32.max(l.abs(), x.abs()))
+        if !std.f32.is_finite(l + x) { peak = std.f32.INFINITY }
     }
-    m.dc = [lx, ly, rx, ry]
-    if !std.f32.is_finite(peak) || !std.f32.is_finite(ly + ry) {
+    if !std.f32.is_finite(peak) {
         m.recover()
         return
     }
     let need = std.f32.min(1.0, CEILING / std.f32.max(std.f32.max(peak, m.held_peak), 0.0001))
     let begin = m.limit
-    let end = std.f32.min(need, begin + (1.0 - begin) * (1.0 - (-step / 0.12).exp()))
+    let end = std.f32.min(need, begin + (1.0 - begin) * sound.pace(step, 0.3))
     for f in 0..sound.BLOCK {
         let g = begin + (end - begin) * (f + 1).to_f32() / 32.0
         m.ready[f * 2] = std.f32.clamp(m.held[f * 2] * g, -1.0, 1.0)
@@ -347,9 +330,6 @@ priv fn Mixer.block(mut m: Mixer) {
 priv fn Mixer.recover(mut m: Mixer) {
     for v in mut m.voices { v.live = false }
     for k in 0..4 { m.motors[k] = sound.Motor { want: m.motors[k].want } }
-    m.room.clear()
-    m.echo.clear()
-    m.dc = [0.0; 4]
     m.held = [0.0; 64]
     m.held_peak = 0.0
     m.ready = [0.0; 64]
@@ -367,35 +347,8 @@ pub fn Mixer.render(mut m: Mixer, mut out: [f32]) {
     }
 }
 
-/// The bytes of `sounds.pack`. False when they are damaged: then there is no sound, and nothing else happens.
-pub fn Mixer.load(mut m: Mixer, b: [u8]) -> bool { b.len() > 0 && m.rate > 0.0 }
+/// How far the limiter turns everything down now, 1 is not at all. For tests and tuning.
+pub fn Mixer.held_down(m: Mixer) -> f32 { m.limit }
 
-/// A piece of the music for song number `song`: interleaved stereo at the rate of the mixer. `total` is the number of frames of the whole song.
-pub fn Mixer.music(mut m: Mixer, song: u32, total: u32, piece: [f32]) { if song > 9 && total > 0 && piece.len() > 0 { m.seed += 1 } }
-
-/// The number of the song whose file is missing here, -1 for none.
-pub fn Mixer.wants(m: Mixer) -> i32 { if m.rate > 0.0 { -1 } else { 0 } }
-
-/// How many voices sound now, for tests and tuning.
-pub fn Mixer.busy(m: Mixer) -> u64 {
-    let n: u64 = 0
-    for v in m.voices { if v.live { n += 1 } }
-    n
-}
-
-/// How often a voice had to give way because all were busy.
-pub fn Mixer.stolen(m: Mixer) -> u32 { m.stolen }
-
-/// Length of a song in seconds at its normal pace, for tests and tuning.
-pub fn Mixer.seconds(m: Mixer, s: Song) -> f32 {
-    let t = sound.song_number(s).to_u64()
-    m.tunes[t].steps * 15.0 / m.tunes[t].bpm
-}
-
-/// Leaves only track `line` of a song, to measure how loud each instrument is. False when there is no such track.
-pub fn Mixer.solo(mut m: Mixer, s: Song, line: u64) -> bool {
-    let t = sound.song_number(s).to_u64()
-    if line >= m.tunes[t].lines.len() { return false }
-    for i in 0..m.tunes[t].lines.len() { if i != line { m.tunes[t].lines[i].notes.clear() } }
-    true
-}
+/// How often a sound had to give way because all voices were busy.
+pub fn Mixer.stolen(m: Mixer) -> u32 { m.pressed.to_u32() }

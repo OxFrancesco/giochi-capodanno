@@ -162,8 +162,8 @@ test "damaged events change nothing" (seed: u64) {
     let s = (seed.to_u32() + 1) * 77777
     for _ in 0..4000 {
         let b: Vec<u8> = []
-        let n = ((sound.hiss(mut s) + 1.0) * 16.0).to_u64()
-        for k in 0..n { b.push(if k == 0 { ((sound.hiss(mut s) + 1.0) * 5.0).to_u8() } else { ((sound.hiss(mut s) + 1.0) * 127.0).to_u8() }) }
+        let n = ((sound.dice(mut s) + 1.0) * 16.0).to_u64()
+        for k in 0..n { b.push(if k == 0 { ((sound.dice(mut s) + 1.0) * 5.0).to_u8() } else { ((sound.dice(mut s) + 1.0) * 127.0).to_u8() }) }
         i.event(b)
         i.frame(0.016)
         let d = i.drive()

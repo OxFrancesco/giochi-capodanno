@@ -1,0 +1,146 @@
+/// Plays one long recording round and round, and faster in the last lap without making it sound small.
+///
+/// Faster means: a semitone up, which nobody hears as a chipmunk, and for the rest short jumps ahead. Each jump goes to a place that looks
+/// like the one it leaves, and the two are blended, so the beat gets quicker and the notes stay whole.
+namespace engine.sound
+
+/// The recording of one song. It fills up while it plays.
+pub struct Reel { pub song: u64, pub data: Vec<i16>, pub total: u64, pub have: u64, pub from: f64, pub long: f64, pub gain: f32 }
+
+pub fn Reel.empty() -> Reel { Reel { song: 99, data: [], total: 0, have: 0, from: 0.0, long: 0.0, gain: 1.0 } }
+
+/// Frames between two jumps, frames of the blend, and how far a jump may look around.
+priv const EVERY: u64 = 4800
+priv const BLEND: u64 = 480
+priv const LOOK: i64 = 330
+priv const SEMITONE: f64 = 1.0594631
+
+pub struct Player {
+    pub at: f64
+    /// Where the old place goes on while it fades, and how many frames of that are left.
+    old: f64
+    left: u64
+    /// Frames until the next jump, and the best place found so far.
+    until: u64
+    look: i64
+    best: i64
+    best_like: f32
+    /// How many frames the music is behind the pace it should have.
+    owed: f64
+    /// 0 normal, 1 the last lap.
+    pub hurry: f32
+}
+
+pub fn Player.new() -> Player { Player { at: 0.0, old: 0.0, left: 0, until: EVERY, look: -330, owed: 0.0, best: 0, best_like: -1.0e30, hurry: 0.0 } }
+
+pub fn Player.rewind(mut p: Player) {
+    p.at = 0.0
+    p.left = 0
+    p.until = EVERY
+    p.look = -LOOK
+    p.best = 0
+    p.best_like = -1.0e30
+    p.hurry = 0.0
+    p.owed = 0.0
+}
+
+/// How alike the recording is at two places, by a few frames of it.
+priv fn alike(data: [i16], a: u64, b: u64) -> f32 {
+    let sum: f32 = 0.0
+    let power: f32 = 1.0
+    for k in 0..60 {
+        let x = data[(a + k * 8) * 2].to_f32() + data[(a + k * 8) * 2 + 1].to_f32()
+        let y = data[(b + k * 8) * 2].to_f32() + data[(b + k * 8) * 2 + 1].to_f32()
+        sum += x * y
+        power += y * y
+    }
+    sum / power.sqrt()
+}
+
+/// Adds one block, and answers false when the recording has not come far enough yet.
+pub fn Player.run(mut p: Player, mut d: Desk, r: Reel, from: f32, to: f32) -> bool {
+    let step = 1.0 + (SEMITONE - 1.0) * p.hurry.to_f64()
+    let end = if r.long > 0.0 { r.from + r.long } else { r.total.to_f64() - 2000.0 }
+    let reach = p.at.to_u64() + 2048
+    if reach > r.have && r.have < r.total { return false }
+    if r.total < 48000 || r.have < 4096 { return false }
+
+    // The last lap needs 12% more than the recording gives in the same time; the semitone is half of it.
+    if p.hurry > 0.99 && p.left == 0 {
+        let extra = (p.owed + p.until.to_f64() * (1.12 - step)).to_i64()
+        let here = p.at.to_u64()
+        if p.until > 0 && p.look <= LOOK && p.at + 6000.0 < end && here + 6000 < r.have {
+            // A few places in every block, so that no block costs much more than another.
+            for _ in 0..8 {
+                if p.look > LOOK { break }
+                let ahead = here.to_i64() + (p.until.to_f64() * step).to_i64()
+                let there = ahead + extra + p.look
+                if there > 0 && ahead > 0 {
+                    // Standing still always looks the same, so only a real step counts.
+                    let like = if extra + p.look < 96 { -1.0e29 } else { alike(r.data, ahead.to_u64(), there.to_u64()) }
+                    if like > p.best_like {
+                        p.best_like = like
+                        p.best = extra + p.look
+                    }
+                }
+                p.look += 6
+            }
+        }
+        if p.until <= BLOCK {
+            if p.best_like > -1.0e28 && p.at + 6000.0 < end {
+                p.old = p.at + (p.until.to_f64() * step)
+                p.at = p.old + p.best.to_f64()
+                p.left = BLEND
+                p.owed -= p.best.to_f64()
+            }
+            p.until = EVERY
+            p.look = -LOOK
+            p.best_like = -1.0e30
+        } else {
+            p.until -= BLOCK
+            p.owed += BLOCK.to_f64() * (1.12 - step)
+        }
+    }
+    // Back to the beginning of the loop. The recording goes on a little past its end, just as it does after its beginning.
+    if p.at >= end && p.left == 0 {
+        p.old = p.at
+        p.at = if r.long > 0.0 { p.at - r.long } else { 0.0 }
+        p.left = BLEND
+        p.until = EVERY
+        p.look = -LOOK
+        p.best_like = -1.0e30
+    }
+
+    let g = from * r.gain
+    let rise = (to * r.gain - g) / 32.0
+    let last = r.have.to_f64() - 4.0
+    for i in 0..BLOCK {
+        let (l, x) = pair(r.data, std.f64.min(p.at, last))
+        if p.left > 0 {
+            let (ol, ox) = pair(r.data, std.f64.min(p.old, last))
+            let k = p.left.to_f32() / BLEND.to_f32()
+            l = l * (1.0 - k) + ol * k
+            x = x * (1.0 - k) + ox * k
+            p.old += step
+            p.left -= 1
+        }
+        d.left[i] += l * g
+        d.right[i] += x * g
+        g += rise
+        p.at += step
+    }
+    true
+}
+
+/// Left and right at a place between two frames.
+@inline
+priv fn pair(data: [i16], at: f64) -> (f32, f32) {
+    let whole = if at < 1.0 { 1u64 } else { at.to_u64() }
+    let t = (at - whole.to_f64()).to_f32()
+    let i = whole * 2
+    if t < 0.0001 { return (data[i].to_f32() * 3.0517578e-5, data[i + 1].to_f32() * 3.0517578e-5) }
+    (
+        between(data[i - 2].to_f32(), data[i].to_f32(), data[i + 2].to_f32(), data[i + 4].to_f32(), t) * 3.0517578e-5,
+        between(data[i - 1].to_f32(), data[i + 1].to_f32(), data[i + 3].to_f32(), data[i + 5].to_f32(), t) * 3.0517578e-5,
+    )
+}

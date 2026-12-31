@@ -1,262 +1,97 @@
-/// The sounds of things that happen. A cue is a few notes, each with its own patch and moment.
+/// Which recordings a cue plays. The numbers are those of engine/sounds/recipe.py, times ten.
 namespace engine.sound
 
 @derive(Copy)
-pub struct Strike {
+pub struct Part {
+    /// The first take, and how many there are to choose from.
+    pub id: u32
+    pub takes: u32 = 1
     /// Seconds after the cue starts.
-    pub at: f32
-    pub patch: Patch
-    pub key: f32
-    pub hold: f32
+    pub at: f32 = 0.0
     pub gain: f32 = 1.0
+    /// Faster and higher above 1.
+    pub pitch: f32 = 1.0
+    /// How different it may sound each time: this part of the pitch, up or down.
+    pub loose: f32 = 0.04
     pub pan: f32 = 0.0
 }
 
-/// How much the music steps back for a cue, 0 to 1.
+/// How much the music steps back for a cue, 0 to 1. Gentle: it should be felt, not noticed.
 pub fn cue_duck(c: engine.Cue) -> f32 {
     match c {
-        .Go => 0.3, .LastLap => 0.75, .Finish | .Won => 0.85, .Lap => 0.35, .HitFizz | .HitTriple | .HitCork | .HitSeeker | .HitStorm => 0.5,
-        .HitSpill | .HitBubble | .Splash => 0.4, .UseStorm => 0.55, .Boost | .Charged3 => 0.2, .Wall => 0.2, .Warning => 0.25, .Light => 0.2, _ => 0.0,
+        .Finish | .Won => 0.7, .LastLap => 0.45, .Go | .Lap | .UseStorm | .HitStorm => 0.25, .HitFizz | .HitTriple | .HitCork | .HitSeeker | .HitSpill | .HitBubble => 0.2, _ => 0.0,
     }
 }
 
-/// Brings the cues to the same loudness: chimes sound louder than puffs of air.
-pub fn cue_gain(c: engine.Cue) -> f32 {
+/// 0 gives way first, 3 never does.
+pub fn cue_rank(c: engine.Cue) -> u8 {
     match c {
-        .Boost | .Pad => 1.6, .UseSeeker => 1.4, .Jump | .Land | .Wall | .UseCork => 1.3, .Tap | .Back => 1.2,
-        .LastLap => 0.9, .Go | .Trick | .Got | .Finish | .Won => 0.8, .Lap => 0.62, .UseBubble => 0.55, _ => 1.0,
+        .Go | .Light | .Lap | .LastLap | .Finish | .Won | .Crowd => 3
+        .Tap | .Back | .Toggle | .Ready | .Join | .Warning | .Got | .Box | .Burst1 | .Burst2 | .Burst3 | .Boost | .Charged1 | .Charged2 | .Charged3 => 2
+        .Roll | .Bump | .Land | .Tile => 0
+        _ => 1
     }
 }
 
-priv fn beep(cut: f32, decay: f32) -> Patch { Patch { a: .Square, b: .Sine, ratio: 2.0, b_level: 0.3, pass: .Low, cut, decay, sustain: 0.0, release: 0.05, gain: 0.34, room: 0.12 } }
-priv fn chime(decay: f32) -> Patch { Patch { a: .Sine, b: .Sine, ratio: 3.0, fm: 0.8, fm_time: 0.12, decay, release: 0.2, gain: 0.5, room: 0.25, echo: 0.0 } }
-priv fn puff(cut: f32, sweep: f32, time: f32) -> Patch { Patch { a: .Off, noise: 1.4, pass: .Band, cut, q: 1.1, sweep, sweep_time: time, attack: 0.012, decay: time, release: 0.12, gain: 0.7, room: 0.12 } }
-priv fn thud(bend: f32, decay: f32) -> Patch { Patch { a: .Sine, bend, bend_time: 0.05, noise: 0.5, noise_time: 0.03, decay, release: 0.05, drive: 0.6, gain: 0.95, room: 0.08 } }
-priv fn zap(slide: f32, decay: f32) -> Patch { Patch { a: .Saw, b: .Square, ratio: 1.5, b_level: 0.5, slide, pass: .Low, cut: 3400.0, q: 1.4, decay, release: 0.05, drive: 0.4, gain: 0.4, room: 0.15 } }
-
-/// The notes of a cue.
-pub fn cue_strikes(c: engine.Cue) -> Vec<Strike> {
-    let crack = Patch { a: .Off, noise: 1.6, noise_time: 0.12, pass: .High, cut: 1800.0, decay: 0.12, release: 0.04, drive: 0.5, gain: 0.55, room: 0.2 }
-    let boom = Patch { a: .Sine, bend: 22.0, bend_time: 0.09, noise: 1.0, noise_time: 0.25, pass: .Low, cut: 900.0, sweep: 2.0, sweep_time: 0.1, decay: 0.55, release: 0.2, drive: 0.9, gain: 1.0, room: 0.2 }
-    let bubble = Patch { a: .Sine, bend: -9.0, bend_time: 0.05, slide: 30.0, decay: 0.08, release: 0.03, gain: 0.5, room: 0.18 }
+pub fn cue_parts(c: engine.Cue) -> Vec<Part> {
     match c {
-        .Hop | .Squeal | .Tile => cue_strikes(.Jump),
-        .Burst1 | .Burst2 | .Burst3 | .Charge | .Launch => cue_strikes(.Boost),
-        .WallWood | .WallStone => cue_strikes(.Wall),
-        .Cheer | .Crowd => [],
-        .Tap => [Strike { at: 0.0, patch: chime(0.09), key: 84.0, hold: 0.04, gain: 0.55 }],
-        .Back => [Strike { at: 0.0, patch: chime(0.1), key: 76.0, hold: 0.04, gain: 0.55 }],
-        .Toggle => [Strike { at: 0.0, patch: chime(0.07), key: 81.0, hold: 0.03, gain: 0.5 }, Strike { at: 0.05, patch: chime(0.09), key: 88.0, hold: 0.04, gain: 0.5 }],
-        .Ready => [
-            Strike { at: 0.0, patch: chime(0.2), key: 77.0, hold: 0.06, gain: 0.7 }
-            Strike { at: 0.07, patch: chime(0.2), key: 81.0, hold: 0.06, gain: 0.7 }
-            Strike { at: 0.14, patch: chime(0.4), key: 84.0, hold: 0.2, gain: 0.8 }
-        ],
-        .Join => [Strike { at: 0.0, patch: chime(0.2), key: 72.0, hold: 0.06, gain: 0.55 }, Strike { at: 0.09, patch: chime(0.35), key: 79.0, hold: 0.15, gain: 0.55 }],
-        .Light => [
-            Strike { at: 0.0, patch: beep(2600.0, 0.6), key: 69.0, hold: 0.24, gain: 1.0 }
-            Strike { at: 0.0, patch: thud(12.0, 0.12), key: 45.0, hold: 0.1, gain: 0.5 }
-        ],
-        .Go => [
-            Strike { at: 0.0, patch: Patch { sustain: 0.6, ..beep(4200.0, 0.9) }, key: 81.0, hold: 0.55, gain: 1.0 }
-            Strike { at: 0.0, patch: Patch { sustain: 0.6, ..beep(4200.0, 0.9) }, key: 88.0, hold: 0.55, gain: 0.6 }
-            Strike { at: 0.0, patch: boom, key: 36.0, hold: 0.3, gain: 0.5 }
-        ],
-        .Jump => [
-            Strike { at: 0.0, patch: Patch { a: .Tri, slide: 60.0, decay: 0.2, release: 0.05, gain: 0.55, room: 0.1 }, key: 57.0, hold: 0.16, gain: 0.8 }
-            Strike { at: 0.0, patch: puff(900.0, 0.0, 0.14), key: 60.0, hold: 0.1, gain: 0.5 }
-        ],
-        .Trick => [
-            Strike { at: 0.0, patch: chime(0.18), key: 79.0, hold: 0.05, gain: 0.8 }
-            Strike { at: 0.055, patch: chime(0.18), key: 83.0, hold: 0.05, gain: 0.8 }
-            Strike { at: 0.11, patch: chime(0.35), key: 88.0, hold: 0.12, gain: 0.9 }
-        ],
-        .Land => [Strike { at: 0.0, patch: thud(10.0, 0.14), key: 38.0, hold: 0.1, gain: 0.75 }, Strike { at: 0.0, patch: puff(520.0, 0.6, 0.16), key: 60.0, hold: 0.08, gain: 0.6 }],
-        .Wall => [
-            Strike { at: 0.0, patch: thud(20.0, 0.2), key: 40.0, hold: 0.14, gain: 0.95 }
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.08, gain: 0.7 }
-            Strike { at: 0.0, patch: anvil(), key: 62.0, hold: 0.1, gain: 0.9 }
-        ],
-        .Bump => [
-            Strike { at: 0.0, patch: Patch { a: .Sine, bend: 7.0, bend_time: 0.06, vibrato: 1.2, vibrato_hz: 14.0, decay: 0.22, release: 0.05, drive: 0.3, gain: 0.8, room: 0.1 }, key: 52.0, hold: 0.16, gain: 0.9 }
-            Strike { at: 0.0, patch: puff(1500.0, 0.5, 0.05), key: 60.0, hold: 0.04, gain: 0.5 }
-        ],
-        .Boost => [
-            Strike { at: 0.0, patch: Patch { q: 1.5, ..puff(700.0, -1.6, 0.35) }, key: 60.0, hold: 0.4, gain: 1.0 }
-            Strike { at: 0.0, patch: Patch { a: .Saw, b: .Saw, ratio: 1.01, b_level: 1.0, slide: 34.0, pass: .Low, cut: 1800.0, sweep: -1.5, sweep_time: 0.25, decay: 0.5, release: 0.15, drive: 0.4, gain: 0.34, room: 0.15 }, key: 45.0, hold: 0.36, gain: 0.9 }
-            Strike { at: 0.0, patch: thud(16.0, 0.18), key: 36.0, hold: 0.1, gain: 0.7 }
-        ],
-        .Pad => [
-            Strike { at: 0.0, patch: Patch { q: 1.5, ..puff(1100.0, -1.4, 0.25) }, key: 60.0, hold: 0.26, gain: 0.9 }
-            Strike { at: 0.0, patch: zap(50.0, 0.3), key: 57.0, hold: 0.24, gain: 0.8 }
-            Strike { at: 0.04, patch: zap(50.0, 0.3), key: 64.0, hold: 0.24, gain: 0.6 }
-        ],
-        .Charged1 => [Strike { at: 0.0, patch: zap(24.0, 0.14), key: 69.0, hold: 0.1, gain: 0.6 }, Strike { at: 0.0, patch: chime(0.2), key: 81.0, hold: 0.06, gain: 0.6 }],
-        .Charged2 => [Strike { at: 0.0, patch: zap(24.0, 0.16), key: 74.0, hold: 0.12, gain: 0.7 }, Strike { at: 0.0, patch: chime(0.24), key: 86.0, hold: 0.06, gain: 0.7 }],
-        .Charged3 => [
-            Strike { at: 0.0, patch: zap(24.0, 0.2), key: 79.0, hold: 0.14, gain: 0.75 }
-            Strike { at: 0.0, patch: chime(0.3), key: 91.0, hold: 0.06, gain: 0.7 }
-            Strike { at: 0.06, patch: chime(0.4), key: 95.0, hold: 0.1, gain: 0.6 }
-        ],
-        .Splash => [
-            Strike { at: 0.0, patch: Patch { q: 0.7, ..puff(1300.0, 1.2, 0.5) }, key: 60.0, hold: 0.4, gain: 1.2 }
-            Strike { at: 0.0, patch: thud(14.0, 0.25), key: 34.0, hold: 0.15, gain: 0.7 }
-            Strike { at: 0.16, patch: bubble, key: 62.0, hold: 0.07, pan: -0.3 }
-            Strike { at: 0.25, patch: bubble, key: 67.0, hold: 0.07, gain: 0.8, pan: 0.3 }
-            Strike { at: 0.33, patch: bubble, key: 71.0, hold: 0.07, gain: 0.7 }
-            Strike { at: 0.44, patch: bubble, key: 76.0, hold: 0.06, gain: 0.5, pan: 0.2 }
-        ],
-        .Respawn => [
-            Strike { at: 0.0, patch: chime(0.3), key: 67.0, hold: 0.08, gain: 0.7 }
-            Strike { at: 0.09, patch: chime(0.3), key: 74.0, hold: 0.08, gain: 0.7 }
-            Strike { at: 0.18, patch: chime(0.5), key: 79.0, hold: 0.2, gain: 0.7 }
-            Strike { at: 0.0, patch: puff(2400.0, -2.0, 0.35), key: 60.0, hold: 0.3, gain: 0.35 }
-        ],
-        .Box => [
-            Strike { at: 0.0, patch: glass(), key: 84.0, hold: 0.06, gain: 1.0 }
-            Strike { at: 0.02, patch: glass(), key: 91.0, hold: 0.06, gain: 0.9, pan: -0.3 }
-            Strike { at: 0.05, patch: glass(), key: 96.0, hold: 0.06, gain: 0.8, pan: 0.3 }
-            Strike { at: 0.0, patch: Patch { gain: 0.35, ..crack }, key: 60.0, hold: 0.06, gain: 0.8 }
-        ],
-        .Roll => [Strike { at: 0.0, patch: Patch { echo: 0.0, room: 0.05, ..marimba() }, key: 83.0, hold: 0.03, gain: 0.5 }],
-        .Got => [
-            Strike { at: 0.0, patch: chime(0.2), key: 79.0, hold: 0.06, gain: 0.9 }
-            Strike { at: 0.06, patch: chime(0.45), key: 86.0, hold: 0.2, gain: 0.9 }
-            Strike { at: 0.06, patch: chime(0.45), key: 91.0, hold: 0.2, gain: 0.5 }
-        ],
-        // A shaken can that opens.
-        .UseFizz => [
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.04, gain: 0.8 }
-            Strike { at: 0.03, patch: Patch { sustain: 0.35, ..puff(4200.0, -1.0, 0.4) }, key: 60.0, hold: 0.45, gain: 0.8 }
-            Strike { at: 0.03, patch: zap(30.0, 0.35), key: 52.0, hold: 0.3, gain: 0.7 }
-        ],
+        .Tap => [Part { id: 700, loose: 0.02 }],
+        .Back => [Part { id: 710, loose: 0.0 }],
+        .Toggle => [Part { id: 720, loose: 0.0 }],
+        .Ready => [Part { id: 730, loose: 0.0 }],
+        .Join => [Part { id: 740, loose: 0.0 }],
+        .Light => [Part { id: 600, loose: 0.0, gain: 0.9 }],
+        .Go => [Part { id: 610, loose: 0.0, gain: 0.8 }, Part { id: 630, at: 0.1, loose: 0.0, gain: 0.45 }],
+        .Jump => [Part { id: 220, gain: 0.6, pitch: 1.1 }],
+        .Trick => [Part { id: 220, gain: 0.7, pitch: 1.35 }, Part { id: 420, at: 0.05, gain: 0.4, pitch: 1.12, loose: 0.0 }],
+        .Land => [Part { id: 300, takes: 2, gain: 0.7, loose: 0.08 }],
+        .Hop => [Part { id: 210, takes: 2, gain: 0.45, pitch: 1.15, loose: 0.06 }],
+        .Squeal => [Part { id: 200, takes: 2, gain: 0.5, loose: 0.06 }],
+        .Wall => [Part { id: 310, takes: 3, gain: 0.8, loose: 0.08 }, Part { id: 340, takes: 3, gain: 0.55, loose: 0.08 }],
+        .WallWood => [Part { id: 320, takes: 3, gain: 1.0, loose: 0.08 }],
+        .WallStone => [Part { id: 330, takes: 2, gain: 0.95, loose: 0.08 }, Part { id: 340, takes: 3, gain: 0.35, loose: 0.08 }],
+        .Bump => [Part { id: 340, takes: 3, gain: 0.8, loose: 0.1 }],
+        .Pad => [Part { id: 230, gain: 0.8, pitch: 1.15 }, Part { id: 240, gain: 0.4, pitch: 1.2 }],
+        .Burst1 => [Part { id: 220, gain: 0.75 }, Part { id: 240, gain: 0.3, pitch: 1.3 }],
+        .Boost | .Burst2 => [Part { id: 230, gain: 0.85, pitch: 1.05 }, Part { id: 240, gain: 0.55, pitch: 1.1 }],
+        .Burst3 => [Part { id: 230, gain: 1.0, pitch: 0.92 }, Part { id: 240, gain: 0.85 }, Part { id: 560, gain: 0.3, pitch: 1.3 }],
+        // The same glass a little higher each time, so the level can be heard.
+        .Charged1 => [Part { id: 250, gain: 0.32, pitch: 0.75, loose: 0.0 }],
+        .Charged2 => [Part { id: 250, gain: 0.38, pitch: 0.944, loose: 0.0 }],
+        .Charged3 => [Part { id: 250, gain: 0.42, pitch: 1.122, loose: 0.0 }, Part { id: 250, at: 0.07, gain: 0.34, pitch: 1.498, loose: 0.0 }],
+        .Splash => [Part { id: 350 }, Part { id: 480, at: 0.35, gain: 0.5 }],
+        .Respawn => [Part { id: 480, gain: 0.7 }, Part { id: 220, at: 0.1, gain: 0.5, pitch: 0.9 }],
+        .Box => [Part { id: 400, takes: 2, gain: 0.75 }],
+        .Roll => [Part { id: 410, gain: 0.35, loose: 0.05 }],
+        .Got => [Part { id: 420, gain: 0.6, loose: 0.0 }],
+        .UseFizz => [Part { id: 430, gain: 0.9 }, Part { id: 440, at: 0.25, gain: 0.6 }],
         .UseTriple => [
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.04, gain: 0.7 }
-            Strike { at: 0.07, patch: crack, key: 60.0, hold: 0.04, gain: 0.7, pan: -0.4 }
-            Strike { at: 0.14, patch: crack, key: 60.0, hold: 0.04, gain: 0.7, pan: 0.4 }
-            Strike { at: 0.03, patch: Patch { sustain: 0.35, ..puff(4200.0, -1.0, 0.45) }, key: 60.0, hold: 0.5, gain: 0.8 }
+            Part { id: 430, gain: 0.8 }, Part { id: 430, at: 0.13, gain: 0.7, pitch: 1.08, pan: -0.3 }, Part { id: 430, at: 0.26, gain: 0.7, pitch: 0.95, pan: 0.3 }
+            Part { id: 440, at: 0.45, gain: 0.6 }
         ],
-        // A cork that flies.
-        .UseCork => [
-            Strike { at: 0.0, patch: Patch { a: .Sine, bend: -14.0, bend_time: 0.03, decay: 0.08, release: 0.03, drive: 0.5, gain: 1.0, room: 0.2 }, key: 67.0, hold: 0.05, gain: 1.0 }
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.03, gain: 0.5 }
-            Strike { at: 0.03, patch: Patch { a: .Tri, slide: -40.0, decay: 0.3, release: 0.06, gain: 0.4, room: 0.2 }, key: 86.0, hold: 0.25, gain: 0.6 }
+        .UseCork => [Part { id: 450, takes: 2, gain: 1.0 }, Part { id: 220, at: 0.02, gain: 0.45, pitch: 1.4 }],
+        .UseSeeker => [Part { id: 460, gain: 0.75 }],
+        .UseSpill => [Part { id: 360, takes: 2, gain: 0.85, pitch: 0.85 }],
+        .UseBubble => [Part { id: 480, gain: 0.9, pitch: 0.8 }],
+        .UseStorm => [Part { id: 510, gain: 0.6 }, Part { id: 500, at: 0.05, gain: 1.0 }],
+        .HitFizz | .HitTriple => [Part { id: 470, gain: 0.8, pitch: 1.1 }, Part { id: 440, at: 0.05, gain: 0.6, pitch: 1.1 }],
+        .HitCork => [Part { id: 450, takes: 2, gain: 0.8, pitch: 0.8 }, Part { id: 320, takes: 3, gain: 0.8 }],
+        .HitSeeker => [Part { id: 560, gain: 0.8 }, Part { id: 470, at: 0.02, gain: 0.8 }],
+        .HitSpill => [Part { id: 200, takes: 2, gain: 0.7, pitch: 0.9 }, Part { id: 360, takes: 2, gain: 0.8 }],
+        .HitBubble => [Part { id: 490, takes: 3, gain: 1.0 }, Part { id: 360, takes: 2, at: 0.03, gain: 0.5, pitch: 1.2 }],
+        .HitStorm => [Part { id: 510, gain: 0.8 }, Part { id: 500, gain: 1.0, pitch: 1.15 }],
+        .Warning => [Part { id: 520, gain: 0.4, loose: 0.0 }],
+        .Lap => [Part { id: 620, gain: 0.5, loose: 0.0 }],
+        .LastLap => [
+            Part { id: 620, gain: 0.5, loose: 0.0 }, Part { id: 620, at: 0.28, gain: 0.5, loose: 0.0 }, Part { id: 620, at: 0.56, gain: 0.5, loose: 0.0 }
+            Part { id: 670, at: 0.95, gain: 0.7, loose: 0.0 }
         ],
-        .UseSeeker => [
-            Strike { at: 0.0, patch: beep(4000.0, 0.09), key: 81.0, hold: 0.05, gain: 0.8 }
-            Strike { at: 0.09, patch: beep(4000.0, 0.09), key: 88.0, hold: 0.05, gain: 0.8 }
-            Strike { at: 0.16, patch: Patch { q: 1.6, ..puff(900.0, -1.6, 0.4) }, key: 60.0, hold: 0.4, gain: 0.9 }
-            Strike { at: 0.16, patch: zap(44.0, 0.4), key: 50.0, hold: 0.35, gain: 0.6 }
-        ],
-        // Something wet dropped on the road.
-        .UseSpill => [
-            Strike { at: 0.0, patch: Patch { q: 0.8, ..puff(800.0, 1.0, 0.2) }, key: 60.0, hold: 0.14, gain: 1.0 }
-            Strike { at: 0.05, patch: bubble, key: 55.0, hold: 0.07 }
-            Strike { at: 0.13, patch: bubble, key: 59.0, hold: 0.07, gain: 0.8 }
-            Strike { at: 0.2, patch: bubble, key: 52.0, hold: 0.07, gain: 0.6 }
-        ],
-        .UseBubble => [
-            Strike { at: 0.0, patch: Patch { a: .Sine, slide: 26.0, vibrato: 0.7, vibrato_hz: 9.0, attack: 0.03, decay: 0.7, sustain: 0.3, release: 0.2, gain: 0.55, room: 0.35 }, key: 62.0, hold: 0.4, gain: 0.9 }
-            Strike { at: 0.05, patch: Patch { a: .Sine, slide: 26.0, vibrato: 0.7, vibrato_hz: 8.0, attack: 0.03, decay: 0.7, sustain: 0.3, release: 0.2, gain: 0.45, room: 0.35 }, key: 69.0, hold: 0.4, gain: 0.8 }
-            Strike { at: 0.3, patch: glass(), key: 93.0, hold: 0.1, gain: 0.6 }
-        ],
-        .UseStorm => [
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.1, gain: 1.1 }
-            Strike { at: 0.05, patch: Patch { gain: 0.9, decay: 1.1, ..boom }, key: 31.0, hold: 0.8, gain: 1.0 }
-            Strike { at: 0.28, patch: Patch { a: .Off, noise: 1.6, pass: .Low, cut: 380.0, vibrato: 1.0, attack: 0.06, decay: 1.0, release: 0.4, gain: 0.8, room: 0.4 }, key: 40.0, hold: 0.7, gain: 1.0 }
-            Strike { at: 0.0, patch: zap(-60.0, 0.4), key: 84.0, hold: 0.3, gain: 0.7 }
-        ],
-        .HitFizz | .HitTriple => [
-            Strike { at: 0.0, patch: boom, key: 38.0, hold: 0.25, gain: 0.9 }
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.08, gain: 0.9 }
-            Strike { at: 0.04, patch: puff(4600.0, 0.5, 0.5), key: 60.0, hold: 0.4, gain: 0.6 }
-        ],
-        .HitCork => [
-            Strike { at: 0.0, patch: Patch { a: .Sine, bend: 12.0, bend_time: 0.03, decay: 0.12, release: 0.04, drive: 0.6, gain: 1.0, room: 0.2 }, key: 55.0, hold: 0.08, gain: 1.0 }
-            Strike { at: 0.0, patch: anvil(), key: 70.0, hold: 0.08, gain: 0.8 }
-            Strike { at: 0.06, patch: Patch { a: .Tri, slide: -50.0, vibrato: 2.0, vibrato_hz: 11.0, decay: 0.5, release: 0.08, gain: 0.5, room: 0.2 }, key: 79.0, hold: 0.4, gain: 0.8 }
-        ],
-        .HitSeeker => [
-            Strike { at: 0.0, patch: boom, key: 34.0, hold: 0.35, gain: 1.1 }
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.1, gain: 1.0 }
-            Strike { at: 0.1, patch: Patch { a: .Tri, slide: -40.0, vibrato: 2.0, vibrato_hz: 10.0, decay: 0.6, release: 0.08, gain: 0.45, room: 0.2 }, key: 74.0, hold: 0.45, gain: 0.8 }
-        ],
-        .HitSpill => [
-            Strike { at: 0.0, patch: Patch { a: .Saw, vibrato: 1.6, vibrato_hz: 7.0, slide: -14.0, pass: .Band, cut: 1700.0, q: 2.5, attack: 0.02, decay: 0.7, sustain: 0.4, release: 0.08, gain: 0.6, room: 0.15 }, key: 81.0, hold: 0.5, gain: 0.8 }
-            Strike { at: 0.0, patch: puff(900.0, 0.8, 0.25), key: 60.0, hold: 0.2, gain: 0.9 }
-        ],
-        .HitBubble => [
-            Strike { at: 0.0, patch: Patch { a: .Sine, bend: 18.0, bend_time: 0.04, decay: 0.1, release: 0.03, gain: 0.8, room: 0.2 }, key: 74.0, hold: 0.06, gain: 1.0 }
-            Strike { at: 0.0, patch: puff(3200.0, 0.8, 0.12), key: 60.0, hold: 0.08, gain: 0.7 }
-            Strike { at: 0.06, patch: glass(), key: 88.0, hold: 0.08, gain: 0.7 }
-        ],
-        .HitStorm => [
-            Strike { at: 0.0, patch: crack, key: 60.0, hold: 0.12, gain: 1.2 }
-            Strike { at: 0.0, patch: zap(-90.0, 0.35), key: 88.0, hold: 0.3, gain: 1.0 }
-            Strike { at: 0.02, patch: boom, key: 33.0, hold: 0.4, gain: 1.0 }
-        ],
-        .Warning => [Strike { at: 0.0, patch: beep(3600.0, 0.12), key: 86.0, hold: 0.06, gain: 0.7 }, Strike { at: 0.12, patch: beep(3600.0, 0.12), key: 86.0, hold: 0.06, gain: 0.7 }],
-        .Lap => [
-            Strike { at: 0.0, patch: bell(), key: 76.0, hold: 0.1, gain: 0.9 }
-            Strike { at: 0.1, patch: bell(), key: 80.0, hold: 0.1, gain: 0.9 }
-            Strike { at: 0.2, patch: bell(), key: 83.0, hold: 0.4, gain: 1.0 }
-        ],
-        .LastLap => {
-            let b = Patch { gain: 0.36, ..brass() }
-            [
-                Strike { at: 0.0, patch: b, key: 67.0, hold: 0.09, gain: 1.0, pan: -0.2 }
-                Strike { at: 0.12, patch: b, key: 67.0, hold: 0.09, gain: 1.0, pan: -0.2 }
-                Strike { at: 0.24, patch: b, key: 72.0, hold: 0.09, gain: 1.0, pan: -0.2 }
-                Strike { at: 0.36, patch: b, key: 76.0, hold: 0.2, gain: 1.0, pan: -0.2 }
-                Strike { at: 0.6, patch: b, key: 74.0, hold: 0.09, gain: 1.0, pan: -0.2 }
-                Strike { at: 0.72, patch: b, key: 79.0, hold: 0.6, gain: 1.1, pan: -0.2 }
-                Strike { at: 0.0, patch: b, key: 60.0, hold: 0.09, gain: 0.8, pan: 0.2 }
-                Strike { at: 0.12, patch: b, key: 60.0, hold: 0.09, gain: 0.8, pan: 0.2 }
-                Strike { at: 0.24, patch: b, key: 64.0, hold: 0.09, gain: 0.8, pan: 0.2 }
-                Strike { at: 0.36, patch: b, key: 67.0, hold: 0.2, gain: 0.8, pan: 0.2 }
-                Strike { at: 0.6, patch: b, key: 65.0, hold: 0.09, gain: 0.8, pan: 0.2 }
-                Strike { at: 0.72, patch: b, key: 71.0, hold: 0.6, gain: 0.9, pan: 0.2 }
-                Strike { at: 0.72, patch: crash(), key: 60.0, hold: 0.7, gain: 0.8 }
-            ]
-        },
-        .Finish => {
-            let b = Patch { gain: 0.36, ..brass() }
-            [
-                Strike { at: 0.0, patch: b, key: 65.0, hold: 0.24, gain: 0.9 }
-                Strike { at: 0.0, patch: b, key: 69.0, hold: 0.24, gain: 0.9, pan: -0.3 }
-                Strike { at: 0.0, patch: b, key: 72.0, hold: 0.24, gain: 0.9, pan: 0.3 }
-                Strike { at: 0.3, patch: b, key: 67.0, hold: 0.24, gain: 0.9 }
-                Strike { at: 0.3, patch: b, key: 71.0, hold: 0.24, gain: 0.9, pan: -0.3 }
-                Strike { at: 0.3, patch: b, key: 74.0, hold: 0.24, gain: 0.9, pan: 0.3 }
-                Strike { at: 0.6, patch: b, key: 67.0, hold: 1.1, gain: 0.9 }
-                Strike { at: 0.6, patch: b, key: 72.0, hold: 1.1, gain: 0.9, pan: -0.3 }
-                Strike { at: 0.6, patch: b, key: 76.0, hold: 1.1, gain: 1.0, pan: 0.3 }
-                Strike { at: 0.6, patch: boom, key: 36.0, hold: 0.4, gain: 0.7 }
-                Strike { at: 0.6, patch: crash(), key: 60.0, hold: 1.0, gain: 0.9 }
-            ]
-        },
-        .Won => {
-            let b = Patch { gain: 0.34, ..brass() }
-            [
-                Strike { at: 0.0, patch: b, key: 72.0, hold: 0.1, gain: 1.0 }
-                Strike { at: 0.13, patch: b, key: 72.0, hold: 0.1, gain: 1.0 }
-                Strike { at: 0.26, patch: b, key: 74.0, hold: 0.1, gain: 1.0 }
-                Strike { at: 0.39, patch: b, key: 76.0, hold: 0.34, gain: 1.0 }
-                Strike { at: 0.39, patch: b, key: 67.0, hold: 0.34, gain: 0.8, pan: -0.3 }
-                Strike { at: 0.78, patch: b, key: 74.0, hold: 0.16, gain: 1.0 }
-                Strike { at: 0.78, patch: b, key: 70.0, hold: 0.16, gain: 0.8, pan: 0.3 }
-                Strike { at: 0.98, patch: b, key: 77.0, hold: 0.16, gain: 1.0 }
-                Strike { at: 0.98, patch: b, key: 74.0, hold: 0.16, gain: 0.8, pan: -0.3 }
-                Strike { at: 1.18, patch: b, key: 79.0, hold: 1.3, gain: 1.1 }
-                Strike { at: 1.18, patch: b, key: 76.0, hold: 1.3, gain: 0.8, pan: 0.3 }
-                Strike { at: 1.18, patch: b, key: 72.0, hold: 1.3, gain: 0.8, pan: -0.3 }
-                Strike { at: 1.18, patch: b, key: 48.0, hold: 1.3, gain: 0.9 }
-                Strike { at: 1.18, patch: boom, key: 36.0, hold: 0.4, gain: 0.7 }
-                Strike { at: 1.18, patch: crash(), key: 60.0, hold: 1.2, gain: 0.9 }
-                Strike { at: 1.4, patch: glass(), key: 91.0, hold: 0.1, gain: 0.8, pan: -0.4 }
-                Strike { at: 1.5, patch: glass(), key: 96.0, hold: 0.1, gain: 0.8, pan: 0.4 }
-                Strike { at: 1.6, patch: glass(), key: 100.0, hold: 0.1, gain: 0.8 }
-            ]
-        },
+        .Finish => [Part { id: 640, gain: 0.55, loose: 0.0 }, Part { id: 660, at: 0.3, gain: 0.8, loose: 0.0 }],
+        .Won => [Part { id: 640, gain: 0.7, loose: 0.0 }, Part { id: 650, at: 0.2, gain: 0.9, loose: 0.0 }],
+        .Charge => [Part { id: 550, gain: 0.6, loose: 0.0 }],
+        .Launch => [Part { id: 560, gain: 0.9 }, Part { id: 230, at: 0.03, gain: 0.9, pitch: 0.85 }],
+        .Tile => [Part { id: 570, takes: 2, gain: 0.5, loose: 0.08 }],
+        .Cheer => [Part { id: 630, gain: 0.7, loose: 0.0 }],
+        .Crowd => [Part { id: 640, gain: 0.8, loose: 0.0 }],
     }
 }

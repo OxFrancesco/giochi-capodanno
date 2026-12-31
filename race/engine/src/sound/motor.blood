@@ -1,130 +1,206 @@
-/// The motor, the tyres and the drift of one kart: one continuous sound that follows `engine.Hum`.
+/// The motor, the tyres, the drift and the air of one kart: loops that follow `engine.Hum`.
 namespace engine.sound
 
-@derive(Copy)
-pub struct Motor {
-    pub want: engine.Hum = engine.Hum { heard: engine.Heard { gain: 0.0 } }
-    /// Where each number is now, on its way to `want`.
-    now: engine.Hum = engine.Hum { heard: engine.Heard { gain: 0.0 } }
-    /// How fast it turns, 0 idle to 1 at the top of a gear.
-    turn: f32 = 0.0
-    gear: u8 = 0
-    phase: f32 = 0.0
-    whine: f32 = 0.0
-    spark: f32 = 0.0
-    beat: f32 = 0.0
-    rng: u32 = 77
-    low: f32 = 0.0
-    /// The two memories of each filter: exhaust, body, jet, tyre low, tyre high, stones.
-    z: [f32; 12] = [0.0; 12]
-}
+/// A recording of an engine at three speeds, slow to fast, and the pitch of its idle and its top.
+priv const MOTORS: [[u32; 3]; 3] = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+priv const SLOW: [f32; 3] = [50.0, 27.0, 29.0]
+priv const FAST: [f32; 3] = [122.0, 84.0, 112.0]
+priv const LOUD: [f32; 3] = [0.9, 1.1, 1.0]
+
+// The loops of one kart. The first three are the motor.
+priv const SKID: u64 = 3
+priv const GROUND: u64 = 4
+priv const GROUND_OLD: u64 = 5
+priv const SPARKS: u64 = 6
+priv const FLAME: u64 = 7
+priv const WIND: u64 = 8
+priv const WELL: u64 = 9
+priv const LOOPS: u64 = 10
+
+/// Dirt, grass, sand, snow, ice. The road itself is silent.
+priv const GROUNDS: [u32; 6] = [0, 110, 120, 110, 130, 140]
 
 /// Speeds where the next gear starts.
 priv const GEARS: [f32; 4] = [0.0, 0.34, 0.66, 1.02]
 
+@derive(Copy)
+pub struct Loop { clip: u64 = 0xffff, at: f64 = 0.0, gain: f32 = 0.0, want: f32 = 0.0, step: f64 = 1.0 }
+
+@derive(Copy)
+pub struct Motor {
+    pub want: engine.Hum = engine.Hum { heard: engine.Heard { gain: 0.0 } }
+    now: engine.Hum = engine.Hum { heard: engine.Heard { gain: 0.0 } }
+    loops: [Loop; 10] = [Loop {}; 10]
+    /// Which engine and which ground the loops were chosen for.
+    kind: u8 = 99
+    ground: u8 = 0
+    /// How fast the engine turns, 0 idle to 1 at the top of a gear.
+    turn: f32 = 0.0
+    gear: u8 = 0
+    /// Small slow changes, so that a long straight does not sound like a machine.
+    drift: f32 = 0.0
+    drift_to: f32 = 0.0
+    drift_left: f32 = 0.0
+    dull: f32 = 0.0
+    dull_right: f32 = 0.0
+    rng: u32 = 77
+}
+
 @inline
 priv fn go(mut x: f32, to: f32, by: f32) { x += (to - x) * by }
 
-/// A band-pass whose peak is as loud as what goes in.
-@inline
-priv fn band(mut z: [f32; 12], at: u64, x: f32, f: (f32, f32, f32, f32)) -> f32 {
-    let v3 = x - z[at + 1]
-    let v1 = f.0 * z[at] + f.1 * v3
-    let v2 = z[at + 1] + f.1 * z[at] + f.2 * v3
-    z[at] = 2.0 * v1 - z[at]
-    z[at + 1] = 2.0 * v2 - z[at + 1]
-    v1 * f.3
+/// Starts loop `n` at some place of its own, so that two karts never run in step.
+priv fn Motor.set(mut m: Motor, b: Bank, n: u64, id: u32) {
+    let c = if id == 0 { NONE } else { b.find(id) }
+    m.loops[n].clip = c
+    if c != NONE { m.loops[n].at = b.clips[c].frames.to_f64() * ((dice(mut m.rng) + 1.0) * 0.499).to_f64() }
 }
 
+/// New recordings came: every loop is looked up again.
+pub fn Motor.reload(mut m: Motor) { m.kind = 99 }
+
 /// Adds one block. `from` and `to` are the loudness of the effects.
-pub fn Motor.run(mut m: Motor, mut d: Desk, rate: f32, from: f32, to: f32, own: bool) {
+pub fn Motor.run(mut m: Motor, mut d: Desk, b: Bank, rate: f32, from: f32, to: f32, own: bool) {
     let w = m.want
     let was = m.now.heard.gain
     if was < 0.0005 && w.heard.gain < 0.0005 {
         m.now.heard.gain = 0.0
         return
     }
-    if was < 0.0005 { m.now = engine.Hum { heard: engine.Heard { gain: 0.0, ..w.heard }, ..w } }
+    if was < 0.0005 {
+        m.now = engine.Hum { heard: engine.Heard { gain: 0.0, ..w.heard }, ..w }
+        for l in mut m.loops { l.gain = 0.0 }
+    }
+    let kind = (w.motor % 3).to_u64()
+    if m.kind != w.motor {
+        let fresh = m.kind == 99
+        m.kind = w.motor
+        for i in 0..3 { m.set(b, i, MOTORS[kind][i]) }
+        if fresh {
+            m.set(b, SKID, 100)
+            m.set(b, SPARKS, 170)
+            m.set(b, FLAME, 160)
+            if own {
+                m.set(b, WIND, 150)
+                m.set(b, WELL, 180)
+            }
+        }
+    }
     let step = BLOCK.to_f32() / rate
-    let quick = 1.0 - (-step / 0.03).exp()
-    let calm = 1.0 - (-step / 0.09).exp()
+    let quick = pace(step, 0.03)
+    let calm = pace(step, 0.09)
     go(mut m.now.speed, w.speed, calm)
-    go(mut m.now.gas, w.gas, quick)
+    go(mut m.now.gas, w.gas, pace(step, 0.05))
     go(mut m.now.boost, w.boost, calm)
     go(mut m.now.skid, w.skid, quick)
     go(mut m.now.charge, w.charge, quick)
     go(mut m.now.rough, w.rough, calm)
+    go(mut m.now.well, w.well, calm)
+    go(mut m.now.flight, w.flight, calm)
     go(mut m.now.heard.gain, w.heard.gain, quick)
     go(mut m.now.heard.pan, w.heard.pan, calm)
     go(mut m.now.heard.pitch, w.heard.pitch, calm)
     let n = m.now
+    let tone = n.heard.pitch
+
+    m.drift_left -= step
+    if m.drift_left <= 0.0 {
+        m.drift_left = 0.09 + 0.05 * dice(mut m.rng)
+        m.drift_to = dice(mut m.rng)
+    }
+    go(mut m.drift, m.drift_to, pace(step, 0.12))
 
     // Three gears, so that a kart that speeds up also sings. Going down waits a little, so it never flickers.
     let g = m.gear.to_u64()
     if g < 2 && n.speed > GEARS[g + 1] { m.gear += 1 } else if g > 0 && n.speed < GEARS[g] - 0.05 { m.gear -= 1 }
     let at = m.gear.to_u64()
     let part = std.f32.clamp((n.speed - GEARS[at]) / (GEARS[at + 1] - GEARS[at]), 0.0, 1.3)
-    let floor: f32 = if at == 0 { 0.0 } else { 0.42 + 0.08 * at.to_f32() }
-    let turn = floor + (1.0 - floor) * part + (if w.air { 0.25 } else { 0.0 }) + n.boost * 0.18
-    go(mut m.turn, turn, 1.0 - (-step / 0.055).exp())
+    let floor: f32 = if at == 0 { 0.0 } else { 0.5 + 0.08 * at.to_f32() }
+    let turn = floor + (1.0 - floor) * part + (if w.air { 0.16 } else { 0.0 }) + n.boost * 0.14
+    go(mut m.turn, turn, pace(step, 0.07))
 
-    let kind = w.motor.to_f32()
-    let hz = (52.0 + kind * 3.4) * (1.0 + m.turn * 1.75) * n.heard.pitch
-    let dp = hz / rate
-    let load = std.f32.min(n.gas * 0.75 + n.boost * 0.4, 1.0)
-    let sharp = 5.0 + 9.0 * load
-    let end = (-sharp).exp()
-    let mean = (1.0 - end) / sharp
-    let exhaust = tune((250.0 + kind * 24.0) * (1.0 + 0.35 * m.turn), rate, 2.2)
-    let body = tune((760.0 + kind * 55.0) * (1.0 + 0.5 * m.turn), rate, 1.6)
-    let dull = 1.0 - (-std.f32.TAU * (420.0 + 2600.0 * load + 900.0 * m.turn) / rate).exp()
-    let loud = (0.34 + 0.4 * load + 0.16 * m.turn) * (if own { 0.26 } else { 0.42 })
-
-    let slide = if w.air { 0.0 } else { n.skid * n.skid * (1.0 - n.rough * 0.7) }
-    let tyre_low = tune(870.0 * n.heard.pitch * (0.9 + 0.2 * n.speed), rate, 7.0)
-    let tyre_high = tune(1930.0 * n.heard.pitch * (0.9 + 0.15 * n.speed), rate, 9.0)
-    let jet = tune(900.0 + 1700.0 * n.boost, rate, 0.9)
-    let stones = tune(330.0, rate, 0.7)
-    let gravel = if w.air { 0.0 } else { n.rough * std.f32.min(n.speed, 1.0) * 0.5 }
-    let spark_hz = 392.0 * (std.f32.min(n.charge, 3.2) * 0.42).exp2()
-    let sparks = if n.charge > 0.05 { std.f32.min(n.charge * 0.35, 0.8) * (if own { 0.11 } else { 0.05 }) } else { 0.0 }
-
-    let (s, c) = std.f32.sin_cos((std.f32.clamp(n.heard.pan, -1.0, 1.0) + 1.0) * 0.78539816)
-    let amp = was * from
-    let rise = (n.heard.gain * to - amp) / BLOCK.to_f32()
-    for i in 0..BLOCK {
-        m.phase += dp
-        if m.phase >= 1.0 {
-            m.phase -= 1.0
-            // Every second bang is weaker: that is what makes it a small two-stroke and not an organ.
-            m.beat = if m.beat > 0.9 { 0.72 } else { 1.0 }
-        }
-        let noise = hiss(mut m.rng)
-        let bang = ((-sharp * m.phase).exp() - mean) - 0.5 * (1.0 - end) * blep(m.phase, dp)
-        let raw = bang * m.beat + noise * 0.05 * load
-        m.low += (raw - m.low) * dull
-        let x = (m.low * 0.9 + band(mut m.z, 0, raw, exhaust) * 1.5 + band(mut m.z, 2, raw, body) * 0.8 * load) * loud
-        if n.boost > 0.01 {
-            m.whine += hz * 7.0 / rate
-            m.whine -= std.f32.floor(m.whine)
-            x += (band(mut m.z, 4, noise, jet) * 0.34 + sine(m.whine) * 0.02) * n.boost
-        }
-        if slide > 0.001 { x += (band(mut m.z, 6, noise, tyre_low) * 1.0 + band(mut m.z, 8, noise, tyre_high) * 0.75) * slide }
-        if gravel > 0.001 { x += band(mut m.z, 10, noise, stones) * gravel }
-        if sparks > 0.0 {
-            m.spark += spark_hz / rate
-            if m.spark >= 1.0 { m.spark -= 1.0 }
-            let flutter = 0.55 + 0.45 * sine((m.phase * 0.5 + m.beat * 0.5).fract())
-            x += wave(.Pulse, m.spark, spark_hz / rate) * sparks * flutter
-        }
-        x = soft(x * 1.4) * 0.72 * amp
-        amp += rise
-        let l = x * c
-        let r = x * s
-        d.left[i] += l
-        d.right[i] += r
-        d.room_left[i] += l * 0.05
-        d.room_right[i] += r * 0.05
+    let load = std.f32.min(n.gas * 0.85 + n.boost * 0.4, 1.0)
+    let hz = SLOW[kind] * std.f32.pow(FAST[kind] / SLOW[kind], m.turn) * (1.0 + (w.motor / 3).to_f32() * 0.055) * (1.0 + 0.009 * m.drift)
+    // Without gas the slower recording takes over, played faster: duller, the way an engine sounds that is being pushed.
+    let colour = hz * (0.72 + 0.28 * load)
+    let loud = LOUD[kind] * (0.42 + 0.42 * load + 0.16 * std.f32.min(m.turn, 1.0)) * (1.0 + 0.05 * m.drift) * (if own { 0.3 } else { 0.42 })
+    let pitch: [f32; 3] = [0.0; 3]
+    for i in 0..3 { pitch[i] = if m.loops[i].clip == NONE { 0.0 } else { b.clips[m.loops[i].clip].hz } }
+    for i in 0..3 {
+        m.loops[i].want = 0.0
+        if pitch[i] <= 0.0 { continue }
+        let share: f32 = 1.0
+        if i > 0 && pitch[i - 1] > 0.0 && colour < pitch[i] { share = 1.0 - (pitch[i] / colour).log2() / (pitch[i] / pitch[i - 1]).log2() }
+        if i < 2 && pitch[i + 1] > 0.0 && colour > pitch[i] { share = 1.0 - (colour / pitch[i]).log2() / (pitch[i + 1] / pitch[i]).log2() }
+        if share > 0.0 { m.loops[i].want = (share * 1.5707963).sin() * loud }
+        m.loops[i].step = (b.clips[m.loops[i].clip].rate / rate * hz * tone / pitch[i]).to_f64()
     }
-    for k in 0..12 { if !std.f32.is_finite(m.z[k]) { m.z[k] = 0.0 } }
+
+    let roll = std.f32.min(n.speed, 1.2)
+    let ground = if w.ground is .Road { if n.rough > 0.3 { 2u8 } else { 0u8 } } else { ground_number(w.ground) }
+    if ground != m.ground {
+        // The old ground fades out in the other loop.
+        m.loops[GROUND_OLD] = m.loops[GROUND]
+        m.ground = ground
+        m.loops[GROUND].gain = 0.0
+        m.set(b, GROUND, GROUNDS[ground.to_u64()])
+    }
+    let slide = if w.air { 0.0 } else { n.skid }
+    let loose = if m.ground == 0 { 1.0 } else { 0.25 }
+    let wide = if own { 1.0 } else { 1.25 }
+    m.loop_to(b, rate, SKID, slide * slide * loose * 0.34 * wide, tone * (0.9 + 0.16 * roll + 0.012 * m.drift))
+    m.loop_to(b, rate, GROUND, if w.air || m.ground == 0 { 0.0 } else { roll * (0.5 + 0.3 * slide) }, tone * (0.75 + 0.3 * roll) * (if m.ground == 3 { 0.8 } else { 1.0 }))
+    m.loops[GROUND_OLD].want = 0.0
+    m.loop_to(b, rate, SPARKS, if n.charge > 0.05 { std.f32.min(0.1 + n.charge * 0.09, 0.4) * wide } else { 0.0 }, tone * (0.8 + 0.14 * std.f32.min(n.charge, 3.0)))
+    m.loop_to(b, rate, FLAME, n.boost * 0.3 * wide, tone * (0.95 + 0.25 * n.boost))
+    if own {
+        let air = std.f32.clamp((n.speed - 0.55) * 0.9, 0.0, 1.0)
+        m.loop_to(b, rate, WIND, air * air * 0.34 + n.flight * 0.5, 0.8 + 0.3 * roll + 0.25 * n.flight)
+        m.loop_to(b, rate, WELL, n.well * 0.5, 0.85 + 0.3 * n.well)
+    }
+
+    let block: [f32; 32] = [0.0; 32]
+    let near: [f32; 32] = [0.0; 32]
+    for k in 0..LOOPS {
+        let l = m.loops[k]
+        if l.clip == NONE || (l.gain < 0.0004 && l.want < 0.0004) {
+            m.loops[k].gain = 0.0
+            continue
+        }
+        let c = b.clips[l.clip]
+        let end = c.frames.to_f64()
+        let next = l.gain + (l.want - l.gain) * (if k < 3 { pace(step, 0.025) } else { pace(step, 0.045) })
+        let rise = (next - l.gain) / 32.0
+        for i in 0..BLOCK {
+            let whole = l.at.to_u64()
+            let x = read(b.data, c.from + whole, (l.at - whole.to_f64()).to_f32()) * l.gain
+            if k < 3 { block[i] += x } else { near[i] += x }
+            l.gain += rise
+            l.at += l.step
+            if l.at >= end { l.at -= end }
+        }
+        l.gain = next
+        m.loops[k] = l
+    }
+
+    // The motor gets brighter with gas, and everything duller with distance.
+    let far = std.f32.max(m.now.heard.gain, 0.02)
+    let bright = 1.0 - (-std.f32.TAU * (1500.0 + 9000.0 * load) / rate).exp()
+    let open = if own { 1.0 } else { 1.0 - (-std.f32.TAU * (900.0 + 14000.0 * far) / rate).exp() }
+    let (l, r) = panned(n.heard.pan)
+    let amp = was * from
+    let rise = (n.heard.gain * to - amp) / 32.0
+    for i in 0..BLOCK {
+        m.dull += (block[i] - m.dull) * bright + 1.0e-20
+        m.dull_right += (m.dull + near[i] - m.dull_right) * open + 1.0e-20
+        let x = m.dull_right * amp * 1.414
+        amp += rise
+        d.left[i] += x * l
+        d.right[i] += x * r
+    }
+}
+
+priv fn Motor.loop_to(mut m: Motor, b: Bank, rate: f32, n: u64, gain: f32, tone: f32) {
+    m.loops[n].want = gain
+    if m.loops[n].clip != NONE { m.loops[n].step = (b.clips[m.loops[n].clip].rate / rate * std.f32.clamp(tone, 0.3, 3.0)).to_f64() }
 }

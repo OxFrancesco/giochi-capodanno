@@ -3,3 +3,4 @@ target/
 *.wasm
 test/shots/
 web/packs/details.pack
+__pycache__/
