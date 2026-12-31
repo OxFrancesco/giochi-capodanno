@@ -3,6 +3,9 @@ namespace engine
 
 priv const SHOT_FLOATS: u64 = 184
 
+/// Far shadow maps draw things as if they stood this far away.
+priv const SHADOW_ROUGH: f32 = 125.0
+
 /// The renderer aims here, about 60 pictures a second.
 priv const SLOW_MS: f32 = 18.8
 
@@ -12,7 +15,35 @@ priv struct Batch { mesh: u32, material: u32, first: u32, count: u32 }
 priv struct FarOne { far: f32, mesh: u32, material: u32, one: Instance }
 
 /// Filled again for every picture. All views share one buffer of instances.
-pub struct Seen { rows: Vec<Instance>, batches: Vec<Batch>, far: Vec<FarOne>, picked: Vec<math.Vec2> }
+/// `own` holds the frame's instances again, sorted so that copies of one mesh lie together, as `sets`.
+pub struct Seen { rows: Vec<Instance>, batches: Vec<Batch>, far: Vec<FarOne>, picked: Vec<math.Vec2>, own: Vec<Instance>, sets: Vec<Batch>, order: Vec<u32> }
+
+/// Puts all copies of a mesh with the same material next to each other, whoever added them and when. One draw call then does for all.
+priv fn collect(mut s: Seen, draws: [Draw], rows: [Instance]) {
+    s.own.clear()
+    s.sets.clear()
+    s.order.clear()
+    for i in 0..draws.len() {
+        // a short list that is almost in order: insertion is quick
+        s.order.push(i.to_u32())
+        let k = i
+        let key = draws[i].material.n.to_u64() << 32 | draws[i].mesh.n.to_u64()
+        while k > 0 {
+            let b = draws[s.order[k - 1].to_u64()]
+            if (b.material.n.to_u64() << 32 | b.mesh.n.to_u64()) <= key { break }
+            s.order[k] = s.order[k - 1]
+            k -= 1
+        }
+        s.order[k] = i.to_u32()
+    }
+    for o in 0..s.order.len() {
+        let d = draws[s.order[o].to_u64()]
+        let first = s.own.len().to_u32()
+        for i in d.first.to_u64()..(d.first + d.count).to_u64() { s.own.push(rows[i]) }
+        let n = s.sets.len()
+        if n > 0 && s.sets[n - 1].mesh == d.mesh.n && s.sets[n - 1].material == d.material.n { s.sets[n - 1].count += d.count } else { s.sets.push(Batch { mesh: d.mesh.n, material: d.material.n, first, count: d.count }) }
+    }
+}
 
 @inline
 priv fn ball_of(one: Instance, m: MeshState) -> math.Vec4 {
@@ -57,7 +88,7 @@ priv fn gather(mut seen: Seen, meshes: [MeshState], m: Material, mesh: u32, mate
                 away = std.f32.max(o.distance(eye) - math.Vec3.new(rows[i].row0.x, rows[i].row1.x, rows[i].row2.x).length(), 0.0)
             }
             if away < near.nearest { continue }
-            seen.picked.push(math.Vec2.new(i.to_f32(), if texel > 0.018 && near.next != 0 && away < near.from { near.from } else { away }))
+            seen.picked.push(math.Vec2.new(i.to_f32(), if shadow && near.next != 0 { std.f32.max(away, if texel > 0.045 { SHADOW_ROUGH } else { near.from }) } else { away }))
         }
     }
     if seen.picked.len() == 0 { return }
@@ -605,10 +636,13 @@ pub fn Renderer.draw_batches(mut r: Renderer, from: u64, to: u64, light: Option<
     if lifted { Host.gl_disable(GL_OFFSET) }
 }
 
-pub fn Renderer.gather_view(mut r: Renderer, f: Frame, planes: Planes, eye: math.Vec3, texel: f32) {
-    for i in 0..f.draws.len() {
-        let d = f.draws[i]
-        gather(mut r.seen, r.meshes, r.materials[d.material.n.to_u64()], d.mesh.n, d.material.n, f.instances.view_of()[d.first.to_u64()..d.first.to_u64() + d.count.to_u64()], [], planes, eye, texel)
+pub fn Renderer.gather_view(mut r: Renderer, planes: Planes, eye: math.Vec3, texel: f32) {
+    for i in 0..r.seen.sets.len() {
+        let d = r.seen.sets[i]
+        // the list moves out while its rows are read
+        let own = std.mem.take(mut r.seen.own)
+        gather(mut r.seen, r.meshes, r.materials[d.material.to_u64()], d.mesh, d.material, own.view_of()[d.first.to_u64()..(d.first + d.count).to_u64()], [], planes, eye, texel)
+        r.seen.own = move own
     }
     for i in 0..r.groups.len() {
         let g = r.groups[i]
@@ -650,6 +684,7 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
     r.make_lamps()
 
     let e = Eye.of(f.camera, r.w.to_f32() / r.h.to_f32())
+    for b in r.hearts { f.bulbs.push(b) }
     let sun = up_sun(f.light.sun_dir)
     let same = f.light.sun_dir == r.light.sun_dir && f.light.sun == r.light.sun && f.light.fog == r.light.fog && f.light.ambient == r.light.ambient && f.light.space == r.light.space
     if !same { r.sky_done = false }
@@ -659,6 +694,7 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
     }
     r.light = f.light
 
+    collect(mut r.seen, f.draws, f.instances)
     // what each view sees
     r.seen.rows.clear()
     r.seen.batches.clear()
@@ -674,14 +710,14 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
         if r.shadow_frame < 3 || r.shadow_frame % due == i.to_u32() % due {
             fresh[i] = true
             r.cascades[i] = Cascade.of(e, sun, from, to, r.shadow_size)
-            r.gather_view(f, r.cascades[i].planes, e.at, r.cascades[i].texel)
+            r.gather_view(r.cascades[i].planes, e.at, r.cascades[i].texel)
         }
         ends[i + 1] = r.seen.batches.len()
         from = to * 0.86
     }
     r.shadow_frame = if r.shadow_frame > 600 { 6 } else { r.shadow_frame + 1 }
     let solid_from = r.seen.batches.len()
-    r.gather_view(f, e.planes, e.at, 0.0)
+    r.gather_view(e.planes, e.at, 0.0)
     let blend_from = r.seen.batches.len()
     settle_far(mut r.seen)
     let blend_to = r.seen.batches.len()
@@ -731,11 +767,13 @@ pub fn Renderer.draw(mut r: Renderer, mut f: Frame) needs { Host } {
     Host.gl_clear_color(0.0, 0.0, 0.0, 1.0)
     Host.gl_clear(GL_CLEAR_COLOR | GL_CLEAR_DEPTH)
     r.draw_batches(solid_from, blend_from, .None)
-    if r.ground.on { r.draw_land(e) }
+    // out in space the land is only there for the numbers
+    let land = r.ground.on && f.light.space < 0.5
+    if land { r.draw_land(e) }
     r.draw_full(S_SKY)
     Host.gl_enable(GL_BLEND)
     Host.gl_blend(GL_ONE, GL_ONE_LESS_ALPHA)
-    if r.ground.on && !r.void {
+    if land && !r.void {
         Host.gl_disable(GL_CULL)
         Host.gl_bind_vertex_array(r.empty_array)
         Host.gl_use(r.shaders.all[S_WATER].id)
@@ -866,7 +904,8 @@ pub fn Renderer.draw_full(mut r: Renderer, shader: u64) needs { Host } {
 
 pub fn Renderer.draw_land(mut r: Renderer, e: Eye) needs { Host } {
     r.patches.clear()
-    let reach: f32 = match r.level { .Low => 90.0, .Medium => 130.0, .High => 170.0 }
+// under about five times the size of the smallest patch, patches of different sizes would not meet
+    let reach = r.ground.size / r.ground.cells.to_f32() * PATCH.to_f32() * 4.8
     r.ground.pick(e, reach, mut r.patches)
     let count = r.patches.len().to_u32() / 4
     if count == 0 { return }
@@ -892,13 +931,13 @@ pub fn Renderer.draw_land(mut r: Renderer, e: Eye) needs { Host } {
     let green = p.low.y > p.low.x * 1.2 && p.low.y > p.low.z * 1.2
     if r.level == .Low || !green { return }
     let g = r.shaders.all[S_GRASS]
-    let side: f32 = if r.level == .High { 220.0 } else { 120.0 }
+    let side: f32 = if r.level == .High { 160.0 } else { 100.0 }
     Host.gl_disable(GL_CULL)
     Host.gl_bind_vertex_array(r.empty_array)
     Host.gl_use(g.id)
     set4(g.a, p.low.x, p.low.y, p.low.z, p.shore_to)
     set4(g.b, p.high.x, p.high.y, p.high.z, p.top_from)
-    set4(g.e, side, 0.30, 0.0, 0.0)
+    set4(g.e, side, 0.34, 0.0, 0.0)
     Host.gl_draw_arrays(GL_STRIP, 0, 5, (side * side).to_u32())
     Host.gl_enable(GL_CULL)
     r.stats.draws += 1

@@ -6,15 +6,19 @@ priv const AROUND: u64 = 21
 /// The few that are left from far away.
 priv const FAR_AROUND: [u64; 9] = [0, 2, 5, 8, 10, 12, 15, 18, 20]
 /// Rows per piece, so that what is out of sight is not drawn.
-priv const STRAND_PIECE: u64 = 28
+priv const STRAND_PIECE: u64 = 48
 priv const STRAND_FAR: f32 = 130.0
 
 /// A strand. `RoadSpot.up` may point anywhere. Boosts on it are `strip`, with the same spots. Its walls are `wall_left` and `wall_right`.
 pub fn Renderer.strand(mut r: Renderer, spots: [RoadSpot], dress: Dress) needs { Host } {
     if spots.len() < 2 { return }
     for s in spots { r.strands.push(s) }
+    // a deck darker than this vanishes against a night sky
+    let deck = dress.deck
+    let bright = deck.x * 0.25 + deck.y * 0.6 + deck.z * 0.15
+    if bright < 0.15 { deck = deck.add(dress.glow.scale(0.02)).add(math.Vec3.splat(0.012)).scale(std.f32.min(0.15 / std.f32.max(bright, 0.02), 3.2)) }
     // `Material.roughness`, `metal` and `emission` carry the accent, see GLSL_STRAND_FS
-    let paint_ = r.material(Material { look: .Strand, color: dress.deck.extend(1.0), roughness: dress.accent.x, metal: dress.accent.y, emission: dress.accent.z })
+    let paint_ = r.material(Material { look: .Strand, color: deck.extend(1.0), roughness: dress.accent.x, metal: dress.accent.y, emission: dress.accent.z })
     let rows = smooth_spots(spots, dress.closed)
     let n = rows.len()
     let last = if dress.closed { n } else { n - 1 }
@@ -206,11 +210,25 @@ pub fn Renderer.flight(mut r: Renderer, points: [math.Vec3], color: math.Vec3) n
         arrow_in_air(mut m, points[i], go, side, gone)
         arrow_in_air(mut m, points[i], go, up, gone)
     }
+    let n = points.len()
+    if n > 8 {
+        // a ring to fly through just before the landing
+        let at = points[n - 5]
+        let one = Instance.standing(at, math.Vec3.Y, points[n - 1].sub(points[n - 7]), 1.0)
+        let ring = r.models[r.find_model(LANDING_MODEL).to_u64()].parts.clone()
+        let thing = r.course_thing(move ring, one)
+        // once a pack brings its own ring, the client draws that one
+        r.planets.push(Swap { thing, then: 0, needs: LANDING_MODEL, one })
+        r.swap_planets()
+    }
     if m.index.len() == 0 { return }
     let id = r.mesh(m)
     r.meshes[id.n.to_u64()].course = true
     let _ = r.course_thing([PackPart { mesh: id.n, material: r.tools.path.n }], Instance { tint: color.extend(1.0), ..Instance.at(math.Vec3.ZERO, 0.0, 1.0) })
 }
+
+/// A ring of light across the end of a flight, 9 m around its middle.
+pub const LANDING_MODEL: u32 = 213
 
 priv fn arrow_in_air(mut m: MeshData, at: math.Vec3, go: math.Vec3, side: math.Vec3, along: f32) {
     let p = Paint { color: 0xffff_ffff, mat: 0 }

@@ -2,7 +2,7 @@ namespace engine
 
 priv fn seen_from_origin(m: Material, rows: [Instance], meshes: [MeshState], texel: f32) -> Seen {
     let e = Eye.of(Camera { at: math.Vec3.ZERO, look: math.Vec3.NEG_Z }, 1.5)
-    let s = Seen { rows: [], batches: [], far: [], picked: [] }
+    let s = Seen { rows: [], batches: [], far: [], picked: [], own: [], sets: [], order: [] }
     gather(mut s, meshes, m, 1, 0, rows, [], e.planes, e.at, texel)
     settle_far(mut s)
     s
@@ -43,7 +43,7 @@ test "a warm frame gathers without asking for memory" {
     for i in 0..200 { rows.push(Instance.at(math.Vec3.new(i.to_f32() - 100.0, 0.0, -60.0), 0.0, 1.0)) }
     let meshes = some_meshes()
     let e = Eye.of(Camera { at: math.Vec3.ZERO, look: math.Vec3.NEG_Z }, 1.5)
-    let s = Seen { rows: [], batches: [], far: [], picked: [] }
+    let s = Seen { rows: [], batches: [], far: [], picked: [], own: [], sets: [], order: [] }
     let before: u64 = 0
     for turn in 0..3 {
         if turn == 1 { before = std.perf.heap_allocs() }

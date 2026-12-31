@@ -49,22 +49,27 @@ priv fn make_tools(mut r: Renderer) -> Tools needs { Host } {
     let tile = MeshData.new()
     tile.block(put(0.0, 0.0, 0.0), math.Vec3.ONE, 0.001, 1, white)
     let ring = MeshData.new()
-    torus(mut ring, 1.0, 0.075, 40, 10, paint(0.80, 0.82, 0.88, 0.22, 0.85, 0.0))
+    torus(mut ring, 1.0, 0.030, 44, 6, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.16, 1.0) })
     for i in 0..12 {
-        let (s, c) = std.f32.sin_cos(i.to_f32() * 0.5235988)
-        ring.block(math.Transform.from_rotation_y(i.to_f32() * 0.5235988).mul(put(0.0, 0.0, 1.0)), math.Vec3.new(0.10, 0.10, 0.10), 0.03, 1, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.16, 1.0) })
-        let _ = s + c
+        ring.block(math.Transform.from_rotation_y(i.to_f32() * 0.5235988).mul(put(0.0, 0.0, 1.0)), math.Vec3.new(0.055, 0.055, 0.075), 0.02, 1, paint(0.80, 0.82, 0.88, 0.22, 0.85, 0.0))
     }
-    // the cup that the kart drives into
+    // the mouth of the launcher: a bottle neck that lies along the road, wide enough to drive in. Its middle is at zero
     let cup = MeshData.new()
-    cup.lathe(put(0.0, 0.0, 0.0), [
-        math.Vec2.new(2.9, -0.35), math.Vec2.new(3.05, -0.10), math.Vec2.new(2.95, 0.10), math.Vec2.new(2.55, 0.16), math.Vec2.new(2.35, 0.05), math.Vec2.new(0.0, 0.03)
-    ], 40, paint(0.10, 0.11, 0.16, 0.35, 0.7, 0.0))
-    torus(mut cup, 2.62, 0.09, 48, 8, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.16, 1.0) })
-    for i in 0..3 {
-        let t = math.Transform.from_rotation_y(i.to_f32() * 2.0943952).mul(turned(0.0, 0.45, 2.75, -0.25, 0.0, 0.0))
-        cup.block(t, math.Vec3.new(0.30, 0.65, 0.16), 0.10, 2, paint(0.80, 0.82, 0.88, 0.25, 0.8, 0.0))
-        cup.block(t.mul(put(0.0, 0.05, -0.14)), math.Vec3.new(0.10, 0.45, 0.05), 0.03, 1, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.18, 1.0) })
+    let lie = math.Transform.from_rotation_x(-1.5707964)
+    let steel = paint(0.13, 0.15, 0.24, 0.30, 0.75, 0.0)
+    cup.lathe(lie, [math.Vec2.new(7.9, -0.6), math.Vec2.new(8.5, -0.5), math.Vec2.new(8.7, 0.0), math.Vec2.new(8.5, 0.5), math.Vec2.new(8.0, 0.9), math.Vec2.new(7.7, 3.0), math.Vec2.new(7.0, 6.0), math.Vec2.new(6.9, 8.4), math.Vec2.new(7.2, 8.7), math.Vec2.new(7.1, 9.2), math.Vec2.new(6.6, 9.2)], 44, steel)
+    cup.lathe(lie, [math.Vec2.new(6.6, 9.2), math.Vec2.new(6.6, 6.0), math.Vec2.new(7.2, 3.0), math.Vec2.new(7.6, 0.6), math.Vec2.new(7.9, -0.6)], 44, paint(0.07, 0.08, 0.14, 0.35, 0.5, 0.0))
+    for z in [-0.62f32, 9.22] {
+        let hoop = MeshData.new()
+        torus(mut hoop, if z < 0.0 { 8.1 } else { 6.85 }, 0.17, 56, 8, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.16, 1.0) })
+        cup.join(hoop, lie.mul(put(0.0, z, 0.0)))
+    }
+    for i in 0..10 {
+        // lamps inside, in rows that point the way
+        for k in 0..3 {
+            let t = math.Transform.from_rotation_z(i.to_f32() * 0.6283185).mul(put(0.0, 7.38 - 0.24 * k.to_f32(), -1.8 - 2.2 * k.to_f32()))
+            cup.block(t, math.Vec3.new(0.16, 0.05, 0.62), 0.04, 1, Paint { color: 0xffff_ffff, mat: stuff(0.4, 0.0, 0.16, 1.0) })
+        }
     }
     Tools {
         disc: r.mesh(disc), ball: r.mesh(ball), shell: r.mesh(shell), flame: r.mesh(flame), jet: r.mesh(jet), tile: r.mesh(tile), ring: r.mesh(ring), cup: r.mesh(cup)
@@ -139,40 +144,52 @@ pub fn Renderer.kart_light(r: Renderer, mut f: Frame, pose: KartPose, base: math
 priv const LAUNCH: math.Vec3 = math.Vec3 { x: 0.10, y: 0.80, z: 1.0 }
 priv const LAUNCH_HOT: math.Vec3 = math.Vec3 { x: 1.0, y: 0.50, z: 0.08 }
 
-/// The model of a launcher in a pack. Its foot stands on the road, and it fires along -z and up.
-pub const LAUNCHER_MODEL: u32 = 41
+/// The model of a launcher in a pack: its opening is 14 m wide, its origin on the road where the flight begins.
+pub const LAUNCHER_MODEL: u32 = 210
 
-/// A launcher on the ground at `at`. `ahead` is the way it fires. `charge` runs from 0 to 1 while it draws the kart in, `flash` from 1 to 0 after the shot.
+/// A launcher across the road at `at`. `ahead` is the way karts drive in and are fired. `charge` runs from 0 to 1 while it draws the kart in, `flash` from 1 to 0 after the shot.
 pub fn Renderer.launcher(r: Renderer, mut f: Frame, at: math.Vec3, up: math.Vec3, ahead: math.Vec3, charge: f32, flash: f32) {
     let c = std.f32.clamp(charge, 0.0, 1.0)
     let k = std.f32.clamp(flash, 0.0, 1.0)
     let color = LAUNCH.lerp(LAUNCH_HOT, c)
     let foot = standing(at, up, ahead)
-    let glow = 0.6 + 2.2 * c + 5.0 * k
+    let middle = foot.mul(put(0.0, 2.6, 0.0))
     // the parts that take the tint are the ones that glow, so a stronger tint is a brighter light
-    let one = Instance { tint: color.scale(glow).extend(1.0), ..Instance.of(foot) }
-    if r.has_model(LAUNCHER_MODEL) { r.model(mut f, LAUNCHER_MODEL, one) } else { f.add(r.tools.cup, r.tools.plain, one) }
-    let eye = foot.mul(put(0.0, 0.22, 0.0)).mul(math.Transform.from_scale(math.Vec3.new(2.5, 1.0, 2.5)))
+    let one = Instance { tint: color.scale(0.6 + 0.9 * c + 1.5 * k).extend(1.0), ..Instance.of(foot) }
+    if r.has_model(LAUNCHER_MODEL) { r.model(mut f, LAUNCHER_MODEL, one) } else { f.add(r.tools.cup, r.tools.plain, Instance { tint: one.tint, ..Instance.of(middle) }) }
+    // an eye of light in its throat, that karts drive into
+    let eye = middle.mul(put(0.0, 0.0, -8.0)).mul(math.Transform.from_rotation_x(1.5707964)).mul(math.Transform.from_scale(math.Vec3.new(6.5, 1.0, 6.5)))
     f.add(r.tools.disc, r.tools.portal, Instance { tint: color.extend(1.0), extra: math.Vec4.new(c, 0.0, k, 0.0), ..Instance.of(eye) })
-    // four rings show the way. They come closer and turn faster while it charges, and jump apart with the shot
-    let way = ahead.try_normalize() ?? up
-    let side = way.cross(up).try_normalize() ?? foot.x_axis
-    let frame = math.Transform.from_cols(side, way, side.cross(way), at)
+    if at.distance_sq(f.camera.at) > 48400.0 { return }
+    // rings in the air beyond it show the way. They pulse outwards, faster while it charges, and jump away with the shot
     for i in 0..4 {
         let n = i.to_f32()
-        let beat = std.f32.max(std.f32.sin(f.time * (3.0 + 9.0 * c) - n * 0.9), 0.0)
-        let far = 1.7 + n * (1.45 - 0.55 * c) + k * k * (2.0 + n * 3.0)
-        let size = (2.3 - n * 0.26) * (1.0 - 0.10 * c + 0.45 * k)
-        let ring = frame.mul(put(0.0, far, 0.0)).mul(math.Transform.from_rotation_y(f.time * (0.7 + 4.0 * c) * (if i % 2 == 0 { 1.0 } else { -1.0 }))).mul(math.Transform.from_scale(math.Vec3.splat(size)))
-        f.add(r.tools.ring, r.tools.plain, Instance { tint: color.scale(0.30 + beat * (0.6 + 1.2 * c) + 3.0 * k).extend(1.0), extra: math.Vec4.new(0.0, k * 0.6, 0.0, 0.0), ..Instance.of(ring) })
+        let run = std.f32.fract(f.time * (0.35 + 0.8 * c) + n * 0.25)
+        let far = 11.0 + run * 26.0 + k * 14.0
+        let size = 5.6 - run * 1.8 + k
+        let gone = std.f32.max(run * run, 1.0 - run * 8.0)
+        let ring = middle.mul(put(0.0, run * run * 5.0, -far)).mul(math.Transform.from_rotation_x(1.5707964)).mul(math.Transform.from_scale(math.Vec3.new(size, size, size)))
+        f.add(r.tools.ring, r.tools.plain, Instance { tint: color.scale(0.6 + 0.7 * c + 1.2 * k).extend(1.0), extra: math.Vec4.new(0.0, std.f32.clamp(gone, 0.0, 0.98), 0.0, 0.0), ..Instance.of(ring) })
     }
-    f.bulbs.push(Bulb { at: at.add(up.scale(1.6)), reach: 16.0 + 14.0 * k, color: color.scale(0.8 + 2.4 * c + 9.0 * k) })
+    f.bulbs.push(Bulb { at: middle.transform_point3(math.Vec3.new(0.0, 0.0, -4.0)), reach: 22.0 + 10.0 * k, color: color.scale(0.8 + 1.2 * c + 2.6 * k) })
 }
 
 /// A piece of road that flips or vanishes. `half` is half its size across, up and along. `warn` runs from 0 to 1 until it goes, `fade` from 0 to 1 while it goes.
-pub fn Renderer.tile(r: Renderer, mut f: Frame, stand: math.Transform, half: math.Vec3, warn: f32, fade: f32, color: math.Vec3) {
+pub fn Renderer.tile(r: Renderer, mut f: Frame, stand: math.Transform, half: math.Vec3, warn: f32, fade: f32, given: math.Vec3) {
     if fade >= 1.0 { return }
+    let color = given.scale(1.0 / std.f32.max(std.f32.max(given.x, std.f32.max(given.y, given.z)), 1.0))
     let shake = if warn > 0.55 { (warn - 0.55) * 0.05 * std.f32.sin(f.time * 47.0 + stand.translation.x) } else { 0.0 }
+    if r.has_model(220) {
+        // the slab from the pack, and a ring of light on it that runs out
+        let hot = math.Vec3.new(1.0, 0.62, 0.02).lerp(math.Vec3.new(1.0, 0.05, 0.02), warn)
+        let blink = 0.5 + 0.5 * std.f32.sin(f.time * (7.0 + 19.0 * warn))
+        let c = if warn > 0.02 { hot.scale(0.7 + 1.6 * blink) } else { color.scale(0.6) }
+        let top = stand.mul(put(shake, half.y, 0.0))
+        r.model(mut f, 220, Instance { tint: c.extend(1.0), extra: math.Vec4.new(0.0, fade, 0.0, 0.0), ..Instance.of(top.mul(math.Transform.from_scale(math.Vec3.new(half.x, half.y / 0.3, half.z)))) })
+        let size = std.f32.min(half.x, half.z) * 0.92
+        f.add(r.tools.disc, r.tools.glow, Instance { tint: c.scale(0.8).extend(1.0), extra: math.Vec4.new(1.0 - warn, fade, 0.30 + warn, 0.0), ..Instance.of(top.mul(put(0.0, 0.05, 0.0)).mul(math.Transform.from_scale(math.Vec3.new(size, 1.0, size)))) })
+        return
+    }
     let at = stand.mul(put(shake, 0.0, 0.0)).mul(math.Transform.from_scale(half))
     f.add(r.tools.tile, r.tools.tiles, Instance { tint: color.extend(1.0), extra: math.Vec4.new(std.f32.clamp(warn, 0.0, 1.0), fade, half.x, half.z), ..Instance.of(at) })
 }
@@ -195,3 +212,108 @@ pub fn Renderer.geyser(r: Renderer, mut f: Frame, at: math.Vec3, up: math.Vec3, 
     f.add(r.tools.jet, r.tools.water, Instance { tint: plain.extend(1.0), extra: math.Vec4.new(power, 0.0, hot, 0.0), ..Instance.of(at_) })
     if hot > 0.1 { f.bulbs.push(Bulb { at: at.add(up.scale(tall * power * 0.5)), reach: tall * 1.4, color: plain.scale(5.0 * power) }) }
 }
+
+/// Stand-ins for the models 210 to 235 that are placed or roll by themselves.
+priv fn add_wonder_stand_ins(mut r: Renderer) needs { Host } {
+    let plain = r.material(Material { roughness: 0.6 })
+    let ice = r.material(Material { roughness: 0.12, flags: FLAG_TWO_SIDED, look: .Solid })
+    let water = r.material(Material { look: .Jet, flags: LIGHT_ONLY | FLAG_TWO_SIDED, color: math.Vec4.new(0.55, 0.85, 1.0, 1.0) })
+    let smoke = r.material(Material { look: .Jet, flags: LIGHT_ONLY | FLAG_TWO_SIDED, color: math.Vec4.new(0.34, 0.26, 0.25, 1.0) })
+    let glow = Paint { color: rgba(1.0, 0.72, 0.30, 1.0), mat: stuff(0.4, 0.0, 0.30, 0.0) }
+    // a waterspout and the smoke of the crater: the jet's shader on a wide column, uv.y from foot to top
+    for i in 0..2 {
+        let m = MeshData.new()
+        let white = Paint { color: 0xffff_ffff, mat: 0 }
+        if i == 0 { m.lathe(put(0.0, 0.0, 0.0), SPOUT, 26, white) } else { m.lathe(put(0.0, 0.0, 0.0), SMOKE, 26, white) }
+        let tall: f32 = if i == 0 { 55.0 } else { 70.0 }
+        for k in 0..m.verts.len() { m.verts[k].uv.y = m.verts[k].pos.y / tall }
+        r.put_model(211 + i.to_u32(), [PackPart { mesh: r.mesh(m).n, material: if i == 0 { water.n } else { smoke.n } }], false, false)
+    }
+    let ring = MeshData.new()
+    torus(mut ring, 9.0, 0.22, 64, 8, Paint { color: rgba(0.25, 0.85, 1.0, 1.0), mat: stuff(0.4, 0.0, 0.16, 0.0) })
+    let up = MeshData.new()
+    up.join(ring, math.Transform.from_rotation_x(1.5707964))
+    r.put_model(213, [PackPart { mesh: r.mesh(up).n, material: plain.n }], false, false)
+    let snow = MeshData.new()
+    lump(mut snow, put(0.0, 0.0, 0.0), 0.98, 22, 0.10, 21, paint(0.86, 0.90, 0.96, 0.75, 0.0, 0.0), true)
+    for i in 0..5 {
+        let a = i.to_f32() * 1.9
+        let way = math.Vec3.new(std.f32.sin(a), std.f32.cos(a * 1.7), std.f32.cos(a)).normalize_or_zero()
+        snow.bar(way.scale(0.8), way.scale(1.25).add(math.Vec3.new(0.1, 0.1, 0.0)), 0.035, 0.015, 5, paint(0.16, 0.09, 0.05, 0.9, 0.0, 0.0))
+    }
+    r.put_model(221, [PackPart { mesh: r.mesh(snow).n, material: plain.n }], false, false)
+    // a keg on its side, along x
+    let keg = MeshData.new()
+    let lie = math.Transform.from_rotation_z(-1.5707964)
+    keg.lathe(lie, [math.Vec2.new(0.0, -1.24), math.Vec2.new(0.74, -1.24), math.Vec2.new(0.76, -1.30), math.Vec2.new(0.82, -1.28), math.Vec2.new(0.94, -0.6), math.Vec2.new(0.99, 0.0), math.Vec2.new(0.94, 0.6), math.Vec2.new(0.82, 1.28), math.Vec2.new(0.76, 1.30), math.Vec2.new(0.74, 1.24), math.Vec2.new(0.0, 1.24)], 24, paint(0.42, 0.20, 0.08, 0.65, 0.0, 0.0))
+    for y in [-1.0f32, -0.45, 0.45, 1.0] {
+        let r0 = 0.995 - 0.13 * y * y
+        keg.lathe(lie, [math.Vec2.new(r0 - 0.03, y - 0.08), math.Vec2.new(r0 + 0.03, y - 0.07), math.Vec2.new(r0 + 0.03, y + 0.07), math.Vec2.new(r0 - 0.03, y + 0.08)], 24, paint(0.75, 0.62, 0.35, 0.28, 0.9, 0.0))
+    }
+    for i in 0..6 {
+        let t = math.Transform.from_rotation_x(i.to_f32() * 1.0471976)
+        keg.block(t.mul(put(0.0, 0.93, 0.0)), math.Vec3.new(0.35, 0.04, 0.05), 0.02, 1, paint(0.22, 0.10, 0.04, 0.8, 0.0, 0.0))
+    }
+    r.put_model(222, [PackPart { mesh: r.mesh(keg).n, material: plain.n }], false, false)
+    let vent = MeshData.new()
+    vent.lathe(put(0.0, 0.0, 0.0), [math.Vec2.new(2.3, -0.4), math.Vec2.new(2.1, 0.10), math.Vec2.new(1.5, 0.26), math.Vec2.new(1.2, 0.18), math.Vec2.new(1.1, -0.2), math.Vec2.new(0.0, -0.3)], 14, paint(0.10, 0.08, 0.08, 0.9, 0.0, 0.0))
+    r.put_model(223, [PackPart { mesh: r.mesh(vent).n, material: plain.n }], false, false)
+    // a wave that froze as it curled over: 13 m inside, 80 m long, open on the right
+    let wave = MeshData.new()
+    let rows: u32 = 26
+    let around: u32 = 24
+    for j in 0..2 {
+        let first = wave.verts.len().to_u32()
+        for i in 0..rows + 1 {
+            for k in 0..around + 1 {
+                let t = k.to_f32() / around.to_f32()
+                let a = -2.0 + t * 4.4
+                let z = -80.0 * i.to_f32() / rows.to_f32()
+                let wall = if j == 0 { 13.0 } else { 14.0 + 2.4 * (1.0 - t) + 0.7 * std.f32.sin(z * 0.35 + a * 3.0) }
+                let q = 1.0 + 0.012 * std.f32.sin(z * 0.8 + a * 5.0)
+                let (sa, ca) = std.f32.sin_cos(a + 3.1415927)
+                let n = math.Vec3.new(-sa, -ca, 0.0).scale(if j == 0 { -1.0 } else { 1.0 })
+                let deep = 0.5 + 0.5 * std.f32.sin(a * 6.0 + z * 0.12)
+                let c = math.Vec3.new(0.30, 0.66, 0.90).lerp(math.Vec3.new(0.80, 0.93, 1.0), std.f32.max(deep * 0.6, t * t))
+                let _ = wave.corner(math.Vec3.new(-sa * -wall * q, 13.0 + ca * wall * q, z), n.neg(), math.Vec2.new(t, z), paint(c.x, c.y, c.z, 0.16, 0.0, 0.0))
+            }
+        }
+        for i in 0..rows {
+            for k in 0..around {
+                let a = first + i * (around + 1) + k
+                let b = a + around + 1
+                wave.tri(a, a + 1, b + 1)
+                wave.tri(a, b + 1, b)
+            }
+        }
+    }
+    r.put_model(230, [PackPart { mesh: r.mesh(wave).n, material: ice.n }], false, false)
+    // things that float in space
+    let cork = MeshData.new()
+    cork.lathe(put(0.0, -4.5, 0.0), [math.Vec2.new(0.0, 0.0), math.Vec2.new(2.2, 0.0), math.Vec2.new(2.45, 0.3), math.Vec2.new(2.5, 5.0), math.Vec2.new(3.0, 6.0), math.Vec2.new(3.1, 7.8), math.Vec2.new(2.5, 8.9), math.Vec2.new(0.0, 9.0)], 22, paint(0.66, 0.43, 0.22, 0.85, 0.0, 0.0))
+    r.put_model(231, [PackPart { mesh: r.mesh(cork).n, material: plain.n }], false, false)
+    let cube = MeshData.new()
+    cube.block(turned(0.0, 0.0, 0.0, 0.3, 0.5, 0.2), math.Vec3.splat(3.4), 0.7, 3, paint(0.55, 0.84, 0.98, 0.06, 0.0, 0.0))
+    r.put_model(232, [PackPart { mesh: r.mesh(cube).n, material: ice.n }], false, false)
+    let straw = MeshData.new()
+    for i in 0..5 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 1.2566371)
+        for k in 0..8 { straw.bar(math.Vec3.new(-4.0 + k.to_f32(), s * 0.55, c * 0.55), math.Vec3.new(-3.0 + k.to_f32(), s * 0.55, c * 0.55), 0.42, 0.42, 9, if (k + i) % 2 == 0 { paint(0.92, 0.12, 0.10, 0.35, 0.0, 0.0) } else { paint(0.92, 0.92, 0.90, 0.35, 0.0, 0.0) }) }
+    }
+    for w in [-1.0f32, 1.0] { straw.lathe(put(w * 5.6, 0.0, 0.0), [math.Vec2.new(0.0, -0.1), math.Vec2.new(1.5, -0.1), math.Vec2.new(1.5, 0.1), math.Vec2.new(0.0, 0.1)], 20, paint(0.45, 0.80, 0.10, 0.4, 0.0, 0.0)) }
+    r.put_model(233, [PackPart { mesh: r.mesh(straw).n, material: plain.n }], false, false)
+    let lamp = MeshData.new()
+    lamp.ball(put(0.0, 1.7, 0.0), 0.62, 16, glow)
+    lamp.lathe(put(0.0, 0.0, 0.0), [math.Vec2.new(0.0, 0.0), math.Vec2.new(0.5, 0.5), math.Vec2.new(0.62, 1.05), math.Vec2.new(0.5, 1.15)], 14, paint(0.20, 0.16, 0.30, 0.3, 0.7, 0.0))
+    lamp.lathe(put(0.0, 0.0, 0.0), [math.Vec2.new(0.5, 2.2), math.Vec2.new(0.62, 2.35), math.Vec2.new(0.2, 2.8), math.Vec2.new(0.0, 3.0)], 14, paint(0.20, 0.16, 0.30, 0.3, 0.7, 0.0))
+    r.put_model(234, [PackPart { mesh: r.mesh(lamp).n, material: plain.n }], false, false)
+    let comet = MeshData.new()
+    lump(mut comet, put(0.0, 0.0, -4.0), 2.3, 14, 0.35, 5, paint(0.96, 0.93, 0.90, 0.5, 0.0, 0.0), true)
+    let tail = MeshData.new()
+    tail.lathe(math.Transform.from_translation(math.Vec3.new(0.0, 0.0, -4.0)).mul(math.Transform.from_rotation_x(1.5707964)), [math.Vec2.new(2.3, 0.0), math.Vec2.new(2.0, 3.0), math.Vec2.new(1.1, 7.0), math.Vec2.new(0.1, 11.0)], 16, Paint { color: 0xffff_ffff, mat: 0 })
+    for k in 0..tail.verts.len() { tail.verts[k].uv.y = (tail.verts[k].pos.z + 4.0) / 11.0 }
+    r.put_model(235, [PackPart { mesh: r.mesh(comet).n, material: plain.n }, PackPart { mesh: r.mesh(tail).n, material: water.n }], false, false)
+}
+
+priv const SPOUT: [math.Vec2; 7] = [math.Vec2 { x: 6.5, y: -1.0 }, math.Vec2 { x: 4.2, y: 3.0 }, math.Vec2 { x: 3.4, y: 12.0 }, math.Vec2 { x: 4.2, y: 24.0 }, math.Vec2 { x: 5.8, y: 38.0 }, math.Vec2 { x: 8.0, y: 50.0 }, math.Vec2 { x: 9.0, y: 55.0 }]
+priv const SMOKE: [math.Vec2; 6] = [math.Vec2 { x: 5.0, y: 0.0 }, math.Vec2 { x: 7.0, y: 10.0 }, math.Vec2 { x: 8.5, y: 24.0 }, math.Vec2 { x: 11.0, y: 42.0 }, math.Vec2 { x: 13.0, y: 58.0 }, math.Vec2 { x: 14.0, y: 70.0 }]

@@ -13,12 +13,15 @@ pub struct PlanetPlan {
     pub radius: f32
     pub kind: PlanetKind = .Green
     pub seed: u32 = 1
-    /// Open at both ends of `cut`, with ground on the inner wall. Add a `Bulb` in the middle every frame.
+    /// Open at both ends of `cut`, with ground on the inner wall. It has a light in its middle.
     pub hollow: bool = false
     /// In two halves, this many metres apart along `cut`.
     pub split: f32 = 0.0
     pub cut: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
-    /// 200 and up: drawn instead when a pack has it. The model has radius 1.
+    /// `rules.Planet.up` and `ahead`: +Y and -Z of the model. When given, they also decide where a hollow one is open and how a split one lies.
+    pub up: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub ahead: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// 200 and up: drawn instead when a pack has it. The model has radius 10.
     pub model: u32 = 0
     pub air: bool = true
 }
@@ -51,8 +54,10 @@ priv fn swell(s: Soil, n: noise.Noise, w: math.Vec3) -> f32 {
 /// Where the ground is, around a centre at zero, in metres. Strands that pass close press it down, or lift nothing.
 priv fn ground_at(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], w: math.Vec3, inside: bool) -> math.Vec3 {
     let rise = swell(s, n, w)
-    let wall = if inside { p.radius - thick_of(p) - rise * p.radius } else { p.radius * (1.0 + rise) }
+    // the inner wall of a hollow one lies at the radius, because that is where its road runs
+    let wall = if inside { p.radius + 0.9 - rise.abs() * p.radius * 0.3 } else if p.hollow { p.radius + 0.9 + thick_of(p) + rise * p.radius } else { p.radius * (1.0 + rise) }
     let at = w.scale(wall)
+    if p.hollow { return at }
     let down: f32 = 0.0
     for q in near {
         let d = at.sub(q.at)
@@ -73,7 +78,6 @@ priv fn thick_of(p: PlanetPlan) -> f32 { std.f32.clamp(p.radius * 0.09, 1.2, 6.0
 /// Half the opening of a hollow planet, in radians from the axis.
 pub const HOLE: f32 = 0.62
 
-priv const SECTORS: u64 = 6
 
 /// The spots that could touch this planet, seen from its middle.
 priv fn spots_near(all: [RoadSpot], p: PlanetPlan) -> Vec<RoadSpot> {
@@ -86,12 +90,16 @@ priv fn spots_near(all: [RoadSpot], p: PlanetPlan) -> Vec<RoadSpot> {
 }
 
 /// Call it after the strands that run around it: the ground then stays under them.
-pub fn Renderer.planet(mut r: Renderer, plan: PlanetPlan) needs { Host } {
+pub fn Renderer.planet(mut r: Renderer, given: PlanetPlan) needs { Host } {
+    let plan = given
+    let known = plan.up.length_sq() > 0.1 && plan.ahead.length_sq() > 0.1
+    if known { plan.cut = if plan.split > 0.0 { plan.ahead.cross(plan.up) } else if plan.hollow { plan.ahead } else { plan.up } }
     let s = soil_of(plan.kind)
     let n = noise.Noise { seed: plan.seed * 7919 + 13 }
     // planets shade each other as whole balls, see `shades`, not through the shadow maps
-    let ground = r.material(Material { look: .Planet, roughness: s.rough, flags: FLAG_NO_SHADOW })
-    if plan.split == 0.0 { r.shades.push(plan.at.extend(plan.radius)) }
+    let open = plan.hollow || plan.split > 0.0
+    let ground = r.material(Material { look: .Planet, roughness: s.rough, flags: if open { 0 } else { FLAG_NO_SHADOW } })
+    if !open { r.shades.push(plan.at.extend(plan.radius)) }
     let near = spots_near(r.strands, plan)
     let axis = plan.cut.try_normalize() ?? math.Vec3.Y
     let frame = standing(math.Vec3.ZERO, axis, math.Vec3.X)
@@ -99,22 +107,28 @@ pub fn Renderer.planet(mut r: Renderer, plan: PlanetPlan) needs { Host } {
     let pi: f32 = 3.1415927
     if plan.split > 0.0 {
         // two halves, each a thing of its own
+        let flesh = r.material(Material { look: .Flesh, roughness: 0.4, color: s.low.lerp(math.Vec3.new(1.0, 0.75, 0.3), 0.25).extend(1.0), emission: 0.16, flags: FLAG_NO_SHADOW })
         for k in 0..2 {
             let w: f32 = if k == 0 { 1.0 } else { -1.0 }
             let half: Vec<PackPart> = []
-            let flesh = r.material(Material { look: .Flesh, roughness: 0.4, color: s.low.lerp(math.Vec3.new(1.0, 0.75, 0.3), 0.25).extend(1.0), emission: 0.16, flags: FLAG_NO_SHADOW })
             r.zones(mut half, plan, s, n, [], frame, ground, if k == 0 { 0.0 } else { pi * 0.5 }, if k == 0 { pi * 0.5 } else { pi }, false)
             half.push(PackPart { mesh: r.course_id(cut_face(plan, s, n, frame, w)).n, material: flesh.n })
-            let _ = r.course_thing(move half, stand_of(PlanetPlan { at: plan.at.add(axis.scale(w * plan.split * 0.5)), ..plan }, s, false))
+            let id = r.course_thing(move half, stand_of(PlanetPlan { at: plan.at.add(axis.scale(w * plan.split * 0.5)), ..plan }, s, false))
+            // the model of a split planet has both halves: the first stand-in gives its place to it, the second goes
+            if plan.model != 0 { r.watch_planet(id, if k == 0 { plan.model } else { 0 }, plan.model, plan, known) }
         }
+        r.swap_planets()
         return
     }
     if plan.hollow {
         r.zones(mut parts, plan, s, n, near, frame, ground, HOLE, pi - HOLE, false)
         let inner: Vec<PackPart> = []
         r.zones(mut inner, plan, s, n, near, frame, ground, HOLE, pi - HOLE, true)
+        // the light in its middle
+        r.hearts.push(Bulb { at: plan.at, reach: plan.radius * 2.4, color: s.air.lerp(math.Vec3.ONE, 0.4).scale(2.6) })
         for w in [1.0f32, -1.0] { inner.push(PackPart { mesh: r.course_id(hole_rim(plan, s, n, near, frame, w)).n, material: ground.n }) }
-        let _ = r.course_thing(move inner, stand_of(plan, s, true))
+        let id = r.course_thing(move inner, stand_of(plan, s, true))
+        if plan.model != 0 { r.watch_planet(id, 0, plan.model, plan, known) }
     } else { r.zones(mut parts, plan, s, n, near, frame, ground, 0.0, pi, false) }
     if s.sea_at > -0.9 && !plan.hollow {
         let lava = plan.kind == .Lava
@@ -125,7 +139,7 @@ pub fn Renderer.planet(mut r: Renderer, plan: PlanetPlan) needs { Host } {
     }
     let id = r.course_thing(move parts, stand_of(plan, s, false))
     if plan.model != 0 {
-        r.planets.push(math.Vec2.new(id.to_f32(), plan.model.to_f32()))
+        r.watch_planet(id, plan.model, plan.model, plan, known)
         r.swap_planets()
     }
     if plan.air && !plan.hollow {
@@ -139,12 +153,21 @@ priv fn stand_of(p: PlanetPlan, s: Soil, inside: bool) -> Instance {
     Instance { tint: s.air.extend(1.0), extra: math.Vec4.new(if inside { 1.0 } else { 0.0 }, 0.0, p.radius, if p.air { 1.0 } else { 0.35 }), ..Instance.at(p.at, 0.0, p.radius) }
 }
 
-/// Planets whose model has arrived in a pack are drawn with it.
+/// Something made here that gives its place to a model when a pack brings `needs`. `then` 0 only takes it away.
+@derive(Copy)
+pub struct Swap { thing: u32, then: u32, needs: u32, one: Instance }
+
+pub fn Renderer.watch_planet(mut r: Renderer, thing: u32, then: u32, needs: u32, p: PlanetPlan, known: bool) {
+    let t = standing(p.at, if known { p.up } else { p.cut }, if known { p.ahead } else { math.Vec3.X })
+    let whole: f32 = if p.hollow || p.split > 0.0 { 0.0 } else { 1.0 }
+    let on = t.mul(math.Transform.from_scale(math.Vec3.splat(p.radius * 0.1)))
+    r.planets.push(Swap { thing, then, needs, one: Instance { tint: soil_of(p.kind).air.extend(1.0), extra: math.Vec4.new(0.0, 0.0, 0.0, whole), ..Instance.of(on) } })
+}
+
 pub fn Renderer.swap_planets(mut r: Renderer) {
     for q in r.planets {
-        let model = q.y.to_u32()
-        if !r.has_model(model) { continue }
-        for i in 0..r.placed.len() { if r.placed[i].model == q.x.to_u32() { r.placed[i].model = model } }
+        if !r.has_model(q.needs) { continue }
+        for i in 0..r.placed.len() { if r.placed[i].model == q.thing { r.placed[i] = Placed { model: q.then, one: q.one } } }
         r.stale = true
     }
 }
@@ -160,24 +183,30 @@ pub fn Renderer.planet_ground(r: Renderer, plan: PlanetPlan, way: math.Vec3, ins
 
 /// The ground between two angles from the axis, cut into pieces, each with a rougher one for far away.
 pub fn Renderer.zones(mut r: Renderer, mut parts: Vec<PackPart>, p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], frame: math.Transform, material: MaterialId, from: f32, to: f32, inside: bool) needs { Host } {
-    let bands = std.f32.max(std.f32.ceil((to - from) / 1.10), 1.0).to_u64()
-    // about two metres between corners, within reason
-    let cells = std.f32.clamp(p.radius * 1.05 / 1.8, 14.0, 36.0).to_u64()
+    // a small one is a single piece, a large one is cut so that most of it can stay out of the picture
+    let small = p.radius < 24.0
+    let sectors: u64 = if small { 1 } else { 6 }
+    let bands = if small { 1 } else { std.f32.max(std.f32.ceil((to - from) / 1.10), 1.0).to_u64() }
+    // about a metre and a half between corners, within reason
+    let gap: f32 = if small { 1.2 } else { 1.8 }
+    let across = std.f32.clamp(6.2831855 / sectors.to_f32() * p.radius / gap, 14.0, 80.0).to_u64()
+    let down = std.f32.clamp((to - from) / bands.to_f32() * p.radius / gap, 8.0, 40.0).to_u64()
     // near: fine pieces. Farther: rough ones. From afar the whole ground is one mesh, and all of it changes at once
-    let close = 40.0 + p.radius
-    let distant = 150.0 + p.radius * 2.5
+    let close = 34.0 + p.radius
+    let distant = 120.0 + p.radius * 2.5
     let all = MeshData.new()
     for b in 0..bands {
         let a0 = from + (to - from) * b.to_f32() / bands.to_f32()
         let a1 = from + (to - from) * (b + 1).to_f32() / bands.to_f32()
-        for k in 0..SECTORS {
-            let fine = r.course_id(zone_mesh(p, s, n, near, frame, a0, a1, k, cells, inside))
-            let rough = r.course_id(zone_mesh(p, s, n, near, frame, a0, a1, k, std.num.max(cells / 3, 6), inside))
+        for k in 0..sectors {
+            let z = Zone { a0, a1, t0: k.to_f32() / sectors.to_f32() * 6.2831855, wide: 6.2831855 / sectors.to_f32(), across, down }
+            let fine = r.course_id(zone_mesh(p, s, n, near, frame, z, inside))
+            let rough = r.course_id(zone_mesh(p, s, n, near, frame, Zone { across: std.num.max(across / 3, 6), down: std.num.max(down / 3, 4), ..z }, inside))
             r.farther(fine, rough, close)
             r.farther(rough, NO_MESH, distant)
             r.meshes[fine.n.to_u64()].whole = true
             parts.push(PackPart { mesh: fine.n, material: material.n })
-            all.join(zone_mesh(p, s, n, near, frame, a0, a1, k, 6, inside), put(0.0, 0.0, 0.0))
+            all.join(zone_mesh(p, s, n, near, frame, Zone { across: std.num.max(across / 5, 5), down: std.num.max(down / 5, 4), ..z }, inside), put(0.0, 0.0, 0.0))
         }
     }
     let far = r.course_id(all)
@@ -186,6 +215,10 @@ pub fn Renderer.zones(mut r: Renderer, mut parts: Vec<PackPart>, p: PlanetPlan, 
     parts.push(PackPart { mesh: far.n, material: material.n })
 }
 
+/// A piece of a planet: from one angle from the axis to another, from one turn around it onwards, and its cells.
+@derive(Copy)
+priv struct Zone { a0: f32, a1: f32, t0: f32, wide: f32, across: u64, down: u64 }
+
 priv fn way_at(frame: math.Transform, angle: f32, turn: f32) -> math.Vec3 {
     let (s, c) = std.f32.sin_cos(angle)
     let (q, w) = std.f32.sin_cos(turn)
@@ -193,24 +226,23 @@ priv fn way_at(frame: math.Transform, angle: f32, turn: f32) -> math.Vec3 {
 }
 
 /// One piece of ground, with a skirt around it that hides the seam to a rougher neighbour.
-priv fn zone_mesh(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], frame: math.Transform, a0: f32, a1: f32, sector: u64, cells: u64, inside: bool) -> MeshData {
+priv fn zone_mesh(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], frame: math.Transform, z: Zone, inside: bool) -> MeshData {
     let m = MeshData.new()
-    let t0 = sector.to_f32() / SECTORS.to_f32() * 6.2831855
-    let wide: f32 = 6.2831855 / SECTORS.to_f32()
-    let row = (cells + 3).to_u32()
+    let row = (z.across + 3).to_u32()
+    let rows = (z.down + 3).to_u32()
     let k = 1.0 / p.radius
     // only what can touch this piece
-    let middle = way_at(frame, (a0 + a1) * 0.5, t0 + wide * 0.5).scale(p.radius)
-    let reach = p.radius * 0.62 + 16.0
+    let middle = way_at(frame, (z.a0 + z.a1) * 0.5, z.t0 + z.wide * 0.5).scale(p.radius)
+    let reach = (if z.wide > 3.0 { p.radius * 2.2 } else { p.radius * 0.62 }) + 16.0
     let close: Vec<RoadSpot> = []
     for q in near { if q.at.distance(middle) < reach { close.push(q) } }
-    for j in 0..cells + 3 {
-        for i in 0..cells + 3 {
-            let skirt = i == 0 || j == 0 || i == cells + 2 || j == cells + 2
-            let u = std.f32.clamp((i.to_f32() - 1.0) / cells.to_f32(), 0.0, 1.0)
-            let v = std.f32.clamp((j.to_f32() - 1.0) / cells.to_f32(), 0.0, 1.0)
-            let angle = a0 + (a1 - a0) * v
-            let turn = t0 + wide * u
+    for j in 0..z.down + 3 {
+        for i in 0..z.across + 3 {
+            let skirt = i == 0 || j == 0 || i == z.across + 2 || j == z.down + 2
+            let u = std.f32.clamp((i.to_f32() - 1.0) / z.across.to_f32(), 0.0, 1.0)
+            let v = std.f32.clamp((j.to_f32() - 1.0) / z.down.to_f32(), 0.0, 1.0)
+            let angle = z.a0 + (z.a1 - z.a0) * v
+            let turn = z.t0 + z.wide * u
             let way = way_at(frame, angle, turn)
             let at = ground_at(p, s, n, close, way, inside)
             // the slope from two neighbours a metre away, the same on both sides of a seam
@@ -228,7 +260,7 @@ priv fn zone_mesh(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], fram
             let _ = m.corner(at.scale(k), normal, math.Vec2.new(u, v), paint_)
         }
     }
-    for j in 0..row - 1 {
+    for j in 0..rows - 1 {
         for i in 0..row - 1 {
             let a = j * row + i
             // turns grow with i, angles from the axis with j

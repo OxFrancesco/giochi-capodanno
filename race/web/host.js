@@ -184,6 +184,23 @@ function senses(canvas, calls) {
     if (!awake) { lock?.release().catch(() => {}); lock = null }
     else if (!document.hidden && (!lock || lock.released)) navigator.wakeLock?.request('screen').then(l => { if (awake) lock = l; else l.release() }).catch(() => {})
   }
+  // The mixer asks for a song by its number. It gets the samples in small pieces, so that nothing has to wait for them.
+  // One song after the other: pieces of two would mix. A song that is not wanted any more when its turn comes is left out.
+  let latest = -1, songs = Promise.resolve()
+  const music = async song => {
+    try {
+      const got = await fetch(`packs/music-${song}.m4a`)
+      if (!got.ok) return
+      const all = await audio.decodeAudioData(await got.arrayBuffer()), total = all.length
+      const left = all.getChannelData(0), right = all.getChannelData(all.numberOfChannels > 1 ? 1 : 0)
+      for (let at = 0; at < total; at += 8192) {
+        const n = Math.min(8192, total - at), piece = new Float32Array(n * 2)
+        for (let i = 0; i < n; i++) { piece[i * 2] = left[at + i]; piece[i * 2 + 1] = right[at + i] }
+        node.port.postMessage({ song, total, piece }, [piece.buffer])
+        if (at % 32768 === 0) await new Promise(r => setTimeout(r, 4))
+      }
+    } catch (e) { console.error('no music:', e) }
+  }
   document.addEventListener('visibilitychange', () => { document.hidden ? audio?.suspend() : audio?.resume(); stayAwake() })
   for (const e of ['touchend', 'click', 'keydown']) addEventListener(e, () => audio && audio.state !== 'running' && audio.resume(), true)
   return {
@@ -196,8 +213,10 @@ function senses(canvas, calls) {
       Promise.all([fetch('race.wasm').then(r => r.arrayBuffer()), audio.audioWorklet.addModule(import.meta.url)]).then(([file]) => {
         node = new AudioWorkletNode(audio, 'sound', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { file } })
         node.connect(audio.destination)
+        node.port.onmessage = e => { latest = e.data; songs = songs.then(() => e.data === latest && music(e.data)) }
         waiting.forEach(b => node.port.postMessage(b))
         waiting = null
+        fetch('packs/sounds.pack').then(r => r.ok ? r.arrayBuffer() : Promise.reject(r.status)).then(pack => node.port.postMessage({ pack }, [pack])).catch(e => console.error('no sounds:', e))
       }).catch(e => console.error('no sound:', e))
     },
     host_sound(p, n) { if (node) node.port.postMessage(bytes(p, n).slice()); else if (audio && waiting.length < 999) waiting.push(bytes(p, n).slice()) },
@@ -284,7 +303,15 @@ if (globalThis.registerProcessor) registerProcessor('sound', class extends Audio
     wasm.__wasm_call_ctors?.()
     this.mixer = wasm.sound_open(sampleRate)
     this.out = wasm.blood_alloc(2048 * 4, 16) >>> 0
-    this.port.onmessage = e => lend(e.data, (p, n) => wasm.sound_command(this.mixer, p, n))
+    this.asked = -1
+    this.port.onmessage = ({ data }) => {
+      if (data.pack) lend(new Uint8Array(data.pack), (p, n) => wasm.sound_load?.(this.mixer, p, n))
+      else if (data.piece) lend(new Uint8Array(data.piece.buffer), (p, n) => wasm.sound_music?.(this.mixer, data.song, data.total, p, n / 4))
+      else lend(data, (p, n) => wasm.sound_command(this.mixer, p, n))
+      const song = wasm.sound_wants?.(this.mixer) ?? -1
+      if (song !== this.asked && song >= 0) this.port.postMessage(song)
+      this.asked = song
+    }
   }
   process(_, [[left, right]]) {
     wasm.sound_render(this.mixer, this.out, left.length * 2)

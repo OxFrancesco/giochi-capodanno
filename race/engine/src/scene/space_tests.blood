@@ -1,0 +1,77 @@
+namespace engine
+
+/// Half a loop that also leans: every up is somewhere else.
+priv fn curled() -> Vec<RoadSpot> {
+    let out: Vec<RoadSpot> = []
+    for i in 0..40 {
+        let a = i.to_f32() * 0.08
+        let (s, c) = std.f32.sin_cos(a)
+        let ahead = math.Vec3.new(0.0, s, -c)
+        let up = math.Vec3.new(0.0, c, s)
+        out.push(RoadSpot { at: math.Vec3.new(i.to_f32() * 0.1, 15.0 - 15.0 * c, -15.0 * s), ahead, up, right: ahead.cross(up), half: 6.0, wall_left: true })
+    }
+    out
+}
+
+test "every triangle of a strand looks away from its middle" {
+    let rows = smooth_spots(curled(), false)
+    let bends: Vec<f32> = Vec.filled<f32>(rows.len(), 0.0)
+    for step in [1u64, 4] {
+        let m = strand_mesh(rows, bends, 0, rows.len() - 1, 0.0, step, false, false)
+        let wrong: u64 = 0
+        for i in 0..m.index.len() / 3 {
+            let a = m.verts[m.index[i * 3].to_u64()]
+            let b = m.verts[m.index[i * 3 + 1].to_u64()]
+            let c = m.verts[m.index[i * 3 + 2].to_u64()]
+            let face = b.pos.sub(a.pos).cross(c.pos.sub(a.pos))
+            if face.length() > 1.0e-3 && face.dot(a.normal.add(b.normal).add(c.normal)) < 0.0 { wrong += 1 }
+        }
+        assert wrong == 0
+    }
+}
+
+test "the ground of a planet stays under a road around it, and its triangles look outwards" {
+    let plan = PlanetPlan { at: math.Vec3.ZERO, radius: 14.0, kind: .Green, seed: 3 }
+    let ring: Vec<RoadSpot> = []
+    for i in 0..60 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 0.10471976)
+        let up = math.Vec3.new(c, 0.0, s)
+        let ahead = math.Vec3.new(-s, 0.0, c)
+        ring.push(RoadSpot { at: up.scale(14.35), ahead, up, right: ahead.cross(up), half: 6.0 })
+    }
+    let s = soil_of(.Green)
+    let n = noise.Noise { seed: 34 }
+    let m = zone_mesh(plan, s, n, ring, math.Transform.IDENTITY, Zone { a0: 0.0, a1: 3.1415927, t0: 0.0, wide: 6.2831855, across: 40, down: 20 }, false)
+    for v in m.verts {
+        let p = v.pos.scale(14.0)
+        // under the deck, which is 6 m wide to each side
+        if p.y.abs() < 5.5 { assert (p.x * p.x + p.z * p.z).sqrt() < 14.35 - 0.8 }
+    }
+    let wrong: u64 = 0
+    for i in 0..m.index.len() / 3 {
+        let a = m.verts[m.index[i * 3].to_u64()].pos
+        let b = m.verts[m.index[i * 3 + 1].to_u64()].pos
+        let c = m.verts[m.index[i * 3 + 2].to_u64()].pos
+        let face = b.sub(a).cross(c.sub(a))
+        if face.length() > 1.0e-4 && face.dot(a.add(b).add(c)) < -1.0e-6 { wrong += 1 }
+    }
+    // the skirt may fold where the poles close
+    assert wrong * 50 < m.index.len() / 3
+}
+
+test "skid marks follow a wheel and stop with it" {
+    let s = Skids.new(100)
+    for i in 0..30 {
+        s.mark(4, math.Vec3.new(0.0, 0.0, -0.5 * i.to_f32()), math.Vec3.Y, 0.1, 1.0, math.Vec3.ZERO)
+        s.step(0.016)
+    }
+    assert s.all.len() > 8 && s.all.len() < 15
+    // a jump far away starts a new line instead of a mark across the road
+    s.mark(4, math.Vec3.new(50.0, 0.0, 0.0), math.Vec3.Y, 0.1, 1.0, math.Vec3.ZERO)
+    s.mark(4, math.Vec3.new(50.0, 0.0, -0.5), math.Vec3.Y, 0.1, 1.0, math.Vec3.ZERO)
+    for m in s.all { assert m.a.distance(m.b) < 2.5 }
+    for _ in 0..500 { s.step(0.016) }
+    let f = Frame.new(Camera { at: math.Vec3.ZERO, look: math.Vec3.X }, Light { sun_dir: math.Vec3.Y, sun: math.Vec3.ONE, ambient: math.Vec3.ONE, fog: math.Vec3.ONE, fog_far: 9.0 })
+    s.fill(mut f)
+    assert f.marks.len() == 0
+}

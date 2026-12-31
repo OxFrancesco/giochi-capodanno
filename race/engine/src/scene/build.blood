@@ -173,7 +173,8 @@ pub fn sized(x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32) -> math.Transfor
 }
 
 /// A rougher copy for far away and for shadows: corners that share a cube of side `cell`, a colour and a direction become one.
-pub fn MeshData.thin(m: MeshData, cell: f32) -> MeshData {
+/// Triangles shorter than `least` go, which takes the windows out of a house. 0 keeps them.
+pub fn MeshData.thin(m: MeshData, cell: f32, least: f32) -> MeshData {
     let out = MeshData.new()
     let spots: Map<(u64, u64), u32> = Map.new()
     let moved: Vec<u32> = Vec.with_capacity<u32>(m.verts.len())
@@ -193,6 +194,12 @@ pub fn MeshData.thin(m: MeshData, cell: f32) -> MeshData {
         moved.push(n)
     }
     for i in 0..m.index.len() / 3 {
+        if least > 0.0 {
+            let p = m.verts[m.index[i * 3].to_u64()].pos
+            let q = m.verts[m.index[i * 3 + 1].to_u64()].pos
+            let o = m.verts[m.index[i * 3 + 2].to_u64()].pos
+            if std.f32.max(p.distance_sq(q), std.f32.max(q.distance_sq(o), o.distance_sq(p))) < least * least { continue }
+        }
         let a = moved[m.index[i * 3].to_u64()]
         let b = moved[m.index[i * 3 + 1].to_u64()]
         let c = moved[m.index[i * 3 + 2].to_u64()]

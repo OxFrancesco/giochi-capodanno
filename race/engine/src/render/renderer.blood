@@ -98,7 +98,7 @@ pub fn KartPose.stand(p: KartPose) -> math.Transform {
 @derive(Copy)
 pub struct Dress {
     pub closed: bool = false
-    pub deck: math.Vec3 = math.Vec3 { x: 0.10, y: 0.09, z: 0.20 }
+    pub deck: math.Vec3 = math.Vec3 { x: 0.24, y: 0.20, z: 0.44 }
     /// The light along its edges, and the second colour that marks bends.
     pub glow: math.Vec3 = math.Vec3 { x: 0.10, y: 0.85, z: 1.0 }
     pub accent: math.Vec3 = math.Vec3 { x: 1.0, y: 0.35, z: 0.10 }
@@ -132,7 +132,7 @@ pub struct Model { id: u32, parts: Vec<PackPart>, made: bool, course: bool }
 pub struct Group { mesh: u32, material: u32, first: u32, count: u32 }
 
 @derive(Copy)
-priv struct Placed { model: u32, one: Instance }
+pub struct Placed { model: u32, one: Instance }
 
 /// Picture of the land and of the sky from the course's pack.
 @derive(Copy)
@@ -171,8 +171,10 @@ pub struct Renderer {
     things: u32
     /// Planets that keep the sun away from what is behind or inside them: middle and radius.
     shades: Vec<math.Vec4>
-    /// The number a planet was placed with, and the model that replaces it.
-    planets: Vec<math.Vec2>
+    /// Planets that wait for their model.
+    planets: Vec<Swap>
+    /// Lights that hang in the course for good.
+    hearts: Vec<Bulb>
     road_ends: Vec<u64>
     baked: Baked
     light: Light
@@ -229,7 +231,7 @@ pub fn Renderer.new(w: u32, h: u32, quality: Quality) -> Renderer needs { Host }
         placed: [], stale: false, groups: [], still: [], balls: []
         ground: LandState { on: false, cells: 512, size: 1000.0, bounds: [], height: 0, facts: 0, mask: 0, tall: [] }
         palette: Palette {}, sea: -1000.0, void: true
-        roads: [], road_ends: [], strands: [], things: 0, shades: [], planets: []
+        roads: [], road_ends: [], strands: [], things: 0, shades: [], planets: [], hearts: []
         baked: Baked {}, light, sky_done: false
         sky: 0, env: 0, irr: 0, noise: 0, waves: 0
         shadows: 0, shadow_size: 0, shadow_targets: [0, 0, 0], shadow_frame: 0, cascades: [nothing, nothing, nothing]
@@ -237,7 +239,7 @@ pub fn Renderer.new(w: u32, h: u32, quality: Quality) -> Renderer needs { Host }
         shot_buffer: Host.gl_buffer(), scratch: Host.gl_framebuffer()
         row_buffer: Host.gl_buffer(), float_buffer: Host.gl_buffer()
         patch_array: 0, patch_index: 0, empty_array: Host.gl_vertex_array(), particle_array: 0, quad_array: 0, mark_array: 0, mark_buffer: Host.gl_buffer(), tools: Tools {}
-        seen: Seen { rows: [], batches: [], far: [], picked: [] }
+        seen: Seen { rows: [], batches: [], far: [], picked: [], own: [], sets: [], order: [] }
         patches: []
         screen: Screen {}
         pace: Pace {}
@@ -405,8 +407,10 @@ pub fn Renderer.font_at(r: Renderer, i: u64) -> Option<view Font> { r.fonts.get_
 priv const NONE: u32 = 0xffff_ffff
 
 /// Past this many metres the low versions of karts and of scenery take over.
-priv const KART_FAR: f32 = 26.0
-priv const SCENERY_FAR: f32 = 85.0
+priv const KART_FAR: f32 = 17.0
+priv const SCENERY_FAR: f32 = 55.0
+priv const KART_FARTHEST: f32 = 48.0
+priv const SCENERY_FARTHEST: f32 = 120.0
 
 /// Reads a pack: its models replace the stand-ins with the same numbers, a course's sky and picture of the land are used from now on.
 pub fn Renderer.load(mut r: Renderer, pack: [u8]) needs { Host } fails { BadPack } {
@@ -457,8 +461,8 @@ pub fn Renderer.load(mut r: Renderer, pack: [u8]) needs { Host } fails { BadPack
             meshes.insert(e.id, id.n)
         } else if e.kind == PACK_MATERIAL {
             let p = pack_material(pack, e)?
-            let looks: [Look; 11] = [.Solid, .Road, .Boost, .ItemBox, .Glass, .Leaves, .Shield, .Contact, .Planet, .Sea, .Flesh]
-            let look = looks[std.num.min((p.flags >> 8) & 15, 10).to_u64()]
+            let looks: [Look; 12] = [.Solid, .Road, .Boost, .ItemBox, .Glass, .Leaves, .Shield, .Contact, .Planet, .Sea, .Flesh, .Jet]
+            let look = looks[std.num.min((p.flags >> 8) & 15, 11).to_u64()]
             let id = r.material(Material {
                 base: TextureId { n: textures.lookup(p.base) ?? 0 }, normal: TextureId { n: textures.lookup(p.normal) ?? 0 }, orm: TextureId { n: textures.lookup(p.orm) ?? 0 }
                 color: p.color, roughness: p.roughness, metal: p.metal, emission: p.emission, flags: p.flags & 0xff, look
@@ -472,12 +476,32 @@ pub fn Renderer.load(mut r: Renderer, pack: [u8]) needs { Host } fails { BadPack
         for i in 0..parts.len() { parts[i] = PackPart { mesh: meshes.lookup(parts[i].mesh) ?? 0, material: materials.lookup(parts[i].material) ?? 0 } }
         r.put_model(e.id, move parts, true, course)
     }
+    // where a pack brings no second low version, one is made here: from this far nobody sees the difference
+    if course {
+        for e in all {
+            if e.kind != PACK_MODEL || e.id < 1100 || e.id >= 1200 { continue }
+            let second = false
+            for o in all { if o.kind == PACK_MODEL && o.id == e.id + 1000 { second = true } }
+            if second { continue }
+            for p in pack_model(pack, e)? {
+                for o in all {
+                    if o.kind != PACK_MESH || o.id != p.mesh || o.size < 6000 { continue }
+                    let from = MeshId { n: meshes.lookup(p.mesh) ?? 0 }
+                    let state = r.meshes[from.n.to_u64()]
+                    if state.count < 360 || state.next != 0 { continue }
+                    let rough = r.course_id(pack_mesh(pack, o)?.thin(state.radius * 0.17, if e.id % 100 <= 3 || e.id == 1120 || e.id == 1121 || e.id == 1124 || e.id == 1140 || e.id == 1165 { 0.0 } else { state.radius * 0.30 }))
+                    r.farther(from, rough, SCENERY_FARTHEST)
+                }
+            }
+        }
+    }
     // low versions
     for i in 0..r.models.len() {
         if !r.models[i].made || r.models[i].id < 1000 { continue }
         let near = r.find_model(r.models[i].id - 1000)
         if near == NONE || !r.models[near.to_u64()].made { continue }
-        let far = if r.models[i].id < 1100 { KART_FAR } else { SCENERY_FAR }
+        let id = r.models[i].id
+        let far = if id < 1100 { KART_FAR } else if id < 2000 { SCENERY_FAR } else if id < 2100 { KART_FARTHEST } else { SCENERY_FARTHEST }
         let n = std.num.min(r.models[i].parts.len(), r.models[near.to_u64()].parts.len())
         for k in 0..n {
             let a = r.models[near.to_u64()].parts[k].mesh
@@ -543,6 +567,7 @@ pub fn Renderer.clear_course(mut r: Renderer) needs { Host } {
     r.strands.clear()
     r.shades.clear()
     r.planets.clear()
+    r.hearts.clear()
     r.road_ends.clear()
     r.baked = Baked {}
     r.sky_done = false

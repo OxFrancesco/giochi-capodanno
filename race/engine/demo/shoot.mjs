@@ -60,7 +60,7 @@ if (what === 'shots') {
 } else {
   for (const [w, h, dpr, q] of process.env.TINY ? [[160, 90, 1, 2], [160, 90, 1, 1], [160, 90, 1, 0]] : [[1280, 720, 1, 2], [1280, 720, 1, 1], [1280, 720, 1, 0], [390, 844, 3, 2], [390, 844, 3, 1], [390, 844, 3, 0]]) {
     const page = await open(w, h, dpr)
-    await page.evaluate(q => d.set(0, q, 8, 1 / 60), q)
+    await page.evaluate(q => d.set(+(q[1] || 0), q[0], 5, 1 / 60), [q, process.env.VIEW])
     await page.waitForFunction(() => d.stats()[6] === 1)
     await page.waitForTimeout(3000)
     // frames as fast as they go, each finished on the card before the next

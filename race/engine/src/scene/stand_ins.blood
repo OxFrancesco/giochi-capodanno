@@ -24,12 +24,13 @@ priv fn add_stand_ins(mut r: Renderer) needs { Host } {
     let ball = MeshData.new()
     ball.ball(sized(0.0, 0.55, 0.0, 1.0, 0.85, 1.2), 1.15, 32, Paint { color: 0xffff_ffff, mat: 0 })
     r.put_model(SHIELD_MODEL, [PackPart { mesh: r.mesh(ball).n, material: shield.n }], false, false)
+    add_wonder_stand_ins(mut r)
     add_scenery_stand_ins(mut r)
 }
 
 priv fn two_levels(mut r: Renderer, data: MeshData, cell: f32) -> u32 needs { Host } {
     let near = r.mesh(data)
-    let far = r.mesh(data.thin(cell))
+    let far = r.mesh(data.thin(cell, 0.0))
     r.farther(near, far, KART_FAR)
     near.n
 }
