@@ -1,0 +1,17 @@
+--- a/pkg/ui/linux/wgpu_linux.c
++++ b/pkg/ui/linux/wgpu_linux.c
+@@ -720,6 +720,14 @@
+     pthread_mutex_lock(&g_instance_mu);
+     if (!g_instance) {
+         WGPUInstanceDescriptor idesc = WGPU_INSTANCE_DESCRIPTOR_INIT;
++        // race-bake: Apple GPUs on Linux call themselves non-conformant. Same switch as src/linux/compute.c.
++        WGPUInstanceExtras extras = {0};
++        if (getenv("WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER")) {
++            extras.chain.sType = (WGPUSType)WGPUSType_InstanceExtras;
++            extras.backends = WGPUInstanceBackend_Vulkan;
++            extras.flags = WGPUInstanceFlag_Default | WGPUInstanceFlag_AllowUnderlyingNoncompliantAdapter;
++            idesc.nextInChain = &extras.chain;
++        }
+         g_instance = wgpuCreateInstance(&idesc);
+     }
+     WGPUInstance instance = g_instance;

@@ -3,10 +3,10 @@ namespace bloodshot.race
 
 const PAINT: [u32; 8] = [0xe8654f, 0x79a8f2, 0x5fc488, 0xe6b062, 0xb98cf0, 0xf28cbd, 0x4fc3d0, 0xd9d4c7]
 
-fn kart_shot(mut g: bloodshot.Geometry3D, n: u32, low: bool) -> Vec<(u64, Prop, bloodshot.Transform3D)> fails { bloodshot.Error } {
+fn kart_shot(mut g: bloodshot.Geometry3D, n: u32, tint: bloodshot.V3, low: bool) -> Vec<(u64, Prop, bloodshot.Transform3D)> fails { bloodshot.Error } {
     let near = kart(n)?
     let m = if low { near.lower(0.08, 0.17) } else { move near }
-    let out: Vec<(u64, Prop, bloodshot.Transform3D)> = []; let tint = hue(PAINT[n.to_u64() - 1])
+    let out: Vec<(u64, Prop, bloodshot.Transform3D)> = []
     out.push((0, install(mut g, m, tint, .Some(0))?, bloodshot.Transform3D {}))
     if m.finish.len() > 3 { out.push((0, install(mut g, m, tint, .Some(3))?, bloodshot.Transform3D {})) }
     for side in [1.0f32, -1.0] { for front in [true, false] { out.push((0, install(mut g, m, tint, .Some(if front { 1 } else { 2 }))?, wheel_place(front, side))) } }
@@ -16,7 +16,7 @@ fn kart_shot(mut g: bloodshot.Geometry3D, n: u32, low: bool) -> Vec<(u64, Prop, 
 pub fn sheet(view: str, mut g: bloodshot.Geometry3D) -> Vec<Shot> fails { bloodshot.Error } {
     let shots: Vec<Shot> = []; let turns: [f32; 2] = [0.62, 2.55]
     if view == "crew" {
-        for n in 1u32..9 { for t in turns { let set = kart_shot(mut g, n, false)?; set.push((0, install(mut g, driver(n)?, hue(PAINT[n.to_u64() - 1]), .None)?, bloodshot.Transform3D {})); shots.push(Shot { props: move set, span: 0.66, aim: 0.62, turn: t }) } }
+        for n in 1u32..9 { for t in turns { let set = kart_shot(mut g, n, hue(PAINT[n.to_u64() - 1]), false)?; set.push((0, install(mut g, driver(n)?, hue(PAINT[n.to_u64() - 1]), .None)?, bloodshot.Transform3D {})); shots.push(Shot { props: move set, span: 0.66, aim: 0.62, turn: t }) } }
         return shots
     }
     if view == "items" {
@@ -28,7 +28,7 @@ pub fn sheet(view: str, mut g: bloodshot.Geometry3D) -> Vec<Shot> fails { bloods
         for n in 1u32..9 { let m = driver(n)?; for t in [0.45f32, 2.7] { shots.push(Shot { props: [(0, install(mut g, m, hue(PAINT[n.to_u64() - 1]), .None)?, bloodshot.Transform3D {})], span: 0.44, aim: 1.02, turn: t }) } }
         return shots
     }
-    for n in 1u32..9 { for t in turns { shots.push(Shot { props: kart_shot(mut g, n, view == "karts-low")?, span: 0.66, aim: 0.48, turn: t }) } }
+    for n in 1u32..9 { for t in turns { shots.push(Shot { props: kart_shot(mut g, n, hue(PAINT[n.to_u64() - 1]), view == "karts-low")?, span: 0.66, aim: 0.48, turn: t }) } }
     shots
 }
 
@@ -43,4 +43,8 @@ pub fn bake_common(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { bloodsh
         std.sys.Stdio.eprintln("  ${d.name}: ${d.tris()} triangles, ${small.tris()} far away")
         save_model(dir, d)?; save_model(dir, small)?
     }
+}
+pub fn crew_of(mut g: bloodshot.Geometry3D, n: u32, who: u32) -> Vec<(u64, Prop, bloodshot.Transform3D)> fails { bloodshot.Error } {
+    let set = kart_shot(mut g, n, hue(PAINT[who.to_u64() - 1]), false)?
+    set.push((0, install(mut g, driver(who)?, hue(PAINT[who.to_u64() - 1]), .None)?, bloodshot.Transform3D {})); set
 }

@@ -9,7 +9,7 @@ const { chromium } = createRequire('/run/media/oddofrancesco/T6-7/Coding/Persona
 const kinds = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' }
 const server = http.createServer((q, s) => {
   const p = path.normalize(new URL(q.url, 'http://x').pathname), f = p === '/race.wasm' ? path.join(race, 'out/render/race.wasm') : path.join(race, 'web', p === '/' ? 'index.html' : p)
-  fs.readFile(f, (e, d) => { if (p === '/' && d) d = String(d).replace("run(document.querySelector('canvas'), 'race.wasm', 'race_')", "run(document.querySelector('canvas'), 'race.wasm', 'race_').then(g => globalThis.game = g)"); s.writeHead(e ? 404 : 200, { 'content-type': kinds[path.extname(f)] ?? 'application/octet-stream' }); s.end(d) })
+  fs.readFile(f, (e, d) => { if (p === '/' && d) d = String(d).replace(').catch(', ').then(g => globalThis.game = g).catch('); s.writeHead(e ? 404 : 200, { 'content-type': kinds[path.extname(f)] ?? 'application/octet-stream' }); s.end(d) })
 }).listen(0)
 await new Promise(r => server.on('listening', r))
 const [name, courses, w = '1280', h = '720', dpr = '1', seconds = '6'] = process.argv.slice(2)

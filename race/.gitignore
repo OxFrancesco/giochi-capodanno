@@ -2,3 +2,4 @@ out/
 target/
 *.wasm
 test/shots/
+web/packs/details.pack

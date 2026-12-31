@@ -345,12 +345,14 @@ pub fn Input.frame(mut i: Input, dt: f32) {
 
     if i.device is .Touch | .Tilt {
         d.gas = 1.0
-        if i.tilting && i.leaning { d.steer = input.tilt_steer(i.lean - i.lean_zero) }
+        // Without a sensor that answers, the thumb goes on steering.
+        let tilts = i.tilting && i.leaning
+        if tilts { d.steer = input.tilt_steer(i.lean - i.lean_zero) }
         for f in i.touches {
             match f.role {
                 .Steer => {
-                    if !i.tilting { d.steer = input.thumb(f.x - f.from_x) }
-                    if f.y - f.from_y > input.BRAKE_PULL || i.tilting { d.gas = -1.0 }
+                    if !tilts { d.steer = input.thumb(f.x - f.from_x) }
+                    if f.y - f.from_y > input.BRAKE_PULL || tilts { d.gas = -1.0 }
                 },
                 .Drift => { d.drift = true },
                 _ => {},

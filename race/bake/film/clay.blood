@@ -132,7 +132,7 @@ pub fn Clay.mesh(c: Clay, cell: f32, tris: u32, crease: f32) -> bloodshot.Mesh3D
     let made = bloodshot.sdf_mesh_field(c, grid)?
     let thin = made.mesh.decimated(bloodshot.DecimateSpec { target_tris: tris, crease_deg: 80.0 })
     if crease > 0.0 { return thin.creased_normals(crease) }
-    bloodshot.sdf_recompute_normals(mut thin, c, cell * 0.5)
+    bloodshot.sdf_recompute_normals(mut thin, c, cell * 1.1)
     thin
 }
 priv fn count(long: f32, cell: f32) -> u32 { std.num.clamp<u32>(std.f32.ceil(long / cell).to_u32(), 4u32, 400u32) }

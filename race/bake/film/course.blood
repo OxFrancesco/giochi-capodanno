@@ -1,0 +1,165 @@
+/// A course as `export` wrote it (see export/src/export.blood for the layout), and the colours of its ground.
+namespace bloodshot.race
+
+@derive(Copy)
+pub struct Spot { pub at: bloodshot.V3, pub ahead: bloodshot.V3, pub right: bloodshot.V3, pub up: bloodshot.V3, pub half: f32, pub surface: u32, pub bridge: bool, pub wall: u32 }
+@derive(Copy)
+pub struct Pool { pub x: f32, pub z: f32, pub r: f32, pub y: f32 }
+@derive(Copy)
+pub struct Placed { pub model: u32, pub at: bloodshot.V3, pub yaw: f32, pub scale: f32 }
+@derive(Copy)
+pub struct Strip { pub s: f32, pub x: f32, pub half: f32, pub long: f32 }
+pub struct Course {
+    pub name: str, pub size: f32, pub sea: f32, pub void: bool, pub mood: Mood
+    pub n: u64, pub high: Vec<f32>, pub clear: Vec<f32>, pub kind: Vec<u8>
+    pub roads: Vec<Vec<Spot>>, pub pools: Vec<Pool>, pub ice: Vec<Pool>, pub props: Vec<Placed>, pub boosts: Vec<Strip>, pub ramps: Vec<Strip>
+}
+
+struct Reader { d: Vec<u8>, at: u64 }
+fn Reader.int(mut r: Reader) -> u32 { r.at += 4; u32_at(r.d, r.at - 4) }
+fn Reader.num(mut r: Reader) -> f32 { std.f32.from_bits(r.int()) }
+fn Reader.vec(mut r: Reader) -> bloodshot.V3 { let x = r.num(); let y = r.num(); let z = r.num(); v(x, y, z) }
+
+pub fn read_course(name: str, dir: str) -> Course needs { std.sys.Fs } fails { bloodshot.Error } {
+    let r = Reader { d: load_file("$dir/$name.course")?, at: 4 }
+    let size = r.num(); let sea = r.num(); let void = r.int() == 1; let _ = r.int()
+    let sun_dir = r.vec(); let sun = r.vec(); let ambient = r.vec(); let fog = r.vec(); let fog_far = r.num(); let exposure = r.num()
+    let n = r.int().to_u64(); let high: Vec<f32> = []; let clear: Vec<f32> = []; let kind: Vec<u8> = []
+    for _ in 0..n * n { high.push(r.num()) }
+    for _ in 0..n * n { clear.push(r.num()) }
+    for i in 0..n * n { kind.push(r.d[r.at + i]) }
+    r.at += (n * n + 3) / 4 * 4
+    let roads: Vec<Vec<Spot>> = []
+    for _ in 0..r.int() {
+        let one: Vec<Spot> = []
+        for _ in 0..r.int() { let at = r.vec(); let ahead = r.vec(); let right = r.vec(); let up = r.vec(); let half = r.num(); let surface = r.int(); let bridge = r.int() == 1; let wall = r.int(); one.push(Spot { at, ahead, right, up, half, surface, bridge, wall }) }
+        roads.push(move one)
+    }
+    let pools: Vec<Pool> = []; for _ in 0..r.int() { let x = r.num(); let z = r.num(); let q = r.num(); let y = r.num(); pools.push(Pool { x, z, r: q, y }) }
+    let ice: Vec<Pool> = []; for _ in 0..r.int() { let x = r.num(); let z = r.num(); let q = r.num(); let s = r.int(); ice.push(Pool { x, z, r: q, y: s.to_f32() }) }
+    let props: Vec<Placed> = []; for _ in 0..r.int() { let model = r.int(); let at = r.vec(); let yaw = r.num(); let scale = r.num(); props.push(Placed { model, at, yaw, scale }) }
+    let boosts: Vec<Strip> = []; for _ in 0..r.int() { let s = r.num(); let x = r.num(); let half = r.num(); let long = r.num(); boosts.push(Strip { s, x, half, long }) }
+    let ramps: Vec<Strip> = []; for _ in 0..r.int() { let s = r.num(); let x = r.num(); let half = r.num(); let long = r.num(); ramps.push(Strip { s, x, half, long }) }
+    Course { name: name.clone(), size, sea, void, mood: Mood { sun_dir: sun_dir.unit(), sun, ambient, fog, fog_far, exposure }, n, high, clear, kind, roads, pools, ice, props, boosts, ramps }
+}
+fn Course.cell(c: Course, x: f32, z: f32) -> (u64, f32, f32) {
+    let k = (c.n - 1).to_f32(); let u = std.f32.clamp((x / c.size + 0.5) * k, 0.0, k - 0.001); let w = std.f32.clamp((z / c.size + 0.5) * k, 0.0, k - 0.001)
+    (w.to_u64() * c.n + u.to_u64(), std.f32.fract(u), std.f32.fract(w))
+}
+fn Course.of(c: Course, d: [f32], x: f32, z: f32) -> f32 { let (i, fx, fz) = c.cell(x, z); mix(mix(d[i], d[i + 1], fx), mix(d[i + c.n], d[i + c.n + 1], fx), fz) }
+pub fn Course.ground(c: Course, x: f32, z: f32) -> f32 { c.of(c.high.view_of(), x, z) }
+pub fn Course.free(c: Course, x: f32, z: f32) -> f32 { c.of(c.clear.view_of(), x, z) }
+fn Course.made(c: Course, x: f32, z: f32) -> u8 { c.kind[c.cell(x, z).0] }
+
+// ---- the ground ----
+
+/// Colour, and in alpha how much the small things stick out, in metres.
+struct Dirt { c: Course, wide: u32, noise: Puffs }
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for Dirt {
+    fn eval(k: Dirt, px: u32, py: u32) -> bloodshot.Rgba2D {
+        let w = k.wide.to_f32(); let x = ((px.to_f32() + 0.5) / w - 0.5) * k.c.size; let z = ((py.to_f32() + 0.5) / w - 0.5) * k.c.size
+        let h = k.c.ground(x, z); let e: f32 = 1.6
+        let gx = (k.c.ground(x + e, z) - k.c.ground(x - e, z)) / (2.0 * e); let gz = (k.c.ground(x, z + e) - k.c.ground(x, z - e)) / (2.0 * e); let steep = (gx * gx + gz * gz).sqrt()
+        let sum = v(0.0, 0.0, 0.0); let up: f32 = 0.0
+        // four looks a little to the side, so the borders between kinds of ground wander
+        for i in 0..4u64 {
+            let f = i.to_f32(); let far = 1.2 + 2.6 * f; let jx = (k.n(x + 71.0 * f, z, 23.0) - 0.5) * far; let jz = (k.n(x, z + 53.0 * f, 23.0) - 0.5) * far
+            let (c, m) = k.stuff(k.c.made(x + jx, z + jz).to_u32(), x, z, h, steep); sum = sum.add(c.mul(0.25)); up += m * 0.25
+        }
+        // the verge
+        let free = k.c.free(x, z); let near = 1.0 - step01(0.6, 2.8, free + (k.n(x, z, 9.0) - 0.5) * 2.2)
+        if near > 0.0 { let (c, m) = k.verge(x, z); sum = sum.lerp(c, near * 0.92); up = mix(up, m, near) }
+        // under water the red goes first
+        if !k.c.void { let deep = k.c.sea - h; if deep > -0.7 && k.c.name == "lagoon" { let d = most(deep, 0.0); sum = v(sum.x * std.f32.exp(-d * 0.42), sum.y * std.f32.exp(-d * 0.13), sum.z * std.f32.exp(-d * 0.11)).mul(mix(1.0, 0.62, step01(-0.7, 0.05, deep))) } }
+        bloodshot.Rgba2D { r: unit01(sum.x), g: unit01(sum.y), b: unit01(sum.z), a: up }
+    }
+}
+/// Noise that is spread evenly from 0 to 1. `wide` is after how many metres it repeats; the lumps are about a sixth of that.
+fn Dirt.n(k: Dirt, x: f32, z: f32, wide: f32) -> f32 { in_cube(k.noise.shape.view_of(), x / wide, wide * 0.137, z / wide) }
+fn Dirt.lumps(k: Dirt, x: f32, z: f32, wide: f32) -> f32 { in_cube(k.noise.crumbs.view_of(), x / wide, wide * 0.271, z / wide) }
+
+fn Dirt.verge(k: Dirt, x: f32, z: f32) -> (bloodshot.V3, f32) {
+    let a = k.lumps(x, z, 3.1); let b = k.n(x, z, 13.0); let t = 0.72 + 0.5 * a * b + 0.12 * b
+    let c = match k.c.name { "lagoon" => v(0.36, 0.29, 0.21), "volcano" => v(0.10, 0.075, 0.062), "glacier" => v(0.60, 0.66, 0.76), _ => v(0.085, 0.085, 0.10) }
+    (c.mul(t), a * 0.05)
+}
+fn Dirt.stuff(k: Dirt, kind: u32, x: f32, z: f32, h: f32, steep: f32) -> (bloodshot.V3, f32) {
+    match k.c.name { "lagoon" => k.lagoon(kind, x, z, h), "volcano" => k.volcano(kind, x, z, h, steep), "glacier" => k.glacier(kind, x, z, h, steep), _ => k.city(x, z, h) }
+}
+fn Dirt.grass(k: Dirt, x: f32, z: f32, low: bloodshot.V3, high: bloodshot.V3) -> (bloodshot.V3, f32) {
+    let far = k.n(x, z, 240.0); let mid = k.n(x, z, 41.0); let clump = k.lumps(x, z, 7.3); let blade = k.lumps(x, z, 2.1)
+    let c = low.lerp(high, unit01(far * 0.55 + mid * 0.5 - 0.05)).mul(0.62 + 0.42 * clump + 0.30 * blade); let dry = step01(0.72, 0.95, k.n(x + 90.0, z, 90.0))
+    (c.lerp(v(c.x * 1.7, c.y * 1.25, c.z * 0.9), dry * 0.7), clump * 0.14 + blade * 0.07)
+}
+fn Dirt.lagoon(k: Dirt, kind: u32, x: f32, z: f32, h: f32) -> (bloodshot.V3, f32) {
+    let wear = k.n(x, z, 37.0); let grit = k.lumps(x, z, 2.7)
+    if kind == 3 || kind == 8 || h < 1.2 {
+        // sand: long soft waves, small ripples, wet near the sea
+        let bend = k.n(x, z, 62.0) * 9.0; let ripple = sin(z * 2.9 + x * 0.7 + bend) * 0.5 + 0.5; let c = v(0.78, 0.60, 0.38).mul(0.80 + 0.16 * wear + 0.12 * ripple + 0.10 * grit)
+        return (c, ripple * 0.05 + grit * 0.02 + wear * 0.10)
+    }
+    if z > 196.0 {
+        // the beach island: dunes with tufts of grass
+        let bend = k.n(x, z, 62.0) * 9.0; let ripple = sin(z * 2.9 + x * 0.7 + bend) * 0.5 + 0.5; let c = v(0.80, 0.62, 0.39).mul(0.78 + 0.18 * wear + 0.12 * ripple + 0.12 * grit); let (g, gm) = k.grass(x, z, v(0.13, 0.19, 0.05), v(0.36, 0.38, 0.14))
+        let t = step01(0.60, 0.80, k.n(x, z, 58.0) * 0.7 + k.lumps(x, z, 9.0) * 0.35) * step01(1.6, 2.2, h) * step01(1.0, 5.0, k.c.free(x, z)); return (c.lerp(g, t * 0.9), mix(ripple * 0.05 + grit * 0.02 + wear * 0.12, gm, t))
+    }
+    let garden = step01(0.80, 0.88, k.n(x, z, 170.0) + (k.n(x, z, 19.0) - 0.5) * 0.08) * step01(6.0, 11.0, k.c.free(x, z))
+    // slabs of pale stone, and squares of brick in between
+    let row = std.f32.floor(z / 1.5); let sx = x / 2.6 + (if row - 2.0 * std.f32.floor(row / 2.0) > 0.5 { 0.5 } else { 0.0 }); let id = std.f32.floor(sx); let fx = std.f32.fract(sx + 1000.0); let fz = std.f32.fract(z / 1.5 + 1000.0)
+    let edge = least(least(fx, 1.0 - fx) * 2.6, least(fz, 1.0 - fz) * 1.5); let joint = 1.0 - step01(0.04, 0.16, edge); let own = toss(id.to_i32(), row.to_i32(), 3, 77)
+    let slab = v(0.50, 0.44, 0.37).mul(0.74 + 0.34 * own + 0.16 * wear); let brick_ = v(0.42, 0.21, 0.135).mul(0.72 + 0.40 * own + 0.12 * grit)
+    let field = step01(0.52, 0.56, k.n(std.f32.floor(x / 9.0) * 9.0, std.f32.floor(z / 9.0) * 9.0, 130.0)); let band = least(std.f32.fract(x / 9.0 + 1000.0), std.f32.fract(z / 9.0 + 1000.0))
+    let c = slab.lerp(brick_, field * step01(0.06, 0.09, band)).lerp(v(0.15, 0.13, 0.11), joint * 0.7); let stain = step01(0.55, 0.95, k.n(x + 300.0, z, 71.0)); c = c.mul(1.0 - 0.28 * stain)
+    let moss = (1.0 - step01(1.6, 2.7, h + (wear - 0.5))) * 0.8; c = c.lerp(v(0.10, 0.13, 0.06), moss)
+    let (g, gm) = k.grass(x, z, v(0.075, 0.16, 0.03), v(0.20, 0.28, 0.07)); (c.lerp(g, garden), mix((1.0 - joint) * 0.035 + own * 0.012, gm, garden))
+}
+fn Dirt.volcano(k: Dirt, kind: u32, x: f32, z: f32, h: f32, steep: f32) -> (bloodshot.V3, f32) {
+    let mid = k.n(x, z, 47.0); let grit = k.lumps(x, z, 3.3); let big = k.n(x, z, 210.0)
+    // ash and old lava, folded like rope
+    let rope = sin((k.n(x, z, 88.0) * 26.0) + (k.n(x, z, 31.0) * 5.0)) * 0.5 + 0.5; let rust = step01(0.55, 0.9, k.n(x + 77.0, z, 120.0))
+    let rock = v(0.066, 0.056, 0.056).lerp(v(0.19, 0.085, 0.050), rust * 0.75).mul(0.62 + 0.45 * mid + 0.30 * rope + 0.28 * grit); let rm = rope * 0.22 + grit * 0.12 + mid * 0.3
+    let layer = k.n(h * 7.0 + mid * 12.0, (x + z) * 0.35 + mid * 20.0, 74.0); let cliff = rock.mul(0.70 + 0.65 * layer)
+    if kind == 2 {
+        let (g, gm) = k.grass(x, z, v(0.030, 0.115, 0.022), v(0.115, 0.215, 0.035)); let bare = step01(0.62, 0.95, big + steep * 0.35 + step01(30.0, 48.0, h) * 0.45); return (g.lerp(cliff, unit01(bare)), mix(gm, rm, unit01(bare)))
+    }
+    // scorched next to what is liquid
+    let hot = 1.0 - step01(0.5, 5.0, h - k.c.sea); for p in k.c.pools { let d = ((x - p.x) * (x - p.x) + (z - p.z) * (z - p.z)).sqrt(); if d < p.r * 1.3 { hot = most(hot, 1.0 - step01(0.3, 5.0, h - p.y)) } }
+    (cliff.lerp(v(0.022, 0.017, 0.018).mul(0.7 + 0.8 * grit), hot * 0.85), rm)
+}
+fn Dirt.glacier(k: Dirt, kind: u32, x: f32, z: f32, h: f32, steep: f32) -> (bloodshot.V3, f32) {
+    let mid = k.n(x, z, 53.0); let grit = k.lumps(x, z, 3.0); let big = k.n(x, z, 260.0)
+    if kind == 5 {
+        // black ice under white cracks, with snow blown over it
+        let w1 = (k.n(x, z, 92.0) - 0.5).abs(); let w2 = (k.n(x + 31.0, z + 17.0, 47.0) - 0.5).abs(); let w3 = (k.n(x + 9.0, z, 21.0) - 0.5).abs()
+        let crack = most(most(1.0 - step01(0.004, 0.022, w1), (1.0 - step01(0.004, 0.020, w2)) * 0.8), (1.0 - step01(0.004, 0.030, w3)) * 0.45); let deep = v(0.10, 0.30, 0.42).lerp(v(0.27, 0.55, 0.66), mid)
+        let snow = step01(0.58, 0.82, k.n(x * 1.0 + z * 0.35, z * 2.6, 75.0)); return (deep.lerp(v(0.80, 0.92, 1.0), crack * 0.8).lerp(v(0.84, 0.89, 0.96), snow * 0.85), crack * -0.03 + snow * 0.06)
+    }
+    // snow combed by the wind
+    let comb = k.n(x * 0.9 + z * 0.45, z * 3.4 - x * 1.2, 61.0); let fine = k.n(x + z * 0.4, z * 4.0 - x, 17.0); let snow = v(0.80, 0.865, 0.95).mul(0.88 + 0.10 * comb + 0.06 * fine).lerp(v(0.60, 0.72, 0.92), unit01(0.55 - big) * 0.5)
+    let layer = k.n(h * 6.0 + mid * 14.0, (x - z) * 0.35 + mid * 24.0, 82.0); let rock = v(0.20, 0.215, 0.25).mul(0.55 + 0.55 * layer + 0.35 * grit); let bare = step01(0.62, 0.95, steep + (mid - 0.5) * 0.45 + (grit - 0.5) * 0.18)
+    (snow.lerp(rock, bare), mix(comb * 0.16 + fine * 0.05, layer * 0.30 + grit * 0.20, bare))
+}
+fn Dirt.city(k: Dirt, x: f32, z: f32, h: f32) -> (bloodshot.V3, f32) {
+    let wear = k.n(x, z, 43.0); let grit = k.lumps(x, z, 2.3); let block_x = std.f32.floor(x / 3.0); let block_z = std.f32.floor(z / 3.0); let fx = std.f32.fract(x / 3.0 + 1000.0); let fz = std.f32.fract(z / 3.0 + 1000.0)
+    let edge = least(least(fx, 1.0 - fx), least(fz, 1.0 - fz)) * 3.0; let joint = 1.0 - step01(0.05, 0.18, edge); let own = toss(block_x.to_i32(), block_z.to_i32(), 9, 31)
+    let c = v(0.135, 0.135, 0.155).mul(0.70 + 0.32 * own + 0.25 * wear + 0.16 * grit)
+    // plazas with a pattern, and dark tar where cars stand
+    let plaza = step01(0.58, 0.60, k.n(std.f32.floor(x / 24.0) * 24.0, std.f32.floor(z / 24.0) * 24.0, 190.0)); let ring = std.f32.fract(((std.f32.fract(x / 24.0 + 100.0) - 0.5).abs() + (std.f32.fract(z / 24.0 + 100.0) - 0.5).abs()) * 5.0)
+    c = c.lerp(v(0.20, 0.13, 0.17).lerp(v(0.10, 0.12, 0.20), step01(0.45, 0.55, ring)).mul(0.8 + 0.3 * own), plaza * 0.8); let tar = step01(0.70, 0.74, k.n(x + 500.0, z, 150.0)) * (1.0 - plaza); c = c.lerp(v(0.050, 0.050, 0.060).mul(0.8 + 0.4 * grit), tar)
+    let lane = std.f32.fract(x / 2.8 + 1000.0) * 2.8; let bay = std.f32.fract(z / 16.0 + 1000.0) * 16.0; if tar > 0.9 && bay < 5.2 && (lane < 0.22 || bay < 0.22) { c = v(0.52, 0.52, 0.50) }
+    let free = k.c.free(x, z); if (free - 1.15).abs() < 0.17 || (free - 1.75).abs() < 0.17 { c = v(0.62, 0.40, 0.05) }
+    c = c.lerp(v(0.05, 0.05, 0.06), joint * (1.0 - tar) * 0.7).mul(1.0 - 0.45 * step01(0.75, 0.98, k.n(x, z + 200.0, 27.0)))
+    if h < -3.0 { return (v(0.007, 0.006, 0.011), 0.0) }
+    (c, (1.0 - joint) * 0.02)
+}
+/// The picture of the ground as Bloodshot takes it, and the bumps in it.
+pub fn paint_ground(mut g: bloodshot.Geometry3D, c: Course, wide: u32) -> (bloodshot.Map3D, bloodshot.Map3D) needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let made = bloodshot.Color2D.bake_par(wide, wide, Dirt { c: c.clone(), wide, noise: puffs() })
+    let n = wide.to_u64(); let step = c.size / wide.to_f32(); let bumps = std.bytes.Bytes.with_capacity(n * n * 4); let top = made.a.view_of()
+    for y in 0..n { for x in 0..n {
+        let l = top[y * n + (if x > 0 { x - 1 } else { x })]; let r = top[y * n + (if x < n - 1 { x + 1 } else { x })]; let u = top[(if y > 0 { y - 1 } else { y }) * n + x]; let d = top[(if y < n - 1 { y + 1 } else { y }) * n + x]
+        let q = v(-(r - l) / (2.0 * step), (d - u) / (2.0 * step), 1.0).unit(); bumps.push_byte(byte01(q.x * 0.5 + 0.5).to_u8()); bumps.push_byte(byte01(q.y * 0.5 + 0.5).to_u8()); bumps.push_byte(byte01(q.z * 0.5 + 0.5).to_u8()); bumps.push_byte(255)
+    } }
+    for i in 0..made.a.len() { made.a[i] = 1.0 }
+    (made.upload_srgb(mut g)?, g.image(wide, wide, bumps.view_of())?)
+}

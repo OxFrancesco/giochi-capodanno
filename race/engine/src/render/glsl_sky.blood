@@ -117,7 +117,8 @@ void main() {
   vec3 far = mix(textureLod(uEnv, normalize(vec3(d.x, max(d.y, 0.) * .6 + .035, d.z)), 2.).rgb, uFog.rgb, .35);
   float s = max(dot(d, uSunDir.xyz), 0.);
   far += uSun.rgb * (pow(s, 24.) * .10 + pow(s, 5.) * .035);
-  c = mix(c, far, (1. - smoothstep(-.01, .075, d.y)) * .9);
+  // a fine picture has its own scenery at the horizon: only its foot goes under
+  c = mix(c, far, uColor.a > .5 ? (1. - smoothstep(-.012, .012, d.y)) * .8 : (1. - smoothstep(-.01, .075, d.y)) * .9);
   oColor = vec4(c, 1.);
 }
 """

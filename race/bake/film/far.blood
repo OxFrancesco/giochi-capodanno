@@ -1,0 +1,145 @@
+/// What stands beyond the edge of the map: mountains, islands, more city. It is path-traced once from the middle of the map, as four
+/// views of 90 degrees, and `sky_finish` folds them into the panorama.
+namespace bloodshot.race
+
+/// Mountains around the map as one strip of land between two distances. `gaps` is how much of the ring stays open.
+fn ridge(noise: Puffs, near: f32, away: f32, tall: f32, gaps: f32, turn: f32, wide: f32, sharp: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; let n: u64 = 760; let rows: u64 = 52; let row = n + 1; let s = noise.shape.view_of()
+    for j in 0..rows + 1 { for i in 0..row {
+        let a = TAU * (i % n).to_f32() / n.to_f32(); let t = j.to_f32() / rows.to_f32(); let r = mix(near, away, t); let x = sin(a) * r; let z = cos(a) * r
+        let big = in_cube(s, x / wide + turn, 0.21, z / wide + turn * 1.7); let q: f32 = 0.0; let k: f32 = 0.56; let f: f32 = 1.0; let sum: f32 = 0.0
+        for _ in 0..5u64 { let w = in_cube(s, x / wide * 1.7 * f + turn * 3.1, 0.63, z / wide * 1.7 * f + turn); let e = 1.0 - (w * 2.0 - 1.0).abs(); q += k * std.f32.pow(e, sharp); sum += k; k *= 0.40; f *= 2.03 }
+        let form = step01(0.0, 0.34, t) * (1.0 - step01(0.62, 1.0, t)); let open = step01(gaps - 0.12, gaps + 0.18, big)
+        m.vertex(v(x, tall * form * open * (0.22 + 0.95 * q / sum) * (0.45 + 0.75 * big) - 12.0, z), v(0.0, 1.0, 0.0), i.to_f32() / n.to_f32(), t)
+        if i > 0 && j > 0 { let c = j * row + i; m.triangle(c - row - 1, c - row, c); m.triangle(c - row - 1, c, c - 1) }
+    } }
+    bloodshot.mesh_recompute_normals(mut m)
+    // the first and the last column are the same place
+    for j in 0..rows + 1 { let a = j * row; let b = a + n; let u = m.normals[a].add(m.normals[b]).unit(); m.normals[a] = u; m.normals[b] = u }
+    if m.normals[row * 20 + 5].y < 0.0 { bloodshot.mesh_flip_winding(mut m); for q in mut m.normals { q = q.mul(-1.0) } }
+    m
+}
+fn painted(mut g: bloodshot.Geometry3D, move m: bloodshot.Mesh3D, how: (bloodshot.V3, bloodshot.V3) -> bloodshot.V3) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let paint: Vec<bloodshot.Paint3D> = []; for i in 0..m.positions.len() { let c = how(m.positions[i], m.normals[i]); paint.push(bloodshot.Paint3D { tint: v(unit01(c.x), unit01(c.y), unit01(c.z)), source: m.positions[i] }) }
+    g.painted_mesh(move m, paint.view_of())?
+}
+pub struct Far { pub sky: bloodshot.Map3D, pub card: bloodshot.MeshId, pub items: Vec<(Item, bloodshot.Transform3D)>, pub mood: Mood, pub eye: f32 }
+
+pub fn build_far(mut g: bloodshot.Geometry3D, course: str) -> Far needs { std.tasks.Tasks } fails { bloodshot.Error } {
+    let sky = bare_sky(course, 4096u32).upload_env_hdr(mut g)?; let items: Vec<(Item, bloodshot.Transform3D)> = []; let noise = puffs(); let home = bloodshot.Transform3D {}; let mood = mood_of(course)
+    match course {
+        "lagoon" => {
+            let hills = painted(mut g, ridge(noise, 2600.0, 5200.0, 230.0, 0.58, 0.13, 14000.0, 1.0), { p, n => v(0.11, 0.17, 0.07).lerp(v(0.42, 0.34, 0.22), unit01((1.0 - n.y) * 2.2)) })?; items.push((Item { mesh: hills, skin: bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.95 } }, home))
+            let alps = painted(mut g, ridge(noise, 9000.0, 21000.0, 2700.0, 0.30, 0.41, 42000.0, 1.6), { p, n => v(0.30, 0.27, 0.28).lerp(v(0.86, 0.88, 0.94), step01(950.0, 1500.0, p.y) * step01(0.35, 0.7, n.y)) })?; items.push((Item { mesh: alps, skin: bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.95 } }, home))
+            let sea = bloodshot.Mesh3D.disc(26000.0, 96); items.push((Item { mesh: g.add(move sea), skin: bloodshot.Material3D { albedo: v(0.008, 0.06, 0.075), roughness: 0.16, base_ior: 1.33 } }, home))
+            // two towns on the water, too far to drive to
+            let bits: [u32; 4] = [105, 104, 106, 108]; let set: Vec<Prop> = []; for id in bits { for k in 0..3u64 { set.push(install(mut g, scenery(id)?.lower(0.3, 0.8), HOUSES[(k * 2 + 1) % 7], .None)?) } }
+            for i in 0..170u64 { let town = i % 3; let a = [0.9f32, 2.7, 4.4][town] + (dice(i * 3) - 0.5) * 0.42; let r = 1500.0 + 330.0 * dice(i * 3 + 1) + town.to_f32() * 260.0; let which = if i < 4 { 9 + i % 3 } else { (dice(i * 3 + 2) * 8.9).to_u64() }; let pose = bloodshot.Transform3D.at(v(sin(a) * r, 2.0, cos(a) * r)).yaw(a + (i % 4).to_f32() * PI * 0.5).scaled(1.5, 1.5, 1.5); for q in set[which].items { items.push((Item { mesh: q.mesh, skin: q.skin.clone() }, pose)) } }
+        }
+        "volcano" => {
+            let land = painted(mut g, ridge(noise, 2300.0, 6400.0, 620.0, 0.55, 0.77, 17000.0, 1.3), { p, n => v(0.05, 0.042, 0.042).lerp(v(0.055, 0.085, 0.035), unit01(n.y * 1.6 - 0.7) * step01(420.0, 120.0, p.y)).lerp(v(0.13, 0.06, 0.04), 0.4 * dice((p.x.abs() * 0.01).to_u64())) })?; items.push((Item { mesh: land, skin: bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.95 } }, home))
+            for q in [(0.75f32, 5600.0f32, 1500.0f32), (2.9, 7400.0, 2100.0), (4.55, 4700.0, 1050.0)] {
+                let h = q.2; let cone = turned([(h * 2.2, -20.0), (h * 1.45, h * 0.18), (h * 0.80, h * 0.48), (h * 0.40, h * 0.80), (h * 0.22, h), (h * 0.12, h * 0.93), (0.0, h * 0.90)], 64, 180.0)
+                for i in 0..cone.positions.len() { let p = cone.positions[i]; let a = std.f32.atan2(p.z, p.x); let k = 1.0 + 0.10 * sin(a * 7.0 + h) + 0.05 * sin(a * 17.0); cone.positions[i] = v(p.x * k, p.y, p.z * k) }
+                let pose = bloodshot.Transform3D.at(v(sin(q.0) * q.1, 0.0, cos(q.0) * q.1)); let rock_ = painted(mut g, move cone, { p, n => v(0.055, 0.043, 0.043) })?; items.push((Item { mesh: rock_, skin: bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.95 } }, pose))
+                // fire at the top and in the gullies
+                let fire = bloodshot.Mesh3D {}; for i in 0..9u64 { let a = TAU * dice(i * 5 + h.to_u64()); let line: Vec<bloodshot.V3> = []; for j in 0..6u64 { let t = j.to_f32() / 5.0 * (0.35 + 0.55 * dice(i * 5 + 1)); let y = h * (1.0 - t * 0.85); let r = h * mix(0.22, 1.30, t * t * 0.55 + t * 0.32); let b = a + sin(t * 9.0 + i.to_f32()) * 0.10; line.push(v(cos(b) * r, y, sin(b) * r)) }; fire.push_mesh(pipe(line.view_of(), h * 0.020, h * 0.006, 5, 2), bloodshot.Transform3D {}) }
+                items.push((Item { mesh: g.add(move fire), skin: bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), roughness: 1.0, emission: v(9.0, 2.2, 0.35) } }, pose))
+            }
+            let sea = bloodshot.Mesh3D.disc(26000.0, 96); items.push((Item { mesh: g.add(move sea), skin: bloodshot.Material3D { albedo: v(0.05, 0.012, 0.006), roughness: 0.4, emission: v(0.75, 0.16, 0.03) } }, home))
+        }
+        "glacier" => {
+            for q in [(1100.0f32, 3600.0f32, 620.0f32, 0.22f32, 0.33f32, 10500.0f32), (3000.0, 9500.0, 2500.0, 0.10, 0.91, 24000.0)] {
+                let peaks = painted(mut g, ridge(noise, q.0, q.1, q.2, q.3, q.4, q.5, 1.6), { p, n => v(0.17, 0.19, 0.24).lerp(v(0.82, 0.88, 0.97), step01(0.52, 0.76, n.y + 0.10 * sin(p.x * 0.013 + p.y * 0.021))) })?; items.push((Item { mesh: peaks, skin: bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.85 } }, home)) }
+            let plain_ = bloodshot.Mesh3D.disc(26000.0, 96); items.push((Item { mesh: g.add(move plain_), skin: bloodshot.Material3D { albedo: v(0.80, 0.86, 0.95), roughness: 0.8 } }, bloodshot.Transform3D.at(v(0.0, -14.0, 0.0))))
+        }
+        _ => {
+            let set: Vec<Prop> = []; for id in [160u32, 161, 162] { set.push(install(mut g, scenery(id)?.lower(0.5, 0.6), v(1.0, 1.0, 1.0), .None)?) }
+            for i in 0..720u64 { let a = TAU * dice(i * 4 + 9); let r = 820.0 + 2300.0 * dice(i * 4 + 10); let grow = 0.9 + 1.5 * std.f32.pow(dice(i * 4 + 11), 3.0) + r / 5200.0; let pose = bloodshot.Transform3D.at(v(sin(a) * r, -1.0, cos(a) * r)).yaw((i % 4).to_f32() * PI * 0.5 + 0.2).scaled(grow, grow, grow); for q in set[(dice(i * 4 + 12) * 2.99).to_u64()].items { items.push((Item { mesh: q.mesh, skin: q.skin.clone() }, pose)) } }
+            let ground_ = bloodshot.Mesh3D.disc(26000.0, 96); items.push((Item { mesh: g.add(move ground_), skin: bloodshot.Material3D { albedo: v(0.03, 0.03, 0.045), roughness: 0.4 } }, bloodshot.Transform3D.at(v(0.0, -1.0, 0.0))))
+        }
+    }
+    Far { sky, card: g.add(bloodshot.Mesh3D.panel()), items: move items, mood, eye: if course == "skyline" { 34.0 } else { 26.0 } }
+}
+/// View `n` looks along -Z, +X, +Z, -X.
+pub fn Far.shoot(f: Far, n: u64, mut s: bloodshot.Scene3D) {
+    let to = match n { 0 => v(0.0, 0.0, -1.0), 1 => v(1.0, 0.0, 0.0), 2 => v(0.0, 0.0, 1.0), _ => v(-1.0, 0.0, 0.0) }; let eye = v(0.0, f.eye, 0.0); let m = f.mood
+    let c = bloodshot.Camera3D { eye, target: eye.add(to), fov_y_deg: 90.0, focus_distance: 100.0 }
+    s.begin_shutter(c, c, bloodshot.Trace3D { spp: 64u32, bounces: 3u32, denoise_passes: 1u32, hdri: bloodshot.Environment3D { image: f.sky, linear_filter: true, probability: 0.4 }, firefly_limit: 12.0
+        fog: bloodshot.Fog { density: 0.00011, start_m: 700.0, color: m.fog.mul(0.8), sun_inscatter: 0.10, anisotropy: 0.6, sky_blend: 0.75, height_falloff: 0.00045, max_opacity: 0.94 } })
+    for i in f.items { s.instance(i.0.mesh, i.1, bloodshot.Material3D { ..i.0.skin }) }
+    s.directional(f.card, m.sun_dir.mul(-1.0), 0.7, m.sun.mul(PI))
+}
+
+// ---- from linear pictures to what the pack holds ----
+
+struct Plate { wide: u64, tall: u64, px: Vec<f32> }
+fn read_plate(path: str) -> Plate needs { std.sys.Fs, std.sys.Env, bloodshot.Host } fails { bloodshot.Error } { let e = bloodshot.decode_exr_rgba(path)?; Plate { wide: e.width.to_u64(), tall: e.height.to_u64(), px: e.rgba.clone() } }
+fn Plate.at(p: Plate, x: f32, y: f32) -> bloodshot.V3 {
+    let u = std.f32.clamp(x - 0.5, 0.0, (p.wide - 1).to_f32() - 0.001); let w = std.f32.clamp(y - 0.5, 0.0, (p.tall - 1).to_f32() - 0.001); let i = w.to_u64() * p.wide + u.to_u64(); let fx = std.f32.fract(u); let fy = std.f32.fract(w); let out = v(0.0, 0.0, 0.0)
+    for q in [(i, (1.0 - fx) * (1.0 - fy)), (i + 1, fx * (1.0 - fy)), (i + p.wide, (1.0 - fx) * fy), (i + p.wide + 1, fx * fy)] { out = out.add(v(p.px[q.0 * 4], p.px[q.0 * 4 + 1], p.px[q.0 * 4 + 2]).mul(q.1)) }
+    out
+}
+/// The brightest channel that all but `share` of the pixels stay under.
+fn ceiling(d: [bloodshot.V3], share: f32) -> f32 {
+    let bins = Vec.filled<f32>(2048, 0.0); for c in d { bins[(unit01(most(c.x, most(c.y, c.z)) / 32.0).sqrt() * 2047.0).to_u64()] += 1.0 }
+    let left = d.len.to_f32() * share; let i: u64 = 2047; while i > 0 && left > bins[i] { left -= bins[i]; i -= 1 }
+    let q = (i + 1).to_f32() / 2047.0; q * q * 32.0
+}
+/// sRGB with a little noise, so smooth skies don't show steps.
+fn put_picture(d: [bloodshot.V3], k: f32, path: str) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let out = std.bytes.Bytes.with_capacity(d.len * 3)
+    for i in 0..d.len { let j = (toss((i % 8192).to_i32(), (i / 8192).to_i32(), 1, 5) - 0.5) / 255.0; for x in [d[i].x, d[i].y, d[i].z] { let y = unit01(x / k); let s = if y <= 0.0031308 { y * 12.92 } else { 1.055 * std.f32.pow(y, 1.0 / 2.4) - 0.055 }; out.push_byte((unit01(s + j) * 255.0 + 0.5).to_u8()) } }
+    try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))? } catch { _ => fail bloodshot.err(bloodshot.ErrorKind.Io, "cannot write $path") }
+}
+fn shared9e5(c: bloodshot.V3) -> u32 {
+    let top: f32 = 65408.0; let r = std.f32.clamp(c.x, 0.0, top); let g = std.f32.clamp(c.y, 0.0, top); let b = std.f32.clamp(c.z, 0.0, top); let m = most(r, most(g, b)); if m < 1.0e-6 { return 0 }
+    let e = most(std.f32.floor(std.f32.log2(m)), -16.0) + 1.0 + 15.0; let k = std.f32.pow(2.0, e - 15.0 - 9.0); if std.f32.floor(m / k + 0.5) >= 512.0 { e += 1.0; k *= 2.0 }
+    (r / k + 0.5).to_u32() | ((g / k + 0.5).to_u32() << 9) | ((b / k + 0.5).to_u32() << 18) | (e.to_u32() << 27)
+}
+
+/// `views` holds f0.exr to f3.exr. Writes the small panorama for light and the big one as raw RGB for the image encoder.
+pub fn sky_finish(course: str, views: str, dir: str, raw: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, bloodshot.Host } fails { bloodshot.Error } {
+    let sun = mood_of(course).sun_dir; let bare = bare_sky(course, 4096u32); let side: Vec<Plate> = []; for i in 0..4u64 { side.push(read_plate("$views/f$i.exr")?) }
+    for big in [true, false] {
+        let w: u64 = if big { 4096 } else { 1024 }; let h = w / 2; let out: Vec<bloodshot.V3> = []; let taps: u64 = if big { 1 } else { 4 }
+        for y in 0..h { for x in 0..w {
+            let sum = v(0.0, 0.0, 0.0)
+            for t in 0..taps * taps {
+                // the pack's way around: the middle of the picture is -Z
+                let u = (x.to_f32() + ((t % taps).to_f32() + 0.5) / taps.to_f32()) / w.to_f32(); let q = (y.to_f32() + ((t / taps).to_f32() + 0.5) / taps.to_f32()) / h.to_f32(); let a = (u - 0.5) * TAU; let b = q * PI; let d = v(sin(b) * sin(a), cos(b), -sin(b) * cos(a))
+                let bx = (std.f32.fract(u + 0.5) * 4096.0).to_u64() % 4096; let by = std.num.min<u64>((q * 2048.0).to_u64(), 2047); let k = by * 4096 + bx; let c = v(bare.r[k], bare.g[k], bare.b[k])
+                let m = most(d.x.abs(), d.z.abs()); let up = d.y / m
+                // the engine draws the sun's disc, so it stays out of here
+                if up < 0.92 && up > -0.98 {
+                    let (i, s) = if d.x.abs() > d.z.abs() { if d.x > 0.0 { (1u64, d.z / m) } else { (3u64, -d.z / m) } } else { if d.z < 0.0 { (0u64, d.x / m) } else { (2u64, -d.x / m) } }
+                    let p = side[i]; let n = p.wide.to_f32(); let seen = p.at((s * 0.5 + 0.5) * n, (0.5 - up * 0.5) * n)
+                    if d.dot(sun) < 0.99965 || seen.y < c.y * 1.3 { c = c.lerp(seen, 1.0 - step01(0.75, 0.92, up)) } }
+                sum = sum.add(c)
+            }
+            out.push(sum.mul(1.0 / (taps * taps).to_f32()))
+        } }
+        if big { let k = ceiling(out.view_of()[0..w * h / 2], 0.0015); put_picture(out.view_of(), k, raw)?; save_scale(dir, 4, v(k, k, k))?; std.sys.Stdio.eprintln("$course sky: $k is white") }
+        else { let b = std.bytes.Bytes.new(); for c in out { b.push_u32_le(shared9e5(c)) }; save_texture(dir, 1, w.to_u32(), h.to_u32(), 2, b.view_of())? }
+    }
+}
+
+/// Takes the last of the perspective out of the picture of the land, and finds its white.
+pub fn land_finish(course: str, courses: str, exr: str, dir: str, raw: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, bloodshot.Host } fails { bloodshot.Error } {
+    let c = read_course(course, courses)?; let p = read_plate(exr)?; let n = p.wide; let d = c.size * ABOVE; let out: Vec<bloodshot.V3> = Vec.with_capacity<bloodshot.V3>(n * n)
+    for y in 0..n { for x in 0..n {
+        let wx = ((x.to_f32() + 0.5) / n.to_f32() - 0.5) * c.size; let wz = ((y.to_f32() + 0.5) / n.to_f32() - 0.5) * c.size; let k = d / (d - c.ground(wx, wz))
+        out.push(p.at((wx * k / c.size + 0.5) * n.to_f32(), (wz * k / c.size + 0.5) * n.to_f32()))
+    } }
+    let k = ceiling(out.view_of(), 0.002); put_picture(out.view_of(), k, raw)?; save_scale(dir, 2, v(k, k, k))?; std.sys.Stdio.eprintln("$course land: $k is white")
+    // wetness, wear from tyres, and how open the sky is
+    let m: u64 = 128; let mask = std.bytes.Bytes.new()
+    for y in 0..m { for x in 0..m {
+        let wx = ((x.to_f32() + 0.5) / m.to_f32() - 0.5) * c.size; let wz = ((y.to_f32() + 0.5) / m.to_f32() - 0.5) * c.size; let h = c.ground(wx, wz); let wet = if c.void { 0.0 } else { 1.0 - step01(-0.2, 1.4, h - c.sea) }
+        let shut: f32 = 0.0; for i in 0..12u64 { let a = TAU * i.to_f32() / 12.0; let high: f32 = 0.0; for j in 1..6u64 { let r = j.to_f32() * j.to_f32() * 3.0; high = most(high, (c.ground(wx + cos(a) * r, wz + sin(a) * r) - h) / r) }; shut += high / (1.0 + high * high).sqrt() / 12.0 }
+        mask.push_byte(byte01(wet).to_u8()); mask.push_byte(byte01(1.0 - step01(-1.0, 6.0, c.free(wx, wz))).to_u8()); mask.push_byte(byte01(1.0 - shut).to_u8()); mask.push_byte(255)
+    } }
+    save_texture(dir, 3, m.to_u32(), m.to_u32(), 1, mask.view_of())?
+}
+/// Puts an image file into the folder of a pack.
+pub fn take_image(dir: str, id: u32, wide: u32, tall: u32, path: str) needs { std.sys.Fs } fails { bloodshot.Error } { save_texture(dir, id, wide, tall, 3, load_file(path)?.view_of())? }

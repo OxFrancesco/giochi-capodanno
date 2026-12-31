@@ -1,0 +1,138 @@
+/// A whole course in front of the path tracer: ground, roads, bridges, water or lava, and every prop.
+namespace bloodshot.race
+
+pub struct World { pub ground: bloodshot.MeshId, pub color: bloodshot.Map3D, pub bumps: bloodshot.Map3D, pub sky: bloodshot.Map3D, pub card: bloodshot.MeshId, pub props: Vec<Prop>, pub placed: Vec<(u64, bloodshot.Transform3D)>, pub deck: Vec<Item>, pub road: Vec<Item>, pub liquid: Vec<Item>, pub mood: Mood, pub size: f32, pub name: str }
+
+const HOUSES: [bloodshot.V3; 7] = [bloodshot.V3 { x: 1.0, y: 0.42, z: 0.20 }, bloodshot.V3 { x: 1.0, y: 0.68, z: 0.30 }, bloodshot.V3 { x: 0.93, y: 0.30, z: 0.20 }, bloodshot.V3 { x: 1.0, y: 0.86, z: 0.62 }, bloodshot.V3 { x: 0.96, y: 0.50, z: 0.42 }, bloodshot.V3 { x: 0.62, y: 0.78, z: 0.66 }, bloodshot.V3 { x: 1.0, y: 0.76, z: 0.22 }]
+const VANS: [bloodshot.V3; 7] = [bloodshot.V3 { x: 1.0, y: 1.0, z: 1.0 }, bloodshot.V3 { x: 0.9, y: 0.25, z: 0.12 }, bloodshot.V3 { x: 0.12, y: 0.35, z: 0.75 }, bloodshot.V3 { x: 1.0, y: 1.0, z: 1.0 }, bloodshot.V3 { x: 0.95, y: 0.65, z: 0.1 }, bloodshot.V3 { x: 0.1, y: 0.5, z: 0.4 }, bloodshot.V3 { x: 0.4, y: 0.42, z: 0.5 }]
+/// The same rule as `tint_of` in client/src/stage.blood.
+fn tint_index(model: u32, at: bloodshot.V3) -> u64 { if (model >= 104 && model <= 107) || model == 167 { (at.x.abs() * 1.7 + at.z.abs() * 2.9).to_u64() % 7 } else { 0 } }
+fn tint_for(model: u32, k: u64) -> bloodshot.V3 { if model >= 104 && model <= 107 { HOUSES[k] } else if model == 167 { VANS[k] } else { v(1.0, 1.0, 1.0) } }
+/// Lamps that the engine lights itself, so their light must not be in the picture of the land too.
+fn is_lamp(model: u32) -> bool { model == 110 || model == 129 || model == 148 || model == 163 || model == 164 || model == 166 }
+
+fn plain(s: Stuff) -> bloodshot.Material3D { bloodshot.Material3D { albedo: s.color, roughness: s.rough, metallic: s.metal, base_ior: 1.5, emission: s.color.mul(if s.glow >= SHINES { s.glow * 10.0 } else { 0.0 }) } }
+fn put_mesh(mut g: bloodshot.Geometry3D, mut to: Vec<Item>, move m: bloodshot.Mesh3D, skin: bloodshot.Material3D) { if m.indices.len() > 0 { to.push(Item { mesh: g.add(move m), skin: skin.clone() }) } }
+
+pub fn ground_mesh(c: Course, step: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; let n = (c.n - 1) / step + 1; let cell = c.size / (n - 1).to_f32()
+    for j in 0..n { for i in 0..n { let x = i.to_f32() * cell - c.size * 0.5; let z = j.to_f32() * cell - c.size * 0.5
+        let k = j * step * c.n + i * step; let l = c.high[if i > 0 { k - step } else { k }]; let r = c.high[if i < n - 1 { k + step } else { k }]; let u = c.high[if j > 0 { k - step * c.n } else { k }]; let d = c.high[if j < n - 1 { k + step * c.n } else { k }]
+        m.vertex(v(x, c.high[k], z), v(-(r - l) / (2.0 * cell), 1.0, -(d - u) / (2.0 * cell)).unit(), i.to_f32() / (n - 1).to_f32(), 1.0 - j.to_f32() / (n - 1).to_f32()) } }
+    for j in 0..n - 1 { for i in 0..n - 1 { let a = j * n + i; m.triangle(a, a + n, a + 1); m.triangle(a + 1, a + n, a + n + 1) } }
+    m
+}
+/// A band along a road between two distances from its middle, lifted a little, for the pieces that `want` picks.
+fn band(road: [Spot], closed: bool, a: (f32, f32), b: (f32, f32), lift: f32, want: (u64, Spot) -> bool) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; let n = road.len; let along: f32 = 0.0
+    for i in 0..(if closed { n } else { n - 1 }) {
+        let p = road[i]; let q = road[(i + 1) % n]; let long = q.at.sub(p.at).length(); let from = along; along += long
+        if p.surface == 9 || !want(i, p) { continue }
+        let p0 = p.at.add(p.right.mul(p.half * a.0 + a.1)).add(p.up.mul(lift)); let p1 = p.at.add(p.right.mul(p.half * b.0 + b.1)).add(p.up.mul(lift)); let q0 = q.at.add(q.right.mul(q.half * a.0 + a.1)).add(q.up.mul(lift)); let q1 = q.at.add(q.right.mul(q.half * b.0 + b.1)).add(q.up.mul(lift))
+        let o = m.positions.len(); let u0 = p.half * a.0 + a.1; let u1 = p.half * b.0 + b.1
+        m.vertex(p0, p.up, u0 / 12.0, from / 12.0); m.vertex(p1, p.up, u1 / 12.0, from / 12.0); m.vertex(q1, q.up, u1 / 12.0, (from + long) / 12.0); m.vertex(q0, q.up, u0 / 12.0, (from + long) / 12.0)
+        m.triangle(o, o + 1, o + 2); m.triangle(o, o + 2, o + 3)
+    }
+    m
+}
+/// A box that runs along a road: walls, and the bodies of bridges.
+fn beam(road: [Spot], closed: bool, a: (f32, f32), b: (f32, f32), low: f32, high: f32, want: (u64, Spot) -> bool) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; let n = road.len
+    for i in 0..(if closed { n } else { n - 1 }) {
+        let p = road[i]; let q = road[(i + 1) % n]; if p.surface == 9 || !want(i, p) { continue }
+        let p0 = p.at.add(p.right.mul(p.half * a.0 + a.1)); let p1 = p.at.add(p.right.mul(p.half * b.0 + b.1)); let q0 = q.at.add(q.right.mul(q.half * a.0 + a.1)); let q1 = q.at.add(q.right.mul(q.half * b.0 + b.1)); let lp = p.up.mul(low); let hp = p.up.mul(high); let lq = q.up.mul(low); let hq = q.up.mul(high)
+        face(mut m, p0.add(hp), p1.add(hp), q1.add(hq), q0.add(hq)); face(mut m, p1.add(lp), p0.add(lp), q0.add(lq), q1.add(lq)); face(mut m, p0.add(lp), p0.add(hp), q0.add(hq), q0.add(lq)); face(mut m, p1.add(hp), p1.add(lp), q1.add(lq), q1.add(hq))
+        face(mut m, p0.add(lp), p1.add(lp), p1.add(hp), p0.add(hp)); face(mut m, q1.add(lq), q0.add(lq), q0.add(hq), q1.add(hq))
+    }
+    m
+}
+fn lay_roads(mut g: bloodshot.Geometry3D, c: Course, mut road: Vec<Item>, mut deck: Vec<Item>, tar: bloodshot.Map3D) {
+    let ways: [(f32, bloodshot.V3); 5] = [(0.62, v(1.0, 1.0, 1.0)), (0.9, v(2.2, 1.5, 0.9)), (0.9, v(4.5, 3.4, 2.0)), (0.7, v(5.5, 6.0, 6.6)), (0.10, v(2.2, 3.9, 4.8))]
+    for r in 0..c.roads.len() {
+        let way = c.roads[r].view_of(); let closed = r == 0
+        for k in 0..5u64 { let kinds: [u32; 5] = [0, 1, 3, 4, 5]; let want = kinds[k]; let q = ways[k]
+            put_mesh(mut g, mut road, band(way, closed, (-1.0, 0.0), (1.0, 0.0), 0.0, { _i, s => s.surface == want }), bloodshot.Material3D { albedo: q.1.mul(0.17).min(v(1.0, 1.0, 1.0)), albedo_map: tar, roughness: q.0, base_ior: 1.5 }) }
+        let paint = plain(satin(0xe8e6da)); let red = plain(satin(0xd2261c)); let white = plain(satin(0xeae8e0))
+        for s in [-1.0f32, 1.0] {
+            put_mesh(mut g, mut road, band(way, closed, (s, if s < 0.0 { 0.36 } else { -0.64 }), (s, if s < 0.0 { 0.64 } else { -0.36 }), 0.012, { _i, q => q.surface == 0 }), paint)
+            for color in 0..2u64 { put_mesh(mut g, mut road, beam(way, closed, (s, if s < 0.0 { -0.55 } else { 0.0 }), (s, if s < 0.0 { 0.0 } else { 0.55 }), -0.25, 0.07, { i, _q => i % 2 == color }), if color == 0 { red } else { white }) }
+            let side_: u32 = if s < 0.0 { 1 } else { 2 }; let wall = match c.name { "lagoon" => plain(Stuff { color: v(0.62, 0.53, 0.42), rough: 0.8 }), "volcano" => plain(Stuff { color: v(0.10, 0.085, 0.08), rough: 0.9 }), "glacier" => plain(Stuff { color: v(0.62, 0.80, 0.92), rough: 0.25 }), _ => plain(Stuff { color: v(0.20, 0.21, 0.26), rough: 0.5 }) }
+            put_mesh(mut g, mut deck, beam(way, closed, (s, if s < 0.0 { -1.0 } else { 0.62 }), (s, if s < 0.0 { -0.62 } else { 1.0 }), -0.6, 0.95, { _i, q => q.wall & side_ != 0 || q.bridge }), wall)
+            if c.name == "skyline" { put_mesh(mut g, mut road, beam(way, closed, (s, if s < 0.0 { -0.86 } else { 0.76 }), (s, if s < 0.0 { -0.76 } else { 0.86 }), 0.95, 1.05, { _i, q => q.wall & side_ != 0 || q.bridge }), plain(if s < 0.0 { lamp(0xff3fa4, 0.35) } else { lamp(0x37d8ff, 0.35) })) }
+        }
+        put_mesh(mut g, mut road, band(way, closed, (0.0, -0.09), (0.0, 0.09), 0.012, { i, q => q.surface == 0 && i % 5 < 2 }), paint)
+        let body = match c.name { "lagoon" => plain(Stuff { color: v(0.52, 0.40, 0.30), rough: 0.85 }), "glacier" => plain(Stuff { color: v(0.30, 0.33, 0.38), rough: 0.8 }), "volcano" => plain(Stuff { color: v(0.12, 0.10, 0.09), rough: 0.9 }), _ => plain(Stuff { color: v(0.11, 0.11, 0.14), rough: 0.6 }) }
+        put_mesh(mut g, mut deck, beam(way, closed, (-1.0, -1.0), (1.0, 1.0), -1.1, -0.06, { _i, q => q.bridge }), body)
+        let legs = bloodshot.Mesh3D {}; let gap: u64 = 14
+        for i in 0..way.len { let s = way[i]; if !s.bridge || i % gap != 0 { continue }; let low = c.ground(s.at.x, s.at.z); if s.at.y - low < 2.5 || low < -40.0 { continue }
+            // not through a road below
+            let blocked = false; for o in c.roads { for q in o { if q.at.y < s.at.y - 3.0 && (q.at.x - s.at.x) * (q.at.x - s.at.x) + (q.at.z - s.at.z) * (q.at.z - s.at.z) < (q.half + 2.0) * (q.half + 2.0) { blocked = true } } }
+            if blocked { continue }
+            legs.push_mesh(bar(v(s.at.x, low - 1.0, s.at.z), v(s.at.x, s.at.y - 1.0, s.at.z), 1.15, 0.95, 12), bloodshot.Transform3D {}) }
+        put_mesh(mut g, mut deck, move legs, body)
+    }
+}
+
+/// Water, or lava, as one sheet at the height of the sea and one for each pool. For lava only where it can be seen, since every piece is a lamp.
+fn pour(mut g: bloodshot.Geometry3D, c: Course, mut to: Vec<Item>, fire: bloodshot.Map3D, waves: bloodshot.Map3D) {
+    if c.void { return }
+    let hot = c.name == "volcano"; let sheet_ = bloodshot.Mesh3D {}; let cell: f32 = if hot { 13.0 } else { 60.0 }; let n = (c.size * (if hot { 1.0 } else { 9.0 }) / cell).to_u64(); let side_ = n.to_f32() * cell * 0.5
+    for j in 0..n { for i in 0..n {
+        let x = i.to_f32() * cell - side_; let z = j.to_f32() * cell - side_
+        let seen = !hot; for a in 0..9u64 { if c.ground(x + (a % 3).to_f32() * cell * 0.5, z + (a / 3).to_f32() * cell * 0.5) < c.sea { seen = true } }
+        if !seen { continue }
+        let o = sheet_.positions.len(); let y = c.sea; let k: f32 = if hot { 60.0 } else { 24.0 }; for q in [(x, z), (x, z + cell), (x + cell, z + cell), (x + cell, z)] { sheet_.vertex(v(q.0, y, q.1), v(0.0, 1.0, 0.0), q.0 / k, -q.1 / k) }; sheet_.triangle(o, o + 1, o + 2); sheet_.triangle(o, o + 2, o + 3)
+    } }
+    let skin = if hot { bloodshot.Material3D { albedo: v(0.02, 0.01, 0.01), roughness: 0.9, emission: v(1.0, 1.0, 1.0).mul(7.0), emissive_map: fire } } else { bloodshot.Material3D { albedo: v(0.008, 0.075, 0.085), roughness: 0.07, base_ior: 1.33, normal_map: waves, normal_strength: 0.8 } }
+    put_mesh(mut g, mut to, move sheet_, skin)
+    for p in c.pools { let d = bloodshot.Mesh3D.disc(p.r, 40); for i in 0..d.uvs.len() { d.uvs[i] = bloodshot.UV3D { u: d.positions[i].x / 60.0, v: d.positions[i].z / 60.0 } }; let up = bloodshot.Mesh3D {}; up.push_mesh(d, at(p.x, p.y, p.z)); put_mesh(mut g, mut to, move up, skin) }
+}
+
+/// Black crust with fire between the plates; and waves; and tar. All repeat.
+struct Tile { noise: Puffs, what: u32, wide: u32 }
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for Tile {
+    fn eval(k: Tile, x: u32, y: u32) -> bloodshot.Rgba2D {
+        let u = (x.to_f32() + 0.5) / k.wide.to_f32(); let w = (y.to_f32() + 0.5) / k.wide.to_f32(); let s = k.noise.shape.view_of(); let e = k.noise.crumbs.view_of()
+        if k.what == 0 {
+            let bend = in_cube(s, u * 2.0, 0.3, w * 2.0) * 0.16; let plate_ = in_cube(e, u + bend, 0.17, w + bend * 0.7); let crust = step01(0.38, 0.62, plate_ * 0.7 + in_cube(s, u * 3.0, 0.8, w * 3.0) * 0.3); let c = v(1.0, 0.36, 0.045).lerp(v(1.0, 0.62, 0.16), unit01((0.36 - plate_) * 4.0)).lerp(v(0.035, 0.008, 0.004), crust)
+            return bloodshot.Rgba2D { r: c.x, g: c.y, b: c.z, a: 1.0 }
+        }
+        if k.what == 1 { let d: f32 = 1.0 / k.wide.to_f32(); let q = v(-(k.wave(u + d, w) - k.wave(u - d, w)) * 5.5, (k.wave(u, w + d) - k.wave(u, w - d)) * 5.5, 1.0).unit(); return bloodshot.Rgba2D { r: q.x * 0.5 + 0.5, g: q.y * 0.5 + 0.5, b: q.z * 0.5 + 0.5, a: 1.0 } }
+        let t = 0.52 + 0.25 * in_cube(s, u, 0.4, w) + 0.30 * in_cube(e, u * 4.0, 0.6, w * 4.0) + 0.18 * in_cube(e, u * 9.0, 0.2, w * 9.0)
+        bloodshot.Rgba2D { r: t * 0.80, g: t * 0.81, b: t * 0.86, a: 1.0 }
+    }
+}
+fn Tile.wave(k: Tile, u: f32, w: f32) -> f32 { let s = k.noise.shape.view_of(); in_cube(s, u, 0.3, w * 2.0) * 6.0 + in_cube(s, u * 2.0, 0.7, w * 3.0) * 3.0 + in_cube(s, u * 5.0, 0.5, w * 7.0) * 1.2 }
+
+/// `picture` leaves out what must not be in the picture of the land: lamps stay dark and liquids are only there when they glow.
+pub fn build_world(mut g: bloodshot.Geometry3D, name: str, dir: str, picture: bool, ground: u32) -> World needs { std.sys.Fs, std.tasks.Tasks } fails { bloodshot.Error } {
+    let c = read_course(name, dir)?; let sky = bare_sky(name, if picture { 2048u32 } else { 4096u32 }).upload_env_hdr(mut g)?
+    let (color, bumps) = paint_ground(mut g, c, ground)?
+    let tar = bloodshot.Color2D.bake_par(1024u32, 1024u32, Tile { noise: puffs(), what: 2, wide: 1024 }).upload_srgb(mut g)?; let fire = bloodshot.Color2D.bake_par(1024u32, 1024u32, Tile { noise: puffs(), what: 0, wide: 1024 }).upload_srgb(mut g)?; let waves = bloodshot.Color2D.bake_par(1024u32, 1024u32, Tile { noise: puffs(), what: 1, wide: 1024 }).upload_linear(mut g)?
+    let road: Vec<Item> = []; let deck: Vec<Item> = []; let liquid: Vec<Item> = []
+    lay_roads(mut g, c, mut road, mut deck, tar)
+    if !picture || name == "volcano" { pour(mut g, c, mut liquid, fire, waves) }
+    let props: Vec<Prop> = []; let placed: Vec<(u64, bloodshot.Transform3D)> = []; let where_: Map<u64, u64> = Map.new<u64, u64>()
+    for p in c.props {
+        let k = tint_index(p.model, p.at); let key = p.model.to_u64() * 8 + k
+        let i = if where_.lookup(key) is .Some(i) { i } else {
+            let m = scenery(p.model)?
+            if picture && is_lamp(p.model) { for s in mut m.solids { for q in mut s.coat { q.glow = 0.0 } } }
+            let i = props.len(); props.push(install(mut g, if picture && m.tris() > 700 { m.lower(0.35, 0.2) } else { move m }, tint_for(p.model, k), .None)?); where_.insert(key, i); i
+        }
+        placed.push((i, bloodshot.Transform3D.at(p.at).yaw(p.yaw).scaled(p.scale, p.scale, p.scale)))
+    }
+    World { ground: g.add(ground_mesh(c, 1)), color, bumps, sky, card: g.add(bloodshot.Mesh3D.panel()), props, placed, deck, road, liquid, mood: c.mood, size: c.size, name: name.clone() }
+}
+/// Everything in a scene that is already open. `hidden` things cast shadows and light but the camera doesn't see them.
+pub fn World.show(w: World, mut s: bloodshot.Scene3D, hidden: bool) {
+    s.instance(w.ground, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), albedo_map: w.color, normal_map: w.bumps, roughness: 0.9, base_ior: 1.35 })
+    for i in w.deck { s.instance(i.mesh, bloodshot.Transform3D {}, bloodshot.Material3D { camera_visible: !hidden, ..i.skin }) }
+    if !hidden { for i in w.road { s.instance(i.mesh, bloodshot.Transform3D {}, bloodshot.Material3D { ..i.skin }) } }
+    for i in w.liquid { s.instance(i.mesh, bloodshot.Transform3D {}, bloodshot.Material3D { camera_visible: !hidden, ..i.skin }) }
+    for p in w.placed { for i in w.props[p.0].items { s.instance(i.mesh, p.1, bloodshot.Material3D { camera_visible: !hidden, ..i.skin }) } }
+    s.directional(w.card, w.mood.sun_dir.mul(-1.0), 0.7, w.mood.sun.mul(PI))
+}
+pub fn World.light(w: World, spp: u32, bounces: u32) -> bloodshot.Trace3D {
+    bloodshot.Trace3D { spp, bounces, denoise_passes: 2u32, coverage_filter: 0.5, hdri: bloodshot.Environment3D { image: w.sky, linear_filter: true, probability: 0.4 }, firefly_limit: 12.0 }
+}
