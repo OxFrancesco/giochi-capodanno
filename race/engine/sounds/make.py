@@ -31,7 +31,10 @@ def take(t):
     p,a,n,o=t; sp=o.get('sp',1); x=load(find(p),SR,ss=a,t=n); x=x-x.mean()
     if sp!=1: x=np.interp(np.arange(0,len(x)-1,sp),np.arange(len(x)),x)
     x=cutoff(x,o.get('hp',35),o.get('lp',0),o.get('dip',0))
-    if 'loop' in o: x=noise_loop(x,o['loop'],o.get('len'))
+    if 'loop' in o:
+        x=noise_loop(x,o['loop'],o.get('len'))
+        if 'under' in o:
+            q,b,m,lv=o['under']; u=load(find(q),SR,ss=b,t=m); u=noise_loop(cutoff(u-u.mean(),250,o.get('lp',0),3),.35,None); u=np.resize(u,len(x)); x=x/x.std()+u/u.std()*10**(lv/20)
     else:
         i=int(max(o.get('fi',0),.0015)*SR); x[:i]*=np.linspace(0,1,i); j=min(len(x),int(max(o.get('fo',0),.01)*SR)); x[-j:]*=np.cos(np.linspace(0,np.pi/2,j))**2
     g=10**((-15-loud(x)+o.get('lv',0))/20); g=min(g,.96/np.abs(x).max()); return x*g
@@ -86,13 +89,16 @@ def wav(name,x):
     if AUD: os.makedirs(AUD,exist_ok=True); save(f'{AUD}/{name}.wav',x)
 for name,ls in ENGINES.items():
     for i,p,a,n,g in ls:
-        x=load(find(p),SR,ss=a,t=n); x=cutoff(x-x.mean(),lo=30); y,hz,s=flat(x,g); z,hz,c=loop(y,hz,min(1.3,(n-.35)*.8)); z*=min(10**((-17-loud(z))/20),.96/np.abs(z).max())
+        x=load(find(p),SR,ss=a,t=n); x=cutoff(x-x.mean(),lo=30); x=cutoff(cutoff(x,dip=12,hi=3500),dip=6) if name=='scooter' else x; y,hz,s=flat(x,g); z,hz,c=loop(y,hz,min(1.3,(n-.35)*.8)); z*=min(10**((-17-loud(z))/20),.96/np.abs(z).max())
         r=put(i,z,44100 if i<4 else 32000,True,hz); used.append((p,a,n,f'engine {name}')); report.append(f'{i} {name} {hz:.1f} Hz {len(z)/SR:.2f}s seam {c:.2f} adpcm {r[0]:.0f} dB {r[1]//1024}K'); wav(f'engine-{name}-{i}',np.tile(z,4))
 for i,(name,group,takes,alts) in SOUNDS.items():
-    for k,t in enumerate(takes):
+    letters=[takes[0]]+alts+MORE.get(i,[])
+    for k,t in enumerate(letters): x=take(t); wav(f'{i}-{"abcd"[k]}',np.tile(x,3) if 'loop' in t[3] else x)
+    pick=CHOSEN.get(i,'A')
+    for k,t in enumerate(takes if pick=='A' else [letters['ABCD'.index(pick)]]):
         x=take(t); r=put(i*10+k,x,t[3].get('rate',44100),'loop' in t[3],raw='raw' in t[3]); used.append((t[0],t[1],t[2],name)); b=bands(x,SR)
-        report.append(f'{i*10+k} {name} {len(x)/SR:.2f}s loud {loud(x):.0f} peak {np.abs(x).max():.2f} 2-5k {b[3]:.0f} adpcm {r[0]:.0f} dB {r[1]//1024}K'); wav(f'{i}-{k}',np.tile(x,3) if 'loop' in t[3] else x)
-    for k,t in enumerate(alts): x=take(t); wav(f'{i}-alt{k+1}',np.tile(x,3) if 'loop' in t[3] else x)
+        report.append(f'{i*10+k} {name} {len(x)/SR:.2f}s loud {loud(x):.0f} peak {np.abs(x).max():.2f} 2-5k {b[3]:.0f} adpcm {r[0]:.0f} dB {r[1]//1024}K')
+        if 'under' in t[3]: used.append((*t[3]['under'][:3],name))
 if os.path.exists(H+'/music.json'):
     for m in json.load(open(H+'/music.json')): entries.append((7,m['song'],struct.pack('<4f',m['from'],m['long'],m['gain'],m['bpm'])))
 at=(8+16*len(entries)+15)//16*16; head=b'TSP1'+struct.pack('<I',len(entries)); body=b''

@@ -6,7 +6,7 @@ priv const NO_SONG: u64 = 99
 /// Nothing gets louder than this: one decibel under full scale.
 priv const CEILING: f32 = 0.89
 /// The music sits under the effects.
-priv const MUSIC: f32 = 0.62
+priv const MUSIC: f32 = 0.68
 
 /// A part of a cue that has not started yet.
 @derive(Copy)
@@ -201,7 +201,10 @@ priv fn Mixer.play(mut m: Mixer, n: u64, h: Heard) {
     for i in m.begins[n]..m.begins[n + 1] {
         let p = m.parts[i]
         // Another take than the last time, so that it never sounds like a machine.
-        let take = if p.takes > 1 { (m.last_take[i] + 1 + ((sound.dice(mut m.seed) + 1.0) * 0.4999 * (p.takes - 1).to_f32()).to_u32()) % p.takes } else { 0 }
+        // The pack may hold fewer takes than the cue allows for.
+        let takes = p.takes
+        while takes > 1 && m.bank.find(p.id + takes - 1) == sound.NONE { takes -= 1 }
+        let take = if takes > 1 { (m.last_take[i] + 1 + ((sound.dice(mut m.seed) + 1.0) * 0.4999 * (takes - 1).to_f32()).to_u32()) % takes } else { 0 }
         m.last_take[i] = take
         let clip = m.bank.find(p.id + take)
         if clip == sound.NONE { continue }

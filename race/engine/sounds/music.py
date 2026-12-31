@@ -19,6 +19,8 @@ SONGS={
  4:('skyline',[('arch/robot/Loyalty Freak Music - ROBOT DANCE ! - 02 High Technologic Beat Explosion.flac',139.9,25,60,95),('ogam/midnight-cruiser',101,10,60,95),('arch/roller/Loyalty Freak Music - ROLLER DISCO DANCE DANCE - 02 Dance Robot ACTIVATE.flac',120,10,60,95)]),
  5:('orbita',[(P+'Komiku-PoupisIncredibleAdventures-33SpaceMtv.flac',90,10,60,95),(P+'Komiku_-_24_-_Time_to_go_to_space_now_.mp3',120,5,40,74),('ogam/magic-space',140,0,30,54.5)]),
 }
+# Which one is in the game, 0 for the first. The order above never changes: it is A, B and C on the audition page.
+PICK={0:1,1:1,2:0,3:0,4:1,5:1}
 def path(D,p):
     if os.path.exists(D+p) and not os.path.isdir(D+p): return D+p
     g=glob.glob(D+p+'/a.*') or glob.glob(D+glob.escape(os.path.dirname(p))+'/'+os.path.basename(p)[-28:].join(['*','']))
@@ -60,7 +62,7 @@ if __name__=='__main__':
     for n,(name,c) in SONGS.items():
         for k,t in enumerate(c):
             y,l,q,a=make(D,*t); print(name,k,os.path.basename(path(D,t[0]))[-42:],'from %.2f loop %.2f s alike %.2f'%(a,l,q))
-            if k==0:
+            if k==PICK[n]:
                 f=H+f'/../../web/packs/music-{n}.m4a'; r=min(128,int(1450000*8/len(y)*SR/1000)); enc(f,y,r); print('   ',os.path.getsize(f),'bytes at',r)
                 J.append(dict(song=n,**{'from':.25},long=l,gain=1.0,bpm=t[1]))
                 if O: subprocess.run(['ffmpeg','-v','error','-y','-i',f,'-f','f32le','-ac','2','-ar','48000',O+f'/music-{n}.f32'],check=True)
