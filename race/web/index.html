@@ -24,8 +24,11 @@
     p.textContent = what
     document.body.append(p)
   }
-  run(document.querySelector('canvas'), 'race.wasm', 'race_', e => say(e, 'The race stopped. Reload the page to get back in.'))
-    .catch(e => say(e, String(e.message).includes('WebGL2') ? 'This browser cannot draw the race. Update it, or open the link in Chrome or Safari.' : 'The race did not load. Check your connection and reload the page.'))
+  const it = /^it/i.test(new URLSearchParams(location.search).get('lang') ?? navigator.language)
+  const stopped = it ? 'La gara si è fermata. Ricarica la pagina per rientrare.' : 'The race stopped. Reload the page to get back in.'
+  const cannot = it ? 'Questo browser non può avviare la gara. Aggiornalo o apri il link con Chrome o Safari.' : "This browser can't run the race. Update it, or open the link in Chrome or Safari."
+  const missing = it ? 'La gara non si è caricata. Controlla la connessione e ricarica la pagina.' : "The race didn't load. Check your connection and reload the page."
+  run(document.querySelector('canvas'), 'race.wasm', 'race_', e => say(e, stopped)).catch(e => say(e, String(e.message).includes('WebGL2') ? cannot : missing))
 </script>
 </body>
 </html>
