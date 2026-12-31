@@ -15,10 +15,6 @@ pub enum Phase { Tour, Lights, Drive, Done }
 const LIGHTS: f32 = 3.0
 const TOUR: f32 = 5.0
 
-/// Something that happened to a kart that is still on its way to the screen.
-@derive(Copy)
-priv struct Later { tick: u32, kart: u8, what: rules.Happening }
-
 @derive(Copy)
 pub struct Racer {
     pub body: Body = Body {}
@@ -66,6 +62,7 @@ pub struct Game {
     /// What is typed in the field of this screen.
     pub code: str = ""
     pub typing: bool = false
+    lift: Spring = Spring {}
     pub scratch: str = ""
 
     // the course on the screen: none or one
@@ -93,10 +90,9 @@ pub struct Game {
     pub ping: f32 = 0.0
     pub clock: Clock = Clock {}
     pub go_tick: u32 = 0
-    pub predictor: Vec<Predictor>
-    pub others: Others
+    /// Everybody in the race of a room, driven on to this moment.
+    pub crowd: Crowd
     pub last: Vec<rules.Controls>
-    later: Vec<Later>
     pub boxes: u64 = 0
 
     // the race on this phone
@@ -112,9 +108,6 @@ pub struct Game {
     /// Seconds until the start, below 0 after it.
     pub to_go: f32 = 0.0
     pub lit: u8 = 0
-    /// After the finish the kart goes over to the server, `lead` metres from where it was drawn.
-    pub handed: bool = false
-    pub lead: math.Vec3 = math.Vec3.ZERO
     /// Seconds since your own finish.
     pub over: f32 = 0.0
     pub hud: Hud
@@ -156,8 +149,8 @@ pub fn Game.new(w: f32, h: f32, dpr: f32) -> Game needs { engine.Host } {
     let g = Game {
         r: move r, f: move f, input: engine.Input.new(w, h), sparks: engine.Sparks.new(1600), ui: Ui.new()
         page: engine.Page { w, h }, dpr, eye: Eye.new(), stage: [], players: []
-        out: std.bytes.Bytes.with_capacity(512), predictor: [], others: Others.new(), last: Vec.with_capacity<rules.Controls>(40)
-        later: Vec.with_capacity<Later>(128), world: []
+        out: std.bytes.Bytes.with_capacity(512), crowd: Crowd.new(), last: Vec.with_capacity<rules.Controls>(40)
+        world: []
         was: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), wants: Vec.with_capacity<rules.Controls>(rules.MAX_RACERS)
         happened: Vec.with_capacity<(u8, rules.Happening)>(64), mine: Vec.with_capacity<rules.Happening>(32)
         karts: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), racers: Vec.with_capacity<Racer>(rules.MAX_RACERS), hud: Hud {}, hot: Vec.with_capacity<Hot>(8), mouse: w >= 1000.0, light_work: std.f32.min(w, h) < 600.0
@@ -218,6 +211,7 @@ pub fn Game.event(mut g: Game, data: [u8]) needs { engine.Host } {
     }
     // 3 is a finger, 2 that it went up.
     if data.len() < 16 || data[0] != 3 || data[1] != 2 { return }
+    if g.ui.settling() { return }
     let x = std.f32.from_bits(std.bytes.load_u32_le(data, 8))
     let y = std.f32.from_bits(std.bytes.load_u32_le(data, 12))
     for h in g.hot {
@@ -235,6 +229,8 @@ pub fn Game.go(mut g: Game, s: Screen) {
     g.screen = s
     g.since = 0.0
     g.typing = false
+    // The second half of a double tap is not meant for the new screen, and what the keys pointed at is gone.
+    g.ui.settle()
 }
 
 /// Thumbs on the glass, not keys or a gamepad.

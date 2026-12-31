@@ -29,15 +29,22 @@ priv fn Game.hello(mut g: Game) needs { engine.Host } {
 
 /// The controls of the last few ticks. Built by hand, because it goes out sixty times a second and must not allocate.
 pub fn Game.send_drive(mut g: Game, ticks: u64) needs { engine.Host } {
-    if !(g.link is .Open) || g.predictor.len() == 0 { return }
+    if !(g.link is .Open) || !g.crowd.ready() { return }
     let n = std.num.min(g.last.len(), ticks + 2)
     g.out.clear()
-    push_drive(mut g.out, g.predictor[0].seq, g.last.view_of()[g.last.len() - n..])
+    push_drive(mut g.out, g.crowd.seq, g.last.view_of()[g.last.len() - n..])
     engine.Host.host_send(g.out.view_of())
 }
 
 /// Leaves the room for good.
 pub fn Game.leave_room(mut g: Game) needs { engine.Host } {
+    g.let_go()
+    save("token", "")
+    save("room", "")
+}
+
+/// This page has nothing to do with the room any more. What is stored stays: another page may be using it.
+priv fn Game.let_go(mut g: Game) needs { engine.Host } {
     engine.Host.host_close()
     g.link = .Off
     g.room = ""
@@ -45,8 +52,6 @@ pub fn Game.leave_room(mut g: Game) needs { engine.Host } {
     g.code = ""
     g.alone = true
     g.players.clear()
-    save("token", "")
-    save("room", "")
     engine.Host.host_go("/")
 }
 
@@ -81,7 +86,7 @@ pub fn Game.keep_link(mut g: Game) needs { engine.Host } {
 
 priv fn Game.fail_room(mut g: Game, why: Word) needs { engine.Host } {
     let race = g.screen is .Race
-    g.leave_room()
+    if why is .Elsewhere { g.let_go() } else { g.leave_room() }
     if race { g.leave_race() }
     g.go(.Home)
     g.tell(why)
@@ -92,7 +97,6 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
     if data.len() == 0 || g.link is .Off { return }
     if data[0] == 254 && data.len() == 1 {
         g.link = .Open
-        g.tries = 0
         g.ping = 0.0
         g.hello()
         return
@@ -101,6 +105,8 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
         let code: u32 = if data.len() == 3 { data[1].to_u32() | (data[2].to_u32() << 8) } else { 0 }
         // The same seat was taken on another page. That one plays now.
         if code == 4001 { g.fail_room(.Elsewhere); return }
+        // Too many rooms or too many people. Somebody who is in a race already keeps trying.
+        if code == 1013 && g.players.is_empty() { g.fail_room(.FullServer); return }
         g.link = .Lost
         g.retry = 0.0
         return
@@ -108,6 +114,7 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
     let m = rules.ToClient.decode(data) catch { std.Malformed { .. } => return }
     match move m {
         .Welcome { id, room, token } => {
+            g.tries = 0
             g.id = id
             g.room = room.clone()
             g.token = token.clone()
@@ -130,14 +137,15 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
         }
         .Grid { settings, players, tick, go_tick } => {
             // The same race again means the line was down for a moment.
-            let same = g.screen is .Race && g.go_tick == go_tick && g.racers.len() == players.len()
+            // Every race starts at the same tick, so one that is over or that has been further is an older one.
+            let same = g.screen is .Race && g.go_tick == go_tick && g.racers.len() == players.len() && !g.hud.all_in && tick >= g.crowd.tick
             g.clock.heard(tick, g.now)
             g.go_tick = go_tick
             g.settings = settings
             g.players = players
             g.me = std.num.min(g.id.to_u64(), std.num.max(g.players.len(), 1) - 1)
             if same {
-                g.predictor.clear()
+                g.crowd.forget()
                 g.last.clear()
             } else {
                 g.world.clear()
@@ -172,28 +180,33 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
 }
 
 priv fn Game.snapshot(mut g: Game, move s: rules.Snapshot) {
-    if !(g.screen is .Race) || g.racers.len() == 0 { return }
+    if !(g.screen is .Race) || g.racers.len() == 0 || s.tick <= g.crowd.tick { return }
     g.clock.heard(s.tick, g.now)
     g.boxes = s.boxes
+    if g.stage.len() > 0 {
+        // Coming back to a race that runs is not a mistake of the prediction.
+        let before = if g.crowd.seq < 60 { 0.0 } else { g.crowd.worst }
+        let settled = g.crowd.seq >= 60
+        g.crowd.correct(g.stage[0].course, s.karts, s.flying, s.tick, s.ack, g.phase is .Done, g.go_tick)
+        if !settled { g.crowd.worst = before }
+    }
+    // Everybody is drawn as they are now, so what happened to them is not early any more.
     for pair in s.happened {
         let (i, h) = pair
-        if i.to_u64() == g.me {
-            if !felt_here(h) || g.phase is .Done { g.happen(g.me, h, s.tick) }
-        } else if g.later.len() < 120 {
-            g.later.push(Later { tick: s.tick, kart: i, what: h })
+        let own = i.to_u64() == g.me
+        if h is .Bumped(other) && (own || other.to_u64() == g.me) {
+            // Both sides of one touch arrive. The phone has mostly felt it already.
+            if own { g.crowd.all_told += 1 }
+            if g.crowd.feels(if own { other } else { i }, s.tick) {
+                g.crowd.told += 1
+                g.happen(g.me, .Bumped { other: if own { other } else { i } }, s.tick)
+            }
+            continue
         }
+        if !own || !felt_here(h) || g.phase is .Done { g.happen(i.to_u64(), h, s.tick) }
     }
-    if g.me < s.karts.len() {
-        let truth = s.karts[g.me]
-        if g.predictor.len() == 0 { g.predictor.push(Predictor.new(truth)) }
-        if g.stage.len() > 0 && !(g.phase is .Done) {
-            let before = g.predictor[0].worst
-            g.predictor[0].correct(g.stage[0].course, truth, s.ack, s.tick >= g.go_tick)
-            // Coming back to a race that runs is not a mistake of the prediction.
-            if g.predictor[0].seq < 60 { g.predictor[0].worst = before }
-        }
+    // The finish is told once. Whoever was away in that moment still sees that the laps are done.
+    if g.me < s.karts.len() && !(g.phase is .Done) && s.karts[g.me].lap.to_i32() >= g.settings.laps.to_i32() {
+        g.happen(g.me, .Finished { place: std.num.max(g.hud.place, 1) }, s.tick)
     }
-    let flying = s.flying
-    let karts = s.karts
-    g.others.add(s.tick, move karts, move flying)
 }

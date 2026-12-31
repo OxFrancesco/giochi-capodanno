@@ -9,7 +9,7 @@ pub enum Word {
     YourName, EnterRoom, OpenRoom, JoinRoom, PlayAlone, Enter
     Course, Laps, Bots, Level, Start, ImReady, Ready, Away
     Lap, WrongWay, LastLap, Go, Again, Leave, NoTime, StillRacing
-    Loading, Connecting, Reconnecting, Elsewhere, NoRoom, FullRoom, OldPage, RaceOn, NoServer
+    Loading, Connecting, Reconnecting, Elsewhere, NoRoom, FullRoom, FullServer, OldPage, RaceOn, NoServer
     HowTouch, HowKeys, HowPad
     GoOn, Music, Sounds, Tilt, On, Off
 }
@@ -46,6 +46,7 @@ priv fn italian(w: Word) -> str {
         .Reconnecting => "Riconnessione"
         .NoRoom => "Questa stanza non esiste"
         .FullRoom => "La stanza è piena"
+        .FullServer => "Il server è pieno, riprova tra poco"
         .OldPage => "C'è una nuova versione, ricarica la pagina"
         .RaceOn => "La gara è già partita"
         .NoServer => "Il server non risponde"
@@ -91,6 +92,7 @@ priv fn english(w: Word) -> str {
         .Reconnecting => "Reconnecting"
         .NoRoom => "This room doesn't exist"
         .FullRoom => "The room is full"
+        .FullServer => "The server is full, try again soon"
         .OldPage => "Reload the page for the new version"
         .RaceOn => "The race has already started"
         .NoServer => "The server isn't responding"

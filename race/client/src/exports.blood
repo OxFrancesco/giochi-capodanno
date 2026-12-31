@@ -26,7 +26,7 @@ pub fn race_asset(handle: u64, id: u32, data: [u8]) needs { engine.Host } { std.
 pub fn race_probe(handle: u64, mut out: [f32]) -> u32 {
     std.hot.with_box_mut(handle) { mut g: Game =>
         let k = if g.me < g.karts.len() { g.karts[g.me] } else { NOBODY }
-        let p = g.predictor.len() > 0
+        let c = if g.me < g.crowd.slips.len() { g.crowd.slips[g.me] } else { Slip {} }
         // How far left the road ahead is of where the kart points, near and far.
         let turns: [f32; 2] = [0.0, 0.0]
         if g.stage.len() > 0 && g.screen is .Race {
@@ -35,20 +35,36 @@ pub fn race_probe(handle: u64, mut out: [f32]) -> u32 {
                 turns[n] = wrap(yaw_of(to) - k.yaw)
             }
         }
-        let all: [f32; 31] = [
+        let all: [f32; 35] = [
             match g.screen { .Home => 0.0, .Code => 1.0, .Setup => 2.0, .Race => 3.0 }
             match g.phase { .Tour => 0.0, .Lights => 1.0, .Drive => 2.0, .Done => 3.0 }
             g.hud.place.to_f32(), k.lap.to_f32(), k.vel.length(), k.s
             g.r.stats.frame_ms, g.r.stats.cpu_ms, g.r.stats.draws.to_f32(), g.r.stats.triangles.to_f32()
-            if p { g.predictor[0].fixed } else { 0.0 }, if p { g.predictor[0].worst } else { 0.0 }
+            c.fixed, g.crowd.worst
             k.at.x, k.at.y, k.at.z, k.yaw
             g.me.to_f32(), g.racers.len().to_f32(), g.to_go, g.clock.trip.to_f32()
             g.eye.at.x, g.eye.at.y, g.eye.at.z, if g.hud.all_in { 1.0 } else { 0.0 }
             (std.perf.heap_allocs() % 16000000).to_f32(), std.f32.max(g.slowest, 0.0) * 1000.0
-            turns[0], turns[1], rules.item_number(k.item).to_f32(), rules.charge_level(k.drift_charge).to_f32(), k.boost
+            turns[0], turns[1], rules.item_number(k.item).to_f32(), rules.charge_level(k.drift_charge).to_f32(), k.boost, g.crowd.ahead.to_f32(), g.crowd.early.to_f32(), g.crowd.told.to_f32(), g.crowd.all_told.to_f32()
         ]
-        let n = std.num.min(out.len(), 31)
+        let n = std.num.min(out.len(), 35)
         for i in 0..n { out[i] = all[i] }
+        n.to_u32()
+    }
+}
+
+/// Every kart as it was drawn last, for the tests: x, y, z, yaw, speed along x and z, seconds of respawn left, and the size
+/// in metres and the number of the last correction.
+@export("race_karts")
+pub fn race_karts(handle: u64, mut out: [f32]) -> u32 {
+    std.hot.with_box_mut(handle) { mut g: Game =>
+        let n = std.num.min(g.karts.len(), out.len() / 9)
+        for i in 0..n {
+            let k = g.karts[i]
+            let c = if i < g.crowd.slips.len() { g.crowd.slips[i] } else { Slip {} }
+            let all: [f32; 9] = [k.at.x, k.at.y, k.at.z, k.yaw, k.vel.x, k.vel.z, k.respawn, c.fixed, (c.count % 65536).to_f32()]
+            for j in 0..9u64 { out[i * 9 + j] = all[j] }
+        }
         n.to_u32()
     }
 }

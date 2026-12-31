@@ -155,7 +155,11 @@ fn Server.hear(mut s: Server, i: u64, move m: rules.ToServer) needs { std.sys.Ne
             }
             s.show_lobby(r)
         }
-        .Start => { if host && stage is .Lobby { s.start(r) } }
+        .Start => {
+            // The host can be back in the lobby while the others still look at the results.
+            if host && stage is .Results && s.rooms[r].seats[x].in_lobby { s.to_lobby(r) }
+            if host && s.rooms[r].stage is .Lobby { s.start(r) }
+        }
         .Again => { if stage is .Results { s.again(r, x) } }
         .Hello { .. } | .Ping { .. } => {}
     }

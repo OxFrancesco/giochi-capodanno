@@ -1,0 +1,377 @@
+/// Everybody in the race at one moment: now. The server's word is always a little old, so this phone drives all karts on from it,
+/// yours with what you pressed and the others with a guess, and they touch each other here the way they do on the server.
+/// `now` is the race as this phone believes it to be. What is drawn slides to it when the server says it was wrong.
+namespace client
+
+const PENDING: u64 = 180
+/// A correction longer than this is a respawn or a long stall, so the kart is put there instead of slid there.
+const JUMP: f32 = 9.0
+/// Ticks after which a guess about somebody else is not worth much, and after which they stand. A line of 150 ms there and
+/// back needs up to 17: the way, the two ticks the server keeps in hand, and three until the next snapshot.
+const TRUST: u32 = 18
+const STOP: u32 = 60
+/// Two touches of the same two karts within this many ticks are one.
+const ONE_TOUCH: u32 = 20
+
+@derive(Copy)
+pub struct Said { pub seq: u32, pub want: rules.Controls }
+
+/// How far what is drawn of a kart is from where it is now, and the last correction in metres.
+@derive(Copy)
+pub struct Slip { pub at: math.Vec3 = math.Vec3.ZERO, pub vel: math.Vec3 = math.Vec3.ZERO, pub yaw: Spring = Spring {}, pub fixed: f32 = 0.0, pub count: u32 = 0 }
+
+/// Back to nothing on a spring. A correction is never a kick: the kart starts to slide as softly as it stops.
+pub fn Slip.ease(mut s: Slip, speed: f32, dt: f32) {
+    let fade = std.f32.exp(-speed * dt)
+    let push = s.vel.add(s.at.scale(speed)).scale(dt)
+    s.at = s.at.add(push).scale(fade)
+    s.vel = s.vel.sub(push.scale(speed)).scale(fade)
+    s.yaw.follow(0.0, speed + 3.0, dt)
+}
+
+/// What somebody else seems to be doing.
+@derive(Copy)
+struct Guess {
+    /// Radians a second the wheels ask for, and how much of that the bend of the road explains.
+    turn: f32 = 0.0
+    road: f32 = 0.0
+    gas: f32 = 1.0
+}
+
+/// Something in the air or on the road, and how it moves between two snapshots.
+@derive(Copy)
+struct Flight { was: rules.Flying, vel: math.Vec3, slip: math.Vec3 }
+
+pub struct Crowd {
+    pub me: u64
+    pub now: Vec<rules.Kart>
+    /// One tick earlier, for drawing between ticks.
+    was: Vec<rules.Kart>
+    /// As they are drawn.
+    pub shown: Vec<rules.Kart>
+    /// The same before two of them were kept apart.
+    drawn: Vec<rules.Kart>
+    pub slips: Vec<Slip>
+    guesses: Vec<Guess>
+    /// The newest snapshot, and its tick. 0 is none yet.
+    said: Vec<rules.Kart>
+    pub tick: u32 = 0
+    /// Ticks this phone is ahead of that snapshot.
+    pub ahead: u32 = 0
+    pub seq: u32 = 0
+    /// How far between two ticks the last drawing was.
+    part: f32 = 1.0
+    /// Inputs the server has not used yet, oldest first.
+    pending: Vec<Said>
+    /// Your own kart: the largest correction since the race began.
+    pub worst: f32 = 0.0
+    /// Touches felt before the server told of them, and those it had to tell, and all it told of. For the tests.
+    pub early: u32 = 0
+    pub told: u32 = 0
+    pub all_told: u32 = 0
+    /// The tick of the last touch between you and each other kart that was felt here.
+    felt: Vec<u32>
+    pub flying: Vec<rules.Flying>
+    flights: Vec<Flight>
+    /// What the ticks since the last `clear` did: your own kart, and every touch.
+    pub heard: Vec<(u8, rules.Happening)>
+    scrap: Vec<rules.Happening>
+    touches: Vec<(u8, rules.Happening)>
+}
+
+pub fn Crowd.new() -> Crowd {
+    let n = rules.MAX_RACERS
+    Crowd {
+        me: 0, now: Vec.with_capacity<rules.Kart>(n), was: Vec.with_capacity<rules.Kart>(n), shown: Vec.with_capacity<rules.Kart>(n), drawn: Vec.with_capacity<rules.Kart>(n)
+        slips: Vec.with_capacity<Slip>(n), guesses: Vec.with_capacity<Guess>(n), said: Vec.with_capacity<rules.Kart>(n)
+        pending: Vec.with_capacity<Said>(PENDING + 1), felt: Vec.with_capacity<u32>(n), flying: Vec.with_capacity<rules.Flying>(64), flights: Vec.with_capacity<Flight>(64)
+        heard: Vec.with_capacity<(u8, rules.Happening)>(256), scrap: Vec.with_capacity<rules.Happening>(64), touches: Vec.with_capacity<(u8, rules.Happening)>(512)
+    }
+}
+
+pub fn Crowd.clear(mut w: Crowd) {
+    w.now.clear()
+    w.was.clear()
+    w.shown.clear()
+    w.drawn.clear()
+    w.slips.clear()
+    w.guesses.clear()
+    w.said.clear()
+    w.pending.clear()
+    w.felt.clear()
+    w.flying.clear()
+    w.flights.clear()
+    w.heard.clear()
+    w.tick = 0
+    w.ahead = 0
+    w.seq = 0
+    w.worst = 0.0
+    w.early = 0
+    w.told = 0
+    w.all_told = 0
+}
+
+/// The line was down: the server has a new, empty list of inputs, so the old ones will never be used.
+pub fn Crowd.forget(mut w: Crowd) { w.pending.clear() }
+
+pub fn Crowd.ready(w: Crowd) -> bool { !w.now.is_empty() }
+
+/// One tick for everybody. `home` is after your own finish, when the server drives your kart as well.
+pub fn Crowd.step(mut w: Crowd, c: rules.Course, want: rules.Controls, home: bool, go: u32) {
+    if w.now.is_empty() { return }
+    w.seq += 1
+    if w.pending.len() >= PENDING { drop_first(mut w.pending, 1) }
+    w.pending.push(Said { seq: w.seq, want })
+    w.ahead += 1
+    for i in 0..w.now.len() { w.was[i] = w.now[i] }
+    w.advance(c, want, w.ahead, home, go, true)
+}
+
+/// Everybody by one tick, to `ahead` ticks after the snapshot. Nobody moves before the race began.
+priv fn Crowd.advance(mut w: Crowd, c: rules.Course, want: rules.Controls, ahead: u32, home: bool, go: u32, live: bool) {
+    let tick = w.tick + ahead
+    if tick <= go { return }
+    for i in 0..w.now.len() {
+        w.scrap.clear()
+        if i == w.me && !home {
+            rules.drive(c, mut w.now[i], want, mut w.scrap)
+            if live { for h in w.scrap { if w.heard.len() < 200 { w.heard.push((i.to_u8(), h)) } } }
+            continue
+        }
+        if ahead > STOP { continue }
+        rules.drive(c, mut w.now[i], w.guesses[i].controls(c, w.now[i], ahead), mut w.scrap)
+        if ahead > TRUST {
+            // Slower and slower, not all at once.
+            let slow = 1.0 - std.f32.min((ahead - TRUST).to_f32() * 0.01, 0.08)
+            w.now[i].vel.x *= slow
+            w.now[i].vel.z *= slow
+        }
+    }
+    w.touches.clear()
+    rules.bump(c, mut w.now, mut w.touches)
+    for t in w.touches {
+        if t.0.to_u64() != w.me || !(t.1 is .Bumped { .. }) { continue }
+        if t.1 is .Bumped(other) && w.feels(other, tick) && w.heard.len() < 200 {
+            w.early += 1
+            w.heard.push(t)
+        }
+    }
+}
+
+/// Whether a touch between you and `other` at `tick` is a new one. The phone and the server both tell of it, and it is felt once.
+pub fn Crowd.feels(mut w: Crowd, other: u8, tick: u32) -> bool {
+    let o = other.to_u64()
+    if o >= w.felt.len() { return false }
+    let last = w.felt[o]
+    if last != 0 && tick < last + ONE_TOUCH && last < tick + ONE_TOUCH { return false }
+    w.felt[o] = tick
+    true
+}
+
+/// The server's word about `tick`, in which it had used your inputs up to `ack`. Everybody is driven on from there.
+pub fn Crowd.correct(mut w: Crowd, c: rules.Course, karts: [rules.Kart], flying: [rules.Flying], tick: u32, ack: u32, home: bool, go: u32) {
+    let n = std.num.min(karts.len(), rules.MAX_RACERS)
+    if n == 0 || w.tick != 0 && tick <= w.tick { return }
+    let used: u64 = 0
+    while used < w.pending.len() && w.pending[used].seq <= ack { used += 1 }
+    drop_first(mut w.pending, used)
+    let fresh = w.now.len() != n
+    if fresh {
+        w.now.clear()
+        w.was.clear()
+        w.shown.clear()
+        w.drawn.clear()
+        w.slips.clear()
+        w.guesses.clear()
+        w.said.clear()
+        w.felt.clear()
+        for k in karts {
+            if w.now.len() >= n { break }
+            w.now.push(k)
+            w.was.push(k)
+            w.shown.push(k)
+            w.drawn.push(k)
+            w.said.push(k)
+            w.slips.push(Slip {})
+            w.guesses.push(Guess {})
+            w.felt.push(0)
+        }
+    }
+    let since = (tick - w.tick).to_f32() * rules.DT
+    for i in 0..n {
+        w.guesses[i] = if fresh || since > 0.4 { guess(c, karts[i], karts[i], 0.0, Guess {}) } else { guess(c, w.said[i], karts[i], since, w.guesses[i]) }
+        w.said[i] = karts[i]
+        // `shown` holds where this phone thought they were until the new answer is there.
+        w.shown[i] = w.now[i]
+        w.now[i] = karts[i]
+    }
+    w.tick = tick
+    w.track(flying, since)
+    w.ahead = 0
+    for p in 0..w.pending.len() {
+        w.ahead += 1
+        w.advance(c, w.pending[p].want, w.ahead, home, go, false)
+    }
+    if fresh { return }
+    for i in 0..n {
+        let k = w.now[i]
+        let before = w.shown[i]
+        let off = before.at.sub(k.at)
+        let far = off.length()
+        w.slips[i].fixed = far
+        w.slips[i].count += 1
+        if i == w.me && far > w.worst { w.worst = far }
+        if far > JUMP || k.respawn > 0.0 && far > 3.0 {
+            w.slips[i].at = math.Vec3.ZERO
+            w.slips[i].vel = math.Vec3.ZERO
+            w.slips[i].yaw = Spring {}
+            w.was[i] = k
+            continue
+        }
+        // The last drawing was `part` of the way from `was` to `now`. From the same place on the new way there, whatever is
+        // missing to that drawing becomes slip, so the picture does not see the correction.
+        let drawn = between(w.was[i], before, w.part)
+        w.was[i] = k
+        w.was[i].at = k.at.sub(k.vel.scale(rules.DT))
+        w.was[i].yaw = k.yaw - k.yaw_rate * rules.DT
+        let new = between(w.was[i], k, w.part)
+        w.slips[i].at = w.slips[i].at.add(drawn.at.sub(new.at))
+        w.slips[i].yaw.x = wrap(w.slips[i].yaw.x + wrap(drawn.yaw - new.yaw))
+        // The same for the speed: what is drawn goes on as fast as it went, and turns towards the truth from there.
+        w.slips[i].vel = w.slips[i].vel.add(before.vel.sub(k.vel))
+        w.slips[i].yaw.v += before.yaw_rate - k.yaw_rate
+    }
+}
+
+/// Fills `shown` for the moment `part` of the way from the last tick to the next.
+pub fn Crowd.look(mut w: Crowd, c: rules.Course, part: f32, dt: f32) {
+    let n = w.now.len()
+    w.part = part
+    for i in 0..n {
+        let s = w.slips[i]
+        // Your own kart is seldom wrong and should answer quickly. The others are guesses, so they may take their time.
+        s.ease(if i == w.me { 8.0 } else { 5.5 }, dt)
+        w.slips[i] = s
+        let k = between(w.was[i], w.now[i], part)
+        k.at = k.at.add(s.at)
+        k.yaw += s.yaw.x
+        w.shown[i] = k
+    }
+    // Two karts that slide to their places at their own pace must not slide through each other. Whatever this moves stays in the slip.
+    w.touches.clear()
+    for i in 0..n { w.drawn[i] = w.shown[i] }
+    rules.bump(c, mut w.shown, mut w.touches)
+    for i in 0..n {
+        let moved = w.shown[i].at.sub(w.drawn[i].at)
+        w.shown[i].vel = w.drawn[i].vel
+        let far = moved.length()
+        if far < 0.0001 { continue }
+        w.slips[i].at = w.slips[i].at.add(moved)
+        // And it stops sliding into the other one.
+        let out = moved.scale(1.0 / far)
+        let into = w.slips[i].vel.dot(out)
+        if into < 0.0 { w.slips[i].vel = w.slips[i].vel.sub(out.scale(into)) }
+    }
+    for i in 0..w.flights.len() {
+        let f = w.flights[i]
+        f.slip = f.slip.scale(std.f32.exp(-9.0 * dt))
+        w.flights[i] = f
+        let on = std.f32.min((w.ahead.to_f32() - 1.0 + part), TRUST.to_f32()) * rules.DT
+        w.flying[i] = rules.Flying { at: f.was.at.add(f.vel.scale(std.f32.max(on, 0.0))).add(f.slip), ..f.was }
+    }
+}
+
+/// Follows what flies from snapshot to snapshot by its number.
+priv fn Crowd.track(mut w: Crowd, flying: [rules.Flying], since: f32) {
+    let old = w.flights.len()
+    // The new ones go behind the old ones, and then the old ones go.
+    for f in flying {
+        let one = Flight { was: f, vel: math.Vec3.ZERO, slip: math.Vec3.ZERO }
+        for i in 0..old {
+            let o = w.flights[i]
+            if o.was.id != f.id { continue }
+            if since > 0.01 && since < 0.4 { one.vel = f.at.sub(o.was.at).scale(1.0 / since) }
+            // From where it was drawn to where it would be drawn now.
+            let on = std.f32.min(w.pending.len().to_f32(), TRUST.to_f32()) * rules.DT
+            if i < w.flying.len() { one.slip = w.flying[i].at.sub(f.at.add(one.vel.scale(on))) }
+            if one.slip.length() > 6.0 { one.slip = math.Vec3.ZERO }
+            break
+        }
+        if w.flights.len() < 64 + old { w.flights.push(one) }
+    }
+    drop_first(mut w.flights, old)
+    w.flying.clear()
+    for f in w.flights { w.flying.push(f.was) }
+}
+
+/// How fast the wheels can turn a kart, in radians a second, as in `rules.drive`.
+priv fn most_turn(v: f32) -> f32 {
+    if v < rules.TOP { std.f32.lerp(2.7, 1.5, v / rules.TOP) * clamp01(v / 5.0) } else { std.f32.lerp(1.5, 1.3, clamp01((v - rules.TOP) / (rules.BURST - rules.TOP))) }
+}
+
+/// Part of the top speed that is left on each kind of ground, as in `rules.drive`.
+priv fn rolling(s: rules.Surface) -> f32 {
+    match s { .Ice => 0.97, .Dirt => 0.8, .Snow => 0.64, .Grass => 0.62, .Sand => 0.55, .Water | .Void => 0.4, _ => 1.0 }
+}
+
+/// What somebody presses, from how their kart changed between two snapshots `since` seconds apart. 0 when there is only one.
+priv fn guess(c: rules.Course, a: rules.Kart, b: rules.Kart, since: f32, old: Guess) -> Guess {
+    // The kart follows the wheel with a delay, so the change tells where the wheel is.
+    let turn = b.yaw_rate
+    let along = b.vel.dot(ahead(b.yaw))
+    let full = rules.TOP * std.f32.max(b.pace, 0.5) * rolling(c.ground(b.at).surface)
+    let gas = if since > 0.0 { old.gas } else { clamp01(along / full + 0.1) }
+    if since > 0.0 {
+        let done = 1.0 - std.f32.exp(-(if b.drift_side != 0 { 8.0 } else { 12.0 }) * since)
+        turn = std.f32.clamp(a.yaw_rate + (b.yaw_rate - a.yaw_rate) / done, -4.0, 4.0)
+        let from = a.vel.dot(ahead(a.yaw))
+        let lost = (from - along) / since
+        // A crash, a spin, a boost or a flight says nothing about the pedal, so what was guessed before still holds.
+        let tells = lost < 55.0 && lost > -45.0 && b.grounded && a.grounded && b.spin <= 0.0 && b.boost <= 0.0 && a.boost <= 0.0 && b.respawn <= 0.0
+        if tells && lost > 30.0 {
+            gas = -1.0
+        } else if tells {
+            // The speed goes towards what the pedal asks, at a known rate. So two speeds tell where it is going.
+            let left = std.f32.exp(-(if along > full + 0.5 { if full < rules.TOP * 0.9 { 2.6 } else { 1.3 } } else if along < 14.0 { 1.9 } else { 1.25 }) * since)
+            let asked = clamp01((along - from * left) / (1.0 - left) / full)
+            gas = std.f32.lerp(std.f32.max(old.gas, 0.0), if asked > 0.9 { 1.0 } else if asked < 0.12 { 0.0 } else { asked }, 0.6)
+            if gas > 0.93 { gas = 1.0 }
+        }
+    }
+    // Whoever turns with the road will go on turning with it.
+    let bend = along * c.bend(b.s)
+    Guess { turn, road: clamp01(1.0 - (turn - bend).abs() * 1.5), gas }
+}
+
+/// The controls for the tick `ahead` ticks after the snapshot.
+priv fn Guess.controls(g: Guess, c: rules.Course, k: rules.Kart, ahead: u32) -> rules.Controls {
+    let v = k.vel.dot(client.ahead(k.yaw))
+    // From the wheel as it was to the bend as it is here, the further from the snapshot the more.
+    let trust = g.road * clamp01(ahead.to_f32() / 12.0)
+    let turn = std.f32.lerp(g.turn, v * c.bend(k.s + v * 0.1), trust)
+    let most = std.f32.max(most_turn(v.abs()), 0.3)
+    let steer = -turn / most
+    if k.drift_side != 0 {
+        let side = k.drift_side.to_f32()
+        let into = steer * side - 0.86
+        steer = side * into / (if into > 0.0 { 0.62 } else { 0.66 })
+    }
+    let gas = if ahead > TRUST { g.gas * std.f32.max(1.0 - (ahead - TRUST).to_f32() * 0.1, 0.0) } else { g.gas }
+    rules.Controls { steer: engine.Drive.wire(steer), gas: engine.Drive.wire(gas), drift: k.drift_side != 0 }
+}
+
+/// `b`, with everything that moves taken `t` of the way from `a`.
+pub fn between(a: rules.Kart, b: rules.Kart, t: f32) -> rules.Kart {
+    let k = b
+    k.vel = a.vel.lerp(b.vel, t)
+    k.up = a.up.lerp(b.up, t).try_normalize() ?? b.up
+    k.yaw = turn(a.yaw, b.yaw, t)
+    k.yaw_rate = std.f32.lerp(a.yaw_rate, b.yaw_rate, t)
+    // Somebody who was put back on the road did not travel there.
+    k.at = if a.at.distance_sq(b.at) > 400.0 { b.at } else { a.at.lerp(b.at, t) }
+    k
+}
+
+pub fn drop_first<T: Copy>(mut v: Vec<T>, n: u64) {
+    for _ in 0..n { let _ = try v.remove(0) }
+}

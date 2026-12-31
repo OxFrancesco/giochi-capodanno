@@ -43,7 +43,7 @@ try {
   console.log('largest correction', end.worst.toFixed(2), 'm, last', end.fixed.toFixed(3))
   // The host takes everybody back to the lobby. The guest leaves there with the arrow, and the seat is free at once.
   await a.touchscreen.tap(290, 548); await until(a, x => x.screen === 2, 5000)
-  await until(z, x => x.screen === 2, 5000); await z.touchscreen.tap(35, 34); await until(z, x => x.screen === 0, 5000)
+  await until(z, x => x.screen === 2, 5000); await sleep(500); await z.touchscreen.tap(35, 34); await until(z, x => x.screen === 0, 5000)
   await sleep(1000); await shot(a, 'room-again')
   const { phones } = await (await fetch(s.url + '/health')).json()
   check(phones === 1, 'back in the lobby, and the guest who left is gone')

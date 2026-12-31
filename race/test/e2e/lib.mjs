@@ -66,7 +66,7 @@ export async function open(b, url, { size = 'wide', touch = false, scale = 1, lo
   })
   // The page keeps the program to itself, so take it as it is made.
   await p.addInitScript(() => {
-    const keep = i => { globalThis.game = { wasm: i.instance.exports }; const o = i.instance.exports.race_open; return new Proxy(i, { get: (t, k) => k !== 'instance' ? t[k] : { exports: new Proxy({}, { get: (_, n) => n === 'race_open' && o ? (...a) => (globalThis.game.handle = o(...a)) : t.instance.exports[n] }) } }) }
+    const keep = i => { globalThis.game = { wasm: i.instance.exports }; const o = i.instance.exports.race_open; return new Proxy(i, { get: (t, k) => k !== 'instance' ? t[k] : { exports: new Proxy({}, { get: (_, n) => n === 'race_open' && o ? (...a) => (globalThis.game.handle = o(...a)) : n === 'race_net' && globalThis.spent ? (...a) => { const t0 = performance.now(); t.instance.exports.race_net(...a); if (a[2] > 60) globalThis.spent.push(performance.now() - t0) } : t.instance.exports[n] }) } }) }
     const one = WebAssembly.instantiateStreaming, two = WebAssembly.instantiate
     WebAssembly.instantiateStreaming = async (...a) => keep(await one(...a))
     WebAssembly.instantiate = async (...a) => keep(await two(...a))
@@ -77,14 +77,14 @@ export async function open(b, url, { size = 'wide', touch = false, scale = 1, lo
   return p
 }
 
-const names = ['screen', 'phase', 'place', 'lap', 'speed', 's', 'frame_ms', 'cpu_ms', 'draws', 'triangles', 'fixed', 'worst', 'x', 'y', 'z', 'yaw', 'me', 'racers', 'to_go', 'trip', 'eye_x', 'eye_y', 'eye_z', 'all_in', 'allocs', 'slowest', 'turn', 'turn_far', 'item', 'charge', 'boost']
+const names = ['screen', 'phase', 'place', 'lap', 'speed', 's', 'frame_ms', 'cpu_ms', 'draws', 'triangles', 'fixed', 'worst', 'x', 'y', 'z', 'yaw', 'me', 'racers', 'to_go', 'trip', 'eye_x', 'eye_y', 'eye_z', 'all_in', 'allocs', 'slowest', 'turn', 'turn_far', 'item', 'charge', 'boost', 'ahead', 'early', 'told', 'all_told']
 export async function probe(p) {
   const v = await p.evaluate(() => {
     const { wasm, handle } = globalThis.game
-    const at = wasm.blood_alloc(124, 16) >>> 0
-    wasm.race_probe(handle, at, 31)
-    const out = [...new Float32Array(wasm.memory.buffer, at, 31)]
-    wasm.blood_free(at, 124)
+    const at = wasm.blood_alloc(140, 16) >>> 0
+    wasm.race_probe(handle, at, 35)
+    const out = [...new Float32Array(wasm.memory.buffer, at, 35)]
+    wasm.blood_free(at, 140)
     return out
   })
   return Object.fromEntries(names.map((n, i) => [n, v[i]]))

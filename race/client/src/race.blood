@@ -13,7 +13,7 @@ pub fn Game.start_alone(mut g: Game) {
     }
     g.id = g.me.to_u8()
     g.world.clear()
-    g.world.push(rules.World.new(g.settings.course, total.to_u8(), g.settings.laps, (g.now * 1000.0).to_u32() ^ 77))
+    g.world.push(rules.World.new(g.settings.course, total.to_u8(), g.settings.laps, (g.now * 1000.0).to_u64().to_u32() ^ 77))
     g.begin(LIGHTS + TOUR)
 }
 
@@ -37,11 +37,9 @@ pub fn Game.begin(mut g: Game, to_go: f32) {
     g.lit = 0
     g.over = 0.0
     g.paused = false
-    g.handed = false
     g.acc = 0.0
-    g.later.clear()
-    g.others.clear()
-    g.predictor.clear()
+    g.crowd.clear()
+    g.crowd.me = g.me
     g.last.clear()
     g.boxes = std.u64.MAX
     g.hud = Hud {}
@@ -52,7 +50,7 @@ pub fn Game.begin(mut g: Game, to_go: f32) {
 
 pub fn Game.leave_race(mut g: Game) {
     g.world.clear()
-    g.predictor.clear()
+    g.crowd.clear()
     g.sparks.clear()
     g.input.racing(false)
     g.paused = false
@@ -147,18 +145,27 @@ priv fn Game.tick(mut g: Game, want: rules.Controls, driving: bool) {
         }
         return
     }
-    // Home: from here on the server drives this kart.
-    if g.predictor.len() == 0 || g.phase is .Done { return }
-    g.mine.clear()
-    g.predictor[0].tick(g.stage[0].course, want, driving, mut g.mine)
+    if !g.crowd.ready() { return }
+    // Home: from here on the server drives this kart, and the phone only guesses, as for everybody else.
+    g.crowd.step(g.stage[0].course, want, g.phase is .Done, g.go_tick)
     if g.last.len() >= 8 { drop_first(mut g.last, 1) }
     g.last.push(want)
-    for n in 0..g.mine.len() { if felt_here(g.mine[n]) { g.happen(g.me, g.mine[n], 0) } }
 }
 
-/// What the phone finds out by driving its own kart. Everything else about it comes from the server.
+/// Tells of everything the phone found out by driving on.
+priv fn Game.tell_heard(mut g: Game) {
+    for n in 0..g.crowd.heard.len() {
+        let (i, h) = g.crowd.heard[n]
+        if i.to_u64() == g.me && felt_here(h) { g.happen(g.me, h, 0) }
+        // The other one is thrown about as well.
+        if h is .Bumped(other) && other.to_u64() < g.racers.len() { g.racers[other.to_u64()].body.jolt(1.0) }
+    }
+    g.crowd.heard.clear()
+}
+
+/// What the phone finds out by driving on. Everything else about a kart comes from the server.
 pub fn felt_here(h: rules.Happening) -> bool {
-    match h { .Bumped { .. } | .Box | .Used { .. } | .Hit { .. } | .Lap { .. } | .Finished { .. } => false, _ => true }
+    match h { .Box | .Used { .. } | .Hit { .. } | .Lap { .. } | .Finished { .. } => false, _ => true }
 }
 
 priv fn Game.look_alone(mut g: Game, driving: bool, part: f32) {
@@ -172,35 +179,11 @@ priv fn Game.look_alone(mut g: Game, driving: bool, part: f32) {
 }
 
 priv fn Game.look_room(mut g: Game, part: f32, ticks: u64) needs { engine.Host } {
-    let done = g.phase is .Done
-    if ticks > 0 && !done { g.send_drive(ticks) }
-    let last = g.karts[g.me]
-    g.others.look(g.clock, g.now, g.dt)
+    if ticks > 0 { g.send_drive(ticks) }
+    g.tell_heard()
+    g.crowd.look(g.stage[0].course, part, g.dt)
     for i in 0..g.karts.len() {
-        g.karts[i] = if i < g.others.shown.len() { g.others.shown[i] } else { g.stage[0].course.grid(i) }
-    }
-    if done {
-        // It was drawn ahead of the server's word. That lead is given back within a second.
-        if !g.handed {
-            g.handed = true
-            g.lead = last.at.sub(g.karts[g.me].at)
-            if g.lead.length() > 30.0 { g.lead = math.Vec3.ZERO }
-        }
-        g.lead = g.lead.scale(std.f32.exp(-3.0 * g.dt))
-        g.karts[g.me].at = g.karts[g.me].at.add(g.lead)
-    } else if g.predictor.len() > 0 {
-        g.karts[g.me] = g.predictor[0].look(part, g.dt)
-    }
-    let seen = g.clock.newest(g.now) - g.others.late
-    let n: u64 = 0
-    while n < g.later.len() {
-        let l = g.later[n]
-        if l.tick.to_f64() <= seen || l.kart.to_u64() == g.me {
-            let _ = g.later.swap_remove(n) ?? l
-            g.happen(l.kart.to_u64(), l.what, l.tick)
-        } else {
-            n += 1
-        }
+        g.karts[i] = if i < g.crowd.shown.len() { g.crowd.shown[i] } else { g.stage[0].course.grid(i) }
     }
 }
 
@@ -388,8 +371,8 @@ priv fn Game.dress(mut g: Game, want: rules.Controls) {
             g.hud.behind = danger(g.world[0].flying, k)
         }
     } else {
-        g.stage[0].flying(g.r, mut g.f, g.others.flying)
-        g.hud.behind = danger(g.others.flying, k)
+        g.stage[0].flying(g.r, mut g.f, g.crowd.flying)
+        g.hud.behind = danger(g.crowd.flying, k)
     }
     // Something is coming from behind: a sound that gets faster as it gets closer.
     g.hud.beep -= dt

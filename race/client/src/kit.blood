@@ -29,7 +29,17 @@ pub struct Ui {
     spots: Vec<Spot>
     pick: bool = false
     pub leave: bool = false
+    /// Seconds in which a new screen does not answer yet.
+    deaf: f32 = 0.0
 }
+
+/// A new screen: nothing is chosen, and the first moment belongs to the last one.
+pub fn Ui.settle(mut u: Ui) {
+    u.focus = 0
+    u.deaf = 0.3
+}
+
+pub fn Ui.settling(u: Ui) -> bool { u.deaf > 0.0 }
 
 pub fn Ui.new() -> Ui {
     Ui { font: engine.Font.plain(), big: engine.Font.plain(), presses: engine.Presses.new(), sound: engine.Commands.new(), spots: Vec.with_capacity<Spot>(48) }
@@ -40,6 +50,11 @@ pub fn Ui.frame(mut u: Ui, i: engine.Input, dt: f32) {
     u.presses.frame(dt)
     u.pick = false
     u.leave = false
+    u.deaf -= dt
+    if u.deaf > 0.0 {
+        u.spots.clear()
+        return
+    }
     for t in i.taps() {
         match t {
             .At { .. } => u.focus = 0
@@ -78,6 +93,7 @@ priv fn Ui.move_focus(mut u: Ui, dx: f32, dy: f32) {
 /// Something that can be pressed. The caller draws it at `Press.at`.
 pub fn Ui.press(mut u: Ui, mut q: Vec<engine.Quad>, mut i: engine.Input, id: u32, r: engine.Rect) -> engine.Press {
     let p = u.presses.button(mut i, id, r)
+    if u.deaf > 0.0 { p.hit = false }
     u.spots.push(Spot { id, at: r })
     if u.focus == id {
         engine.box_line(mut q, r.inset(-4.0), engine.hex(CORAL, 0.0), CORNER + 4.0, 2.5, engine.hex(TEXT, 0.95))

@@ -1,0 +1,38 @@
+/// What time it is on the server.
+namespace client
+
+/// The server's tick, judged from when its snapshots arrive.
+@derive(Copy)
+pub struct Clock {
+    pub known: bool = false
+    pub base: f64 = 0.0
+    /// How uneven the arrivals are, in ticks.
+    pub jitter: f64 = 0.0
+    /// There and back, in milliseconds.
+    pub trip: f64 = 80.0
+}
+
+/// A message sent at `tick` got here at `ms`.
+pub fn Clock.heard(mut c: Clock, tick: u32, ms: f64) {
+    let base = tick.to_f64() - ms * 0.06
+    if !c.known || (base - c.base).abs() > 90.0 {
+        c.base = base
+        c.known = true
+        return
+    }
+    let late = c.base - base
+    c.jitter = std.f64.max(late, c.jitter * 0.97)
+    // The earliest arrivals are the honest ones, so go up to them quickly and down only slowly.
+    c.base += (base - c.base) * (if late < 0.0 { 0.3 } else { 0.015 })
+}
+
+pub fn Clock.pong(mut c: Clock, trip: f64) {
+    let t = std.f64.clamp(trip, 0.0, 2000.0)
+    c.trip += (t - c.trip) * (if t < c.trip { 0.5 } else { 0.15 })
+}
+
+/// The tick the newest message should be about.
+pub fn Clock.newest(c: Clock, ms: f64) -> f64 { ms * 0.06 + c.base }
+
+/// The tick at which the server will use what you press now. It keeps two ticks of controls in hand.
+pub fn Clock.used_at(c: Clock, ms: f64) -> f64 { c.newest(ms) + c.trip * 0.06 + 2.0 }

@@ -237,6 +237,8 @@ function listen(canvas, send) {
   }
   addEventListener('keydown', key(1))
   addEventListener('keyup', key(2))
+  // While Cmd is down, macOS keeps the key-up of every other key to itself. So when Cmd goes up, nothing stays pressed.
+  addEventListener('keyup', e => /^Meta/.test(e.code) && leave())
 
   const finger = phase => e => { if (phase !== 1 || e.buttons) send(withWord(event(3, phase, e.pointerType === 'mouse' ? 0 : 1, 0, e.clientX, e.clientY), e.pointerId)) }
   canvas.addEventListener('pointerdown', e => { if (e.button === 0) { canvas.setPointerCapture(e.pointerId); finger(0)(e) } })

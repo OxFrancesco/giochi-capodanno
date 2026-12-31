@@ -109,7 +109,11 @@ priv fn Game.read_typing(mut g: Game) needs { engine.Host } {
             g.name = s.text.clone()
             save("name", g.name)
         }
-        if s.done { g.typing = false }
+        if s.done {
+            // The hidden field gives the keys back.
+            g.typing = false
+            engine.Host.host_type_end()
+        }
     }
 }
 
@@ -127,6 +131,9 @@ priv fn Game.home(mut g: Game) needs { engine.Host } {
     g.title()
     let invited = g.code.len() == 4
     let col = g.column(230.0)
+    // A keyboard covers the lower half of a tall page, so the choices go up while somebody types.
+    g.lift.follow(if g.typing && g.page.upright() && g.touching() { 1.0 } else { 0.0 }, 18.0, g.dt)
+    col.y = std.f32.lerp(col.y, g.page.safe(16.0).y + 72.0, g.lift.x)
     // Driver and kart: the turntable shows what the arrows change.
     let pick = col.cut_top(48.0)
     let gap: f32 = 10.0
@@ -170,6 +177,9 @@ priv fn Game.home(mut g: Game) needs { engine.Host } {
         }
     }
     if g.button(4, b, say(g.lang, .PlayAlone), .Plain) {
+        engine.Host.host_type_end()
+        // A connection that is still on its way would pull the player out of the race.
+        if !(g.link is .Off) { g.leave_room() }
         g.alone = true
         g.go(.Setup)
     }
@@ -203,6 +213,7 @@ priv fn Game.back(mut g: Game) -> bool {
 priv fn Game.code_screen(mut g: Game) needs { engine.Host } {
     if g.back() {
         engine.Host.host_type_end()
+        if !(g.link is .Off) { g.leave_room() }
         g.code = ""
         g.go(.Home)
         return
@@ -230,7 +241,7 @@ priv fn Game.code_screen(mut g: Game) needs { engine.Host } {
 priv fn Game.setup(mut g: Game) needs { engine.Host } {
     let gone = g.back()
     if gone {
-        if !g.alone { g.leave_room() }
+        if !g.alone || !(g.link is .Off) { g.leave_room() }
         g.racers.clear()
         g.go(.Home)
         return

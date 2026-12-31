@@ -12,30 +12,95 @@ test "a drive message is what the rules would write" {
     assert a.view_of() == b.view_of()
 }
 
-/// Drives a kart here and on a pretend server that answers 9 ticks late, which also pushes the kart 1 m aside once, as a rival would.
-test "a late server and a push from a rival never make the kart jump" {
+/// A pretend server that is `late` ticks away and really drives everybody, and a phone that hears a snapshot every third tick.
+/// Answers the deepest that two drawn karts got into each other, and
+/// the largest step of a drawn kart beyond its own speed.
+priv fn drive_late(n: u64, late: u64, ticks: u64) -> (f32, f32) {
+    let plans = rules.plans()
+    let c = rules.Course.build(plans.swap_remove(0) ?? rules.lagoon())
+    let karts: Vec<rules.Kart> = [c.grid(i) for i in 0..n]
+    let w = Crowd.new()
+    let past: Vec<Vec<rules.Kart>> = []
+    let touches: Vec<(u8, rules.Happening)> = []
+    let scrap: Vec<rules.Happening> = []
+    let was: Vec<rules.Kart> = karts.clone()
+    let (deep, jump) = (0.0f32, 0.0f32)
+    w.correct(c, karts, [], 1, 0, false, 0)
+    for t in 0..ticks {
+        let wants: Vec<rules.Controls> = [rival(i, t) for i in 0..n]
+        for i in 0..n { rules.drive(c, mut karts[i], wants[i], mut scrap) }
+        rules.bump(c, mut karts, mut touches)
+        scrap.clear()
+        touches.clear()
+        past.push(karts.clone())
+        if t >= late && (t - late) % 3 == 0 { w.correct(c, past[t - late], [], (t - late + 2).to_u32(), (t - late + 1).to_u32(), false, 0) }
+        w.step(c, rival(0, w.seq.to_u64()), false, 0)
+        w.heard.clear()
+        w.look(c, 1.0, rules.DT)
+        if w.shown.len() < n { continue }
+        for i in 0..n {
+            let k = w.shown[i]
+            for j in i + 1..n {
+                // On the way back to the road nobody can be touched, and only the real server looks for a free place.
+                if k.respawn <= 0.0 && w.shown[j].respawn <= 0.0 { deep = std.f32.max(deep, inside(k, w.shown[j])) }
+            }
+            // Whoever falls off is put back somewhere else, and that is no jump.
+            if t > late + 60 && k.respawn <= 0.0 && was[i].respawn <= 0.0 {
+                let step = k.at.sub(was[i].at)
+                let odd = std.f32.min(step.sub(was[i].vel.scale(rules.DT)).length(), step.sub(k.vel.scale(rules.DT)).length())
+                jump = std.f32.max(jump, odd)
+            }
+            was[i] = k
+        }
+    }
+    (deep, jump)
+}
+
+/// Everybody at full speed, swinging from side to side at their own pace, so they keep running into each other.
+priv fn rival(i: u64, t: u64) -> rules.Controls {
+    let swing = std.f32.sin((t + i * 37).to_f32() / (38.0 + i.to_f32() * 3.0)) * 70.0
+    rules.Controls { gas: 127, steer: swing.to_i8() }
+}
+
+/// How deep two karts are in each other, near enough: as `rules.reach_of` sees them from each other's middle.
+priv fn inside(a: rules.Kart, b: rules.Kart) -> f32 {
+    let to = math.Vec3.new(b.at.x - a.at.x, 0.0, b.at.z - a.at.z)
+    let far = to.length()
+    if far < 0.01 { return 1.7 }
+    if (a.at.y - b.at.y).abs() > 1.3 { return 0.0 }
+    // Two capsules are apart at least when their middle lines are a width apart.
+    let ha = ahead(a.yaw)
+    let hb = ahead(b.yaw)
+    let best = far
+    for i in 0..9 {
+        for j in 0..9 {
+            let p = a.at.add(ha.scale((i.to_f32() / 4.0 - 1.0) * rules.HALF_LONG))
+            let q = b.at.add(hb.scale((j.to_f32() / 4.0 - 1.0) * rules.HALF_LONG))
+            best = std.f32.min(best, math.Vec3.new(p.x - q.x, 0.0, p.z - q.z).length())
+        }
+    }
+    rules.HALF_WIDE * 2.0 - best
+}
+
+test "six karts that keep running into each other are never drawn in each other, 13 ticks from the server" {
+    let (deep, jump) = drive_late(6, 13, 1500)
+    assert deep < 0.15
+    assert jump < 0.35
+}
+
+test "twelve karts driven on by 15 ticks take well under a millisecond" {
     let plans = rules.plans()
     let c = rules.Course.build(plans.swap_remove(0)?)
-    let p = Predictor.new(c.grid(0))
-    let server = c.grid(0)
-    let truth: Vec<rules.Kart> = []
-    let out: Vec<rules.Happening> = []
-    let shown = p.kart.at
-    let worst: f32 = 0.0
-    for t in 0..600u64 {
-        let want = rules.Controls { gas: 127, steer: if (t / 40) % 3 == 0 { 90 } else { -30 } }
-        p.tick(c, want, true, mut out)
-        if t == 300 { server.at = server.at.add(math.Vec3.new(1.0, 0.0, 0.0)) }
-        rules.drive(c, mut server, want, mut out)
-        truth.push(server)
-        if t >= 9 && t % 3 == 0 { p.correct(c, truth[t - 9], (t - 8).to_u32(), true) }
-        if t == 299 { assert p.worst < 0.01 }
-        let k = p.look(1.0, rules.DT)
-        let moved = k.at.sub(shown).sub(p.kart.at.sub(p.was.at))
-        worst = std.f32.max(worst, moved.length())
-        shown = k.at
-    }
-    assert p.worst > 0.5
-    assert worst < 0.2
-    assert shown.distance(server.at) < 0.05
+    let karts: Vec<rules.Kart> = [c.grid(i) for i in 0..12]
+    let w = Crowd.new()
+    w.correct(c, karts, [], 1, 0, false, 0)
+    for i in 0..15 { w.step(c, rival(0, i), false, 0) }
+    let start = std.perf.now_ns()
+    for t in 2..402u32 { w.correct(c, karts, [], t, 0, false, 0) }
+    let took = (std.perf.now_ns() - start).to_f32() / 400.0e6
+    let allocs = std.perf.heap_allocs()
+    for t in 402..420u32 { w.correct(c, karts, [], t, 0, false, 0) }
+    for i in 0..20 { w.step(c, rival(0, i), false, 0); w.look(c, 0.5, rules.DT); w.heard.clear() }
+    assert std.perf.heap_allocs() == allocs
+    assert took < 1.0
 }
