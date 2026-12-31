@@ -2,6 +2,7 @@
 //   node back.mjs http://localhost:3000 [host|lang] [http://localhost:4010]
 import { createRequire } from "node:module"
 import { words } from "../../src/shared/i18n.ts"
+import { ORIGINAL } from "../../src/shared/mods.ts"
 const { chromium } = createRequire(`${process.cwd()}/`)("playwright-core")
 const [, , base, part = "all", workos = "http://localhost:4010"] = process.argv
 const it = words("it"), en = words("en")
@@ -190,8 +191,28 @@ const account = async () => {
   await phone.reload()
   check("the first phone stays Italian", await speaks(phone, it))
 }
-// Apart from each other, so all at once.
-const parts = [...(part === "lang" ? [] : [left, away, alone, missed, forgetful]), ...(part === "host" ? [] : [link, account])]
+/** A change that an old page never got to send doesn't have people's own cards in it. That isn't deleting them. */
+const unsent = async () => {
+  await fetch(`${workos}/be/new-cards-${Date.now()}`)
+  const p = await open(await context("en-GB"))
+  await button(p, en.signIn).click()
+  await sees(p.getByText("Carla", { exact: false }), 15_000)
+  const mods = { ...ORIGINAL, name: "Casa" }, cards = [{ dare: true, text: "Balla come Luca" }]
+  const account = async () => (await (await p.request.get(`${base}/api/me`)).json()).kept.variants[0]?.mods.bottle
+  const leaves = async (bottle) => {
+    await p.request.put(`${base}/api/me`, { data: { variants: [{ id: "abc", mods: { ...mods, bottle: { sips: 2, cards } } }], look: null, lang: "en" } })
+    await p.evaluate((variants) => (localStorage.setItem("giochi:variants", JSON.stringify(variants)), localStorage.setItem("giochi:unsaved", "1")), [{ id: "abc", mods: { ...mods, bottle } }])
+    await p.reload()
+    await wait(1500)
+    return account()
+  }
+  const old = await leaves({ sips: 4 })
+  check("an old page's last change arrives, and the cards stay", old?.sips === 4 && JSON.stringify(old.cards) === JSON.stringify(cards), old)
+  const deleted = await leaves({ sips: 4, cards: [] })
+  check("cards deleted without a network are deleted", deleted?.cards.length === 0, deleted)
+}
+// Apart from each other, so all at once. But the stand-in for WorkOS signs in one person at a time.
+const parts = [...(part === "lang" ? [] : [left, away, alone, missed, forgetful]), ...(part === "host" ? [] : [link, async () => (await account(), await unsent())])]
 await Promise.all(parts.map((run) => run().catch((e) => check(run.name, false, String(e.message).split("\n").slice(0, 3).join(" ")))))
 await browser.close()
 console.log(bad === 0 ? "back: all good" : `back: ${bad} wrong`)

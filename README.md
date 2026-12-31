@@ -46,6 +46,8 @@ Whoever opens a room is its host, and if they are away for more than 30 seconds 
 
 In Spin the Bottle, you spin a 3D bottle, and whoever it points at picks truth or dare, does it or passes for a drink, then spins next. Questions and dares don't repeat until all of them have come up, and the bottle picks a computer player only when no other person is at the table.
 
+The host picks any mix of calm, funny, spicy and kisses cards in the lobby or during play. Rooms start with calm and funny. New Year cards only appear from 20 December to 10 January. In the rules, people write up to 60 truths and dares, saved with house rules. About every third card is theirs until all come up.
+
 ## Moving the phone
 
 ![The drivers at the start of a race, a kart behind another one, a duel on a slice of lime, and the winner under confetti](docs/motion.webp)
