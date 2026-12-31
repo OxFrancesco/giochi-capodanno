@@ -1,0 +1,271 @@
+/// Shaders for particles, for the way from bright light to the screen, and for the interface.
+namespace engine
+
+priv const GLSL_PARTICLE_VS: str = """
+layout(location=0) in vec4 aAt;       // w size
+layout(location=1) in vec4 aColor;
+layout(location=2) in vec4 aStretch;  // w spin
+layout(location=3) in vec2 aHow;      // shape, add
+out vec2 vUv;
+out vec4 vColor;
+out vec3 vPos;
+flat out vec3 vHow;
+void main() {
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2. - 1.;
+  vec3 v = normalize(uEye.xyz - aAt.xyz), right, up;
+  float len = length(aStretch.xyz), long_ = aAt.w;
+  if (len > .001) {
+    up = aStretch.xyz / len; right = normalize(cross(up, v)); long_ += len;
+  } else {
+    right = normalize(cross(vec3(0., 1., 0.), v)); up = cross(v, right);
+    float c = cos(aStretch.w), s = sin(aStretch.w);
+    vec3 r = right * c + up * s; up = up * c - right * s; right = r;
+    if (aHow.x > 3.5 && aHow.x < 4.5) { // confetti turns over
+      up *= cos(aStretch.w * 3.1);
+    } else if (aHow.x > 4.5 && aHow.x < 5.5) { // a ring lies flat
+      right = vec3(1., 0., 0.); up = vec3(0., 0., 1.);
+    }
+  }
+  vec3 p = aAt.xyz + right * q.x * aAt.w + up * q.y * long_;
+  vUv = q; vColor = aColor; vHow = vec3(aHow, fract(aStretch.w * .37 + aAt.w)); vPos = p;
+  gl_Position = uViewProj * vec4(p, 1.);
+}
+"""
+
+priv const GLSL_PARTICLE_FS: str = """
+in vec2 vUv;
+in vec4 vColor;
+in vec3 vPos;
+flat in vec3 vHow;
+uniform sampler2D uDepth;
+uniform sampler2D uNoise;
+uniform vec4 uLens;   // turns the depth buffer into metres
+out vec4 oColor;
+float metres(float z) { return uLens.x / (uLens.y - z); }
+void main() {
+  float behind = metres(texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r), here = metres(gl_FragCoord.z);
+  if (here > behind) discard;
+  float r = length(vUv), a = 0.; vec3 c = vColor.rgb; int k = int(vHow.x + .5); float soft = .0;
+  if (k == 0) {
+    vec2 q = vUv * .16 + vHow.z * vec2(3.1, 7.7);
+    float n = texture(uNoise, q).r * .65 + texture(uNoise, q * 2.7).r * .35;
+    a = smoothstep(1., .25, r + (n - .5) * 1.0); a *= a;
+    // a round look: brighter above and towards the sun
+    float ball = .72 + .30 * vUv.y + .35 * (n - .5);
+    c *= ball * (.55 + .45 * uSun.rgb * .4 + uAmbient.rgb * .3);
+    soft = .9;
+  } else if (k == 1) {
+    vec2 q = abs(vUv); a = pow(max(1. - q.x, 0.), 2.) * smoothstep(1., .2, q.y); a = max(a, smoothstep(.45, .0, r)); 
+  } else if (k == 2) {
+    float n = texture(uNoise, vUv * vec2(.10, .07) + vec2(vHow.z * 5., -uEye.w * .35)).r;
+    a = smoothstep(1., .1, r + (n - .5) * 1.1);
+    c = mix(c * vec3(1., .45, .2), c + vec3(.5, .4, .25), a * a) ;
+    a *= a; soft = .3;
+  } else if (k == 3) {
+    a = smoothstep(1., .75, r); c *= .7 + .6 * smoothstep(.2, -.5, length(vUv - vec2(-.3, .35)) - .2); soft = .1;
+  } else if (k == 4) {
+    vec2 q = abs(vUv); a = step(max(q.x * 1.5, q.y), .92);
+  } else if (k == 5) {
+    a = smoothstep(.0, .12, r - .62) * smoothstep(1., .82, r);
+  } else {
+    float w = atan(vUv.x, vUv.y), s = .5 + .34 * abs(fract(w / 1.2566371 + .5) - .5) * -2. + .34;
+    a = smoothstep(s + .06, s - .04, r); c += c * smoothstep(.5, .0, r);
+  }
+  if (soft > 0.) a *= clamp((behind - here) / soft, 0., 1.);
+  a *= vColor.a * smoothstep(.7, 3.2, here);
+  oColor = vec4(c * a, a * (1. - vHow.y));
+}
+"""
+
+/// Halves the picture. The first step also keeps only what is bright and stops single hot pixels from flickering.
+priv const GLSL_DOWN_FS: str = """
+in vec2 at;
+uniform sampler2D uFrom;
+uniform vec4 uStep;   // one source pixel, 1 on the first step
+out vec4 oColor;
+vec3 take(vec2 o) { return min(textureLod(uFrom, at + o * uStep.xy, 0.).rgb, vec3(40.)); }
+void main() {
+  vec3 a = take(vec2(-1., -1.)), b = take(vec2(1., -1.)), c = take(vec2(-1., 1.)), d = take(vec2(1., 1.)), e = take(vec2(0.));
+  if (uStep.z > .5) {
+    vec4 w = 1. / (1. + vec4(dot(a, vec3(.3)), dot(b, vec3(.3)), dot(c, vec3(.3)), dot(d, vec3(.3))));
+    vec3 s = (a * w.x + b * w.y + c * w.z + d * w.w) / dot(w, vec4(1.));
+    float l = max(max(s.r, s.g), s.b);
+    float k = clamp(l - uStep.w * .6, 0., uStep.w * .8); k = k * k / (uStep.w * 1.6);
+    oColor = vec4(s * max(k, l - uStep.w) / max(l, 1e-4), 1.);
+    return;
+  }
+  oColor = vec4((a + b + c + d) * .19 + e * .24, 1.);
+}
+"""
+
+priv const GLSL_UP_FS: str = """
+in vec2 at;
+uniform sampler2D uFrom;
+uniform vec4 uStep;   // one source pixel. z: how strong
+out vec4 oColor;
+void main() {
+  vec4 o = vec4(uStep.xy, -uStep.x, 0.) * 1.1;
+  vec3 s = textureLod(uFrom, at, 0.).rgb * 4.;
+  s += (textureLod(uFrom, at + o.xw, 0.).rgb + textureLod(uFrom, at - o.xw, 0.).rgb + textureLod(uFrom, at + o.wy, 0.).rgb + textureLod(uFrom, at - o.wy, 0.).rgb) * 2.;
+  s += textureLod(uFrom, at + o.xy, 0.).rgb + textureLod(uFrom, at - o.xy, 0.).rgb + textureLod(uFrom, at + o.zy, 0.).rgb + textureLod(uFrom, at - o.zy, 0.).rgb;
+  oColor = vec4(s / 16. * uStep.z, 0.);
+}
+"""
+
+/// Exposure, bloom, speed, film curve, vignette. Leaves brightness in alpha for the smoothing after it.
+priv const GLSL_FINISH_FS: str = """
+in vec2 at;
+uniform sampler2D uFrom;
+uniform sampler2D uBloom;
+uniform sampler2D uNoise;
+uniform vec4 uHow;    // bloom, speed, vignette, shape of the screen
+uniform vec4 uWash;
+out vec4 oColor;
+
+// The ACES film curve as fitted by Stephen Hill, with a little more colour kept in the bright parts.
+vec3 film(vec3 c) {
+  c = mat3(.59719, .076, .0284, .35458, .90834, .13383, .04823, .01566, .83777) * c;
+  c = (c * (c + .0245786) - .000090537) / (c * (.983729 * c + .4329510) + .238081);
+  c = mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602) * c;
+  c = clamp(c, 0., 1.);
+  float l = dot(c, vec3(.2126, .7152, .0722));
+  c = clamp(l + (c - l) * 1.10, 0., 1.);
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1. / 2.4)) - .055, step(.0031308, c));
+}
+
+void main() {
+  vec2 q = at - .5;
+  float r = length(q * vec2(min(uHow.w, 1.4), 1.));
+  float fast = uHow.y * smoothstep(.24, .75, r);
+  vec3 c;
+  if (fast > .01) {
+    // the edges of the picture smear outwards
+    c = vec3(0.); float j = ign(gl_FragCoord.xy);
+    for (int i = 0; i < 6; i++) c += textureLod(uFrom, at - q * (float(i) + j) * .011 * fast, 0.).rgb;
+    c /= 6.;
+  } else c = textureLod(uFrom, at, 0.).rgb;
+  c += textureLod(uBloom, at, 0.).rgb * uHow.x;
+  if (uHow.y > .01) {
+    float w = atan(q.y, q.x) / 6.2831853;
+    float n = texture(uNoise, vec2(w * 1.7, floor(uEye.w * 24.) * .137)).b * .5 + texture(uNoise, vec2(w * 3.1, floor(uEye.w * 24.) * .271 + .5)).r * .5;
+    float line = smoothstep(.60, .80, n) * smoothstep(.34, .80, r + (n - .5) * .2) * uHow.y;
+    c += vec3(.9, .95, 1.) * line * .55;
+  }
+  c *= uSun.w;
+  c *= 1. - uHow.z * smoothstep(.30, 1.05, r);
+  c = film(c * .92);
+  c = mix(c, uWash.rgb, uWash.a);
+  c += (hash12(gl_FragCoord.xy + fract(uEye.w) * 61.) - .5) / 255.;
+  oColor = vec4(c, dot(c, vec3(.299, .587, .114)));
+}
+"""
+
+/// Smooths jagged edges, after Timothy Lottes' FXAA 3.11, and stretches the picture to the page.
+priv const GLSL_SMOOTH_FS: str = """
+in vec2 at;
+uniform sampler2D uFrom;
+uniform vec4 uStep;   // one source pixel. z: sharpen
+out vec4 oColor;
+float l(vec2 p) { return textureLod(uFrom, p, 0.).a; }
+void main() {
+  vec2 s = uStep.xy;
+  vec4 m = textureLod(uFrom, at, 0.);
+  float nw = l(at + vec2(-.5, -.5) * s * 1.2), ne = l(at + vec2(.5, -.5) * s * 1.2), sw = l(at + vec2(-.5, .5) * s * 1.2), se = l(at + vec2(.5, .5) * s * 1.2);
+  float lo = min(m.a, min(min(nw, ne), min(sw, se))), hi = max(m.a, max(max(nw, ne), max(sw, se)));
+  if (hi - lo > max(.045, hi * .11)) {
+    vec2 d = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+    float k = max((nw + ne + sw + se) * .03125, .0078125), i = 1. / (min(abs(d.x), abs(d.y)) + k);
+    d = clamp(d * i, -8., 8.) * s;
+    vec3 a = .5 * (textureLod(uFrom, at + d * (1. / 3. - .5), 0.).rgb + textureLod(uFrom, at + d * (2. / 3. - .5), 0.).rgb);
+    vec3 b = a * .5 + .25 * (textureLod(uFrom, at - d * .5, 0.).rgb + textureLod(uFrom, at + d * .5, 0.).rgb);
+    float lb = dot(b, vec3(.299, .587, .114));
+    oColor = vec4(lb < lo || lb > hi ? a : b, 1.);
+    return;
+  }
+  // a little sharpness inside surfaces, more when the picture is stretched
+  vec3 e = textureLod(uFrom, at + vec2(s.x, 0.), 0.).rgb + textureLod(uFrom, at - vec2(s.x, 0.), 0.).rgb + textureLod(uFrom, at + vec2(0., s.y), 0.).rgb + textureLod(uFrom, at - vec2(0., s.y), 0.).rgb;
+  oColor = vec4(clamp(m.rgb + (m.rgb - e * .25) * uStep.z, 0., 1.), 1.);
+}
+"""
+
+/// Rectangles of the interface, four vertices each made from `gl_VertexID`.
+priv const GLSL_QUAD_VS: str = """
+layout(location=0) in vec4 aRect;
+layout(location=1) in vec4 aUv;
+layout(location=2) in vec4 aColor;
+layout(location=3) in vec4 aLow;
+layout(location=4) in vec4 aEdge;
+layout(location=5) in vec4 aClip;
+layout(location=6) in vec4 aShape;  // radius, rotate, border, soft
+layout(location=7) in float aField;
+uniform vec4 uPage;   // width and height in points, pixels per point
+out vec2 vAt;         // points from the middle
+out vec2 vOn;         // points on the page
+out vec2 vUv;
+out vec4 vColor;
+flat out vec4 vEdge;
+flat out vec4 vClip;
+flat out vec4 vShape;
+flat out vec3 vHalf;
+void main() {
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+  vec2 half_ = aRect.zw * .5;
+  float grow = aField > 0. ? 0. : aShape.w + 1. / uPage.z;
+  vAt = (q * 2. - 1.) * (half_ + grow);
+  vec2 f = vAt / max(half_, vec2(1e-4)) * .5 + .5;
+  vUv = mix(aUv.xy, aUv.zw, f);
+  vColor = mix(aColor, aLow, clamp(f.y, 0., 1.));
+  float c = cos(aShape.y), s = sin(aShape.y);
+  vOn = aRect.xy + half_ + vec2(vAt.x * c - vAt.y * s, vAt.x * s + vAt.y * c);
+  vEdge = aEdge; vClip = aClip; vShape = aShape; vHalf = vec3(half_, aField);
+  gl_Position = vec4(vOn.x / uPage.x * 2. - 1., 1. - vOn.y / uPage.y * 2., 0., 1.);
+}
+"""
+
+priv const GLSL_QUAD_FS: str = """
+in vec2 vAt;
+in vec2 vOn;
+in vec2 vUv;
+in vec4 vColor;
+flat in vec4 vEdge;
+flat in vec4 vClip;
+flat in vec4 vShape;
+flat in vec3 vHalf;
+uniform sampler2D uBase;
+uniform vec4 uPage;
+out vec4 oColor;
+void main() {
+  if (vOn.x < vClip.x || vOn.y < vClip.y || vOn.x > vClip.z || vOn.y > vClip.w) discard;
+  vec4 t = texture(uBase, vUv);
+  vec4 c; float a;
+  if (vHalf.z > 0.) {
+    // a distance field: how many pixels its range covers here
+    vec2 size = vec2(textureSize(uBase, 0));
+    float px = max(vHalf.z * .5 * dot(1. / max(fwidth(vUv) * size, vec2(1e-4)), vec2(1.)), 1.);
+    float d = (t.r - .5) * px;
+    a = clamp(d + .5, 0., 1.);
+    c = vec4(vColor.rgb, vColor.a * a);
+    if (vShape.z > 0.) {
+      float o = clamp(d + vShape.z * uPage.z + .5, 0., 1.) * vEdge.a;
+      vec3 rgb = mix(vEdge.rgb, vColor.rgb, a * vColor.a);
+      c = vec4(rgb, max(o, a * vColor.a));
+    }
+  } else {
+    float r = min(vShape.x, min(vHalf.x, vHalf.y));
+    vec2 q = abs(vAt) - vHalf.xy + r;
+    float d = length(max(q, 0.)) + min(max(q.x, q.y), 0.) - r;
+    float w = max(vShape.w, .5 / uPage.z);
+    a = vShape.w > 0. ? smoothstep(w, -w, d) : clamp(.5 - d * uPage.z, 0., 1.);
+    c = vColor * t;
+    if (vShape.z > 0.) {
+      float e = clamp(.5 + (d + vShape.z) * uPage.z, 0., 1.);
+      float k = e * vEdge.a;
+      c = vec4(c.rgb * c.a * (1. - k) + vEdge.rgb * k, c.a * (1. - k) + k);
+      oColor = vec4(c.rgb * a, c.a * a);
+      return;
+    }
+    c.a *= a;
+  }
+  oColor = vec4(c.rgb * c.a, c.a);
+}
+"""

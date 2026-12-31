@@ -1,0 +1,317 @@
+/// Stand-ins for the scenery of the four courses, built from a kind, a width and a height.
+namespace engine
+
+@derive(Copy, Eq)
+priv enum Kind { Palm, Tree, Cypress, Bush, Pine, Trunk, House, Tower, Rock, Arch, Lamp, Post, Boat, Crystal, Umbrella, Crate }
+
+@derive(Copy)
+priv struct Sort { id: u32, kind: Kind, wide: f32, tall: f32, r: f32, g: f32, b: f32 }
+
+/// Numbers and sizes as the courses place them.
+priv const SORTS: [Sort; 48] = [
+    Sort { id: 100, kind: .Palm, wide: 5.0, tall: 9.0, r: 0.12, g: 0.36, b: 0.06 }
+    Sort { id: 101, kind: .Tree, wide: 7.0, tall: 11.0, r: 0.10, g: 0.24, b: 0.06 }
+    Sort { id: 102, kind: .Cypress, wide: 2.4, tall: 10.0, r: 0.05, g: 0.17, b: 0.05 }
+    Sort { id: 103, kind: .Bush, wide: 2.4, tall: 1.5, r: 0.14, g: 0.34, b: 0.07 }
+    Sort { id: 104, kind: .House, wide: 9.0, tall: 12.0, r: 0.86, g: 0.52, b: 0.30 }
+    Sort { id: 105, kind: .House, wide: 12.0, tall: 9.0, r: 0.88, g: 0.74, b: 0.50 }
+    Sort { id: 106, kind: .House, wide: 7.0, tall: 6.0, r: 0.82, g: 0.36, b: 0.28 }
+    Sort { id: 107, kind: .Tower, wide: 9.0, tall: 18.0, r: 0.84, g: 0.76, b: 0.62 }
+    Sort { id: 108, kind: .Tower, wide: 8.0, tall: 24.0, r: 0.72, g: 0.40, b: 0.28 }
+    Sort { id: 109, kind: .House, wide: 14.0, tall: 10.0, r: 0.80, g: 0.70, b: 0.56 }
+    Sort { id: 110, kind: .Lamp, wide: 0.8, tall: 4.4, r: 0.05, g: 0.10, b: 0.09 }
+    Sort { id: 111, kind: .Post, wide: 0.4, tall: 6.0, r: 0.36, g: 0.22, b: 0.12 }
+    Sort { id: 112, kind: .Boat, wide: 2.4, tall: 1.2, r: 0.10, g: 0.22, b: 0.55 }
+    Sort { id: 113, kind: .Boat, wide: 7.0, tall: 3.0, r: 0.85, g: 0.85, b: 0.83 }
+    Sort { id: 114, kind: .Umbrella, wide: 3.0, tall: 2.6, r: 0.90, g: 0.16, b: 0.10 }
+    Sort { id: 115, kind: .Crate, wide: 1.4, tall: 1.4, r: 0.44, g: 0.27, b: 0.13 }
+    Sort { id: 116, kind: .Rock, wide: 5.0, tall: 3.4, r: 0.40, g: 0.36, b: 0.31 }
+    Sort { id: 117, kind: .Umbrella, wide: 3.6, tall: 3.0, r: 0.92, g: 0.62, b: 0.12 }
+    Sort { id: 118, kind: .Arch, wide: 21.0, tall: 8.0, r: 0.88, g: 0.82, b: 0.70 }
+    Sort { id: 119, kind: .House, wide: 10.0, tall: 8.0, r: 0.84, g: 0.62, b: 0.42 }
+    Sort { id: 120, kind: .Tree, wide: 6.0, tall: 14.0, r: 0.07, g: 0.20, b: 0.05 }
+    Sort { id: 121, kind: .Bush, wide: 2.6, tall: 1.4, r: 0.10, g: 0.26, b: 0.06 }
+    Sort { id: 122, kind: .Rock, wide: 4.0, tall: 3.0, r: 0.09, g: 0.075, b: 0.075 }
+    Sort { id: 123, kind: .Rock, wide: 10.0, tall: 9.0, r: 0.11, g: 0.085, b: 0.08 }
+    Sort { id: 124, kind: .Trunk, wide: 1.6, tall: 8.0, r: 0.05, g: 0.04, b: 0.04 }
+    Sort { id: 125, kind: .Rock, wide: 8.0, tall: 10.0, r: 0.12, g: 0.09, b: 0.085 }
+    Sort { id: 126, kind: .Tower, wide: 9.0, tall: 16.0, r: 0.30, g: 0.27, b: 0.24 }
+    Sort { id: 127, kind: .Arch, wide: 21.0, tall: 8.0, r: 0.16, g: 0.12, b: 0.11 }
+    Sort { id: 128, kind: .Tower, wide: 3.0, tall: 6.0, r: 0.34, g: 0.30, b: 0.26 }
+    Sort { id: 129, kind: .Lamp, wide: 0.6, tall: 3.0, r: 0.12, g: 0.08, b: 0.05 }
+    Sort { id: 130, kind: .House, wide: 7.0, tall: 7.0, r: 0.46, g: 0.30, b: 0.17 }
+    Sort { id: 140, kind: .Pine, wide: 5.0, tall: 10.0, r: 0.07, g: 0.20, b: 0.13 }
+    Sort { id: 141, kind: .Pine, wide: 3.0, tall: 5.0, r: 0.08, g: 0.22, b: 0.14 }
+    Sort { id: 142, kind: .Rock, wide: 5.0, tall: 4.0, r: 0.34, g: 0.37, b: 0.43 }
+    Sort { id: 143, kind: .Crystal, wide: 3.0, tall: 9.0, r: 0.28, g: 0.66, b: 0.90 }
+    Sort { id: 144, kind: .Rock, wide: 9.0, tall: 6.0, r: 0.66, g: 0.80, b: 0.90 }
+    Sort { id: 145, kind: .House, wide: 10.0, tall: 8.0, r: 0.42, g: 0.22, b: 0.12 }
+    Sort { id: 146, kind: .Rock, wide: 1.6, tall: 2.4, r: 0.86, g: 0.90, b: 0.95 }
+    Sort { id: 147, kind: .Post, wide: 1.4, tall: 13.0, r: 0.45, g: 0.47, b: 0.50 }
+    Sort { id: 148, kind: .Post, wide: 0.3, tall: 2.2, r: 0.85, g: 0.08, b: 0.05 }
+    Sort { id: 149, kind: .Arch, wide: 21.0, tall: 8.0, r: 0.50, g: 0.76, b: 0.90 }
+    Sort { id: 160, kind: .Tower, wide: 18.0, tall: 70.0, r: 0.16, g: 0.18, b: 0.26 }
+    Sort { id: 161, kind: .Tower, wide: 14.0, tall: 110.0, r: 0.12, g: 0.13, b: 0.20 }
+    Sort { id: 162, kind: .Tower, wide: 20.0, tall: 24.0, r: 0.22, g: 0.19, b: 0.24 }
+    Sort { id: 163, kind: .Post, wide: 0.7, tall: 9.0, r: 0.30, g: 0.30, b: 0.36 }
+    Sort { id: 164, kind: .Lamp, wide: 1.0, tall: 8.0, r: 0.08, g: 0.08, b: 0.10 }
+    Sort { id: 165, kind: .Tree, wide: 4.0, tall: 6.0, r: 0.09, g: 0.26, b: 0.10 }
+    Sort { id: 166, kind: .Arch, wide: 21.0, tall: 8.0, r: 0.20, g: 0.20, b: 0.28 }
+]
+
+priv fn add_scenery_stand_ins(mut r: Renderer) needs { Host } {
+    let plain = r.material(Material { roughness: 0.8, flags: FLAG_TWO_SIDED })
+    let leaves = r.material(Material { look: .Leaves, roughness: 0.85, flags: FLAG_TWO_SIDED })
+    for s in SORTS {
+        let at = r.find_model(s.id)
+        if at != NONE { continue }
+        let green = s.kind is .Palm | .Tree | .Cypress | .Bush | .Pine
+        let id = r.mesh(scenery_mesh(s, 1.0))
+        r.put_model(s.id, [PackPart { mesh: id.n, material: if green { leaves.n } else { plain.n } }], false, false)
+        if green {
+            let far = r.mesh(scenery_mesh(s, 0.5))
+            r.farther(id, far, 70.0)
+        }
+    }
+}
+
+/// A lump: a ball whose points move in and out. `rough` is how much, `seed` which shape.
+priv fn lump(mut m: MeshData, t: math.Transform, r: f32, around: u32, rough: f32, seed: u32, p: Paint, sharp: bool) {
+    let from = m.verts.len()
+    let index_from = m.index.len()
+    m.ball(put(0.0, 0.0, 0.0), 1.0, around, p)
+    let n = noise.Noise { seed }
+    let sx = 1.0 / t.x_axis.length()
+    let sy = 1.0 / t.y_axis.length()
+    let sz = 1.0 / t.z_axis.length()
+    // `normal` holds the way out until the end
+    for i in from..m.verts.len() {
+        let v = m.verts[i].pos
+        let k = 1.0 + rough * (n.perlin3(v.x * 1.7, v.y * 1.7, v.z * 1.7).value + 0.45 * n.perlin3(v.x * 4.1, v.y * 4.1, v.z * 4.1).value)
+        m.verts[i].pos = t.transform_point3(v.scale(k * r))
+        m.verts[i].normal = math.Vec3.ZERO
+        // darker inside and below, as if leaves shade each other
+        if !sharp { m.verts[i].color = shade(m.verts[i].color, 0.62 + 0.38 * std.f32.clamp(v.y * 0.5 + 0.6, 0.0, 1.0)) }
+    }
+    // normals from the moved triangles
+    let k = index_from
+    while k < m.index.len() {
+        let a = m.index[k].to_u64()
+        let b = m.index[k + 1].to_u64()
+        let c = m.index[k + 2].to_u64()
+        let f = m.verts[b].pos.sub(m.verts[a].pos).cross(m.verts[c].pos.sub(m.verts[a].pos))
+        m.verts[a].normal = m.verts[a].normal.add(f)
+        m.verts[b].normal = m.verts[b].normal.add(f)
+        m.verts[c].normal = m.verts[c].normal.add(f)
+        k += 3
+    }
+    for i in from..m.verts.len() {
+        let out = m.verts[i].pos.sub(t.translation)
+        let smooth = math.Vec3.new(out.x * sx * sx, out.y * sy * sy, out.z * sz * sz).normalize_or_zero()
+        let own = m.verts[i].normal.try_normalize() ?? smooth
+        m.verts[i].normal = own.lerp(smooth, if sharp { 0.25 } else { 0.72 }).normalize_or_zero()
+    }
+}
+
+priv fn shade(c: u32, k: f32) -> u32 {
+    rgba((c & 255).to_f32() / 255.0 * k, ((c >> 8) & 255).to_f32() / 255.0 * k, ((c >> 16) & 255).to_f32() / 255.0 * k, 1.0)
+}
+
+priv fn scenery_mesh(s: Sort, fine: f32) -> MeshData {
+    let m = MeshData.new()
+    let c = paint(s.r, s.g, s.b, 0.85, 0.0, 0.0)
+    let light = paint(s.r * 1.5, s.g * 1.4, s.b * 1.2, 0.85, 0.0, 0.0)
+    let bark = paint(0.17, 0.10, 0.06, 0.95, 0.0, 0.0)
+    let h = s.tall
+    let w = s.wide * 0.5
+    let around: u32 = if fine > 0.9 { 18 } else { 9 }
+    match s.kind {
+        .Palm => {
+            let at: Vec<math.Vec3> = []
+            for i in 0..7 {
+                let t = i.to_f32() / 6.0
+                at.push(math.Vec3.new(t * t * 1.4, t * h * 0.86, 0.0))
+            }
+            m.pipe(at, 0.17, 7, bark)
+            let top = at[6]
+            let fronds: u64 = if fine > 0.9 { 11 } else { 7 }
+            for i in 0..fronds {
+                let a = i.to_f32() / fronds.to_f32() * 6.2831855 + (i % 2).to_f32() * 0.2
+                let (sa, ca) = std.f32.sin_cos(a)
+                let long = w * (1.0 + (i % 3).to_f32() * 0.12)
+                let lift: f32 = if i % 2 == 0 { 0.9 } else { 0.35 }
+                // a leaf bent down, two halves with a fold in the middle
+                let parts: u64 = if fine > 0.9 { 5 } else { 3 }
+                for k in 0..parts {
+                    let t0 = k.to_f32() / parts.to_f32()
+                    let t1 = (k + 1).to_f32() / parts.to_f32()
+                    let p0 = top.add(math.Vec3.new(ca * long * t0, lift * t0 * 1.6 - t0 * t0 * 2.6, sa * long * t0))
+                    let p1 = top.add(math.Vec3.new(ca * long * t1, lift * t1 * 1.6 - t1 * t1 * 2.6, sa * long * t1))
+                    let w0 = 0.42 * std.f32.sin(std.f32.min(t0 + 0.12, 1.0) * 3.0)
+                    let w1 = 0.42 * std.f32.max(std.f32.sin(std.f32.min(t1 + 0.12, 1.0) * 3.1), 0.03)
+                    let side = math.Vec3.new(-sa, -0.45, ca)
+                    let other = math.Vec3.new(sa, -0.45, -ca)
+                    m.quad(p0, p1, p1.add(side.scale(w1)), p0.add(side.scale(w0)), if k == 0 { c } else { light })
+                    m.quad(p0.add(other.scale(w0)), p1.add(other.scale(w1)), p1, p0, c)
+                }
+            }
+            for i in 0..3 { m.ball(put(top.x + 0.2 * std.f32.cos(i.to_f32() * 2.1), top.y - 0.15, 0.2 * std.f32.sin(i.to_f32() * 2.1)), 0.13, 8, paint(0.25, 0.14, 0.06, 0.6, 0.0, 0.0)) }
+        }
+        .Tree => {
+            m.bar(math.Vec3.ZERO, math.Vec3.new(0.1, h * 0.5, 0.0), 0.30, 0.16, 8, bark)
+            lump(mut m, put(0.0, h * 0.62, 0.0), w * 0.78, around, 0.45, s.id, c, false)
+            lump(mut m, put(w * 0.42, h * 0.50, w * 0.2), w * 0.5, around, 0.45, s.id + 1, c, false)
+            lump(mut m, put(-w * 0.45, h * 0.54, -w * 0.15), w * 0.52, around, 0.45, s.id + 2, c, false)
+            lump(mut m, put(0.05 * w, h * 0.80, -w * 0.12), w * 0.55, around, 0.45, s.id + 3, light, false)
+        }
+        .Cypress => {
+            m.bar(math.Vec3.ZERO, math.Vec3.new(0.0, h * 0.2, 0.0), 0.16, 0.14, 7, bark)
+            lump(mut m, sized(0.0, h * 0.54, 0.0, 1.0, h * 0.46 / w, 1.0), w, around, 0.28, s.id, c, false)
+        }
+        .Bush => {
+            lump(mut m, sized(0.0, h * 0.40, 0.0, 1.0, 0.8, 1.0), w * 0.66, around, 0.5, s.id, c, false)
+            lump(mut m, put(w * 0.5, h * 0.28, w * 0.2), w * 0.42, around, 0.5, s.id + 1, light, false)
+            lump(mut m, put(-w * 0.45, h * 0.30, -w * 0.2), w * 0.44, around, 0.5, s.id + 2, c, false)
+        }
+        .Pine => {
+            m.bar(math.Vec3.ZERO, math.Vec3.new(0.0, h * 0.35, 0.0), 0.22, 0.16, 7, bark)
+            let snow = paint(0.86, 0.90, 0.95, 0.7, 0.0, 0.0)
+            for i in 0..4 {
+                let t = i.to_f32() / 4.0
+                let y = h * (0.16 + t * 0.62)
+                let r = w * (1.0 - t * 0.72)
+                let tall = h * 0.34 * (1.0 - t * 0.35)
+                m.lathe(turned(0.0, y, 0.0, 0.0, t * 5.0, 0.0), [math.Vec2.new(r * 0.55, 0.12), math.Vec2.new(r, -0.12), math.Vec2.new(r * 0.55, tall * 0.38), math.Vec2.new(0.02, tall)], std.num.max(around / 2, 7), c)
+                m.lathe(turned(0.0, y + 0.06, 0.0, 0.0, t * 5.0, 0.0), [math.Vec2.new(r * 0.80, tall * 0.14), math.Vec2.new(r * 0.50, tall * 0.42), math.Vec2.new(0.02, tall * 1.02)], std.num.max(around / 2, 7), snow)
+            }
+        }
+        .Trunk => {
+            m.pipe([math.Vec3.ZERO, math.Vec3.new(0.1, h * 0.3, 0.0), math.Vec3.new(-0.1, h * 0.6, 0.15), math.Vec3.new(0.2, h, 0.1)], 0.22, 7, c)
+            m.pipe([math.Vec3.new(0.0, h * 0.45, 0.05), math.Vec3.new(0.7, h * 0.65, 0.2), math.Vec3.new(0.9, h * 0.85, 0.1)], 0.09, 6, c)
+            m.pipe([math.Vec3.new(0.0, h * 0.55, 0.1), math.Vec3.new(-0.6, h * 0.72, -0.2), math.Vec3.new(-0.7, h * 0.9, -0.3)], 0.08, 6, c)
+        }
+        .House => house(mut m, w, h, c)
+        .Tower => tower(mut m, w, h, c, s.id >= 160)
+        .Rock => {
+            lump(mut m, sized(0.0, h * 0.30, 0.0, 1.0, h / s.wide * 1.25, 0.86), w, around + 4, 0.42, s.id, c, true)
+            lump(mut m, put(w * 0.75, h * 0.10, w * 0.3), w * 0.42, around, 0.45, s.id + 1, c, true)
+        }
+        .Arch => {
+            for i in 0..2 {
+                let x: f32 = if i == 0 { -w } else { w }
+                m.block(put(x, h * 0.5 - 0.5, 0.0), math.Vec3.new(0.55, h * 0.5 + 0.5, 0.75), 0.12, 2, c)
+                m.block(put(x, 0.3, 0.0), math.Vec3.new(0.8, 0.5, 1.0), 0.12, 2, light)
+            }
+            m.block(put(0.0, h, 0.0), math.Vec3.new(w + 0.55, 0.75, 0.6), 0.16, 2, c)
+            m.block(put(0.0, h, 0.0), math.Vec3.new(w * 0.8, 0.42, 0.66), 0.05, 1, light)
+        }
+        .Lamp => {
+            m.bar(math.Vec3.ZERO, math.Vec3.new(0.0, h, 0.0), 0.09, 0.05, 8, c)
+            m.bar(math.Vec3.ZERO, math.Vec3.new(0.0, 0.35, 0.0), 0.17, 0.11, 8, c)
+            m.pipe([math.Vec3.new(0.0, h, 0.0), math.Vec3.new(0.0, h + 0.25, 0.35), math.Vec3.new(0.0, h + 0.2, 0.75)], 0.04, 6, c)
+            m.ball(sized(0.0, h + 0.08, 0.75, 1.0, 0.8, 1.0), 0.19, 12, glowing(1.0, 0.78, 0.45, 0.55))
+        }
+        .Post => {
+            m.bar(math.Vec3.new(0.0, -0.5, 0.0), math.Vec3.new(0.0, h, 0.0), std.f32.max(w * 0.5, 0.06), std.f32.max(w * 0.4, 0.05), 9, c)
+            m.bar(math.Vec3.new(0.0, h * 0.82, 0.0), math.Vec3.new(0.0, h * 0.93, 0.0), std.f32.max(w * 0.55, 0.07), std.f32.max(w * 0.5, 0.065), 9, paint(0.9, 0.9, 0.88, 0.5, 0.0, 0.0))
+        }
+        .Boat => {
+            let hull = [math.Vec2.new(0.0, -0.35), math.Vec2.new(0.55, -0.30), math.Vec2.new(0.92, 0.05), math.Vec2.new(1.0, 0.34), math.Vec2.new(0.90, 0.34), math.Vec2.new(0.80, 0.08), math.Vec2.new(0.0, 0.0)]
+            m.lathe(sized(0.0, 0.0, 0.0, w * 0.8, h * 0.8, w * 2.2), hull, 18, c)
+            m.block(put(0.0, h * 0.42, w * 0.4), math.Vec3.new(w * 0.42, h * 0.32, w * 0.6), 0.12, 2, paint(0.85, 0.83, 0.78, 0.4, 0.0, 0.0))
+            m.bar(math.Vec3.new(0.0, 0.0, -w * 0.3), math.Vec3.new(0.0, h * 2.4, -w * 0.3), 0.05, 0.03, 7, bark)
+        }
+        .Crystal => {
+            for i in 0..5 {
+                let a = i.to_f32() * 1.2566371
+                let (sa, ca) = std.f32.sin_cos(a)
+                let tall = h * (if i == 0 { 1.0 } else { 0.42 + 0.1 * i.to_f32() })
+                let r = w * (if i == 0 { 0.45 } else { 0.28 })
+                let t = put(if i == 0 { 0.0 } else { ca * w * 0.5 }, -0.3, if i == 0 { 0.0 } else { sa * w * 0.5 }).mul(math.Transform.from_rotation_z(if i == 0 { 0.05 } else { -ca * 0.35 })).mul(math.Transform.from_rotation_x(if i == 0 { 0.0 } else { sa * 0.35 }))
+                m.lathe(t, [math.Vec2.new(r * 0.8, 0.0), math.Vec2.new(r, tall * 0.7), math.Vec2.new(0.0, tall)], 6, Paint { color: rgba(s.r, s.g, s.b, 1.0), mat: stuff(0.08, 0.0, 0.03, 0.0) })
+            }
+        }
+        .Umbrella => {
+            m.bar(math.Vec3.ZERO, math.Vec3.new(0.0, h, 0.0), 0.04, 0.04, 7, paint(0.8, 0.78, 0.72, 0.5, 0.0, 0.0))
+            for i in 0..8 {
+                let a0 = i.to_f32() / 8.0 * 6.2831855
+                let a1 = (i + 1).to_f32() / 8.0 * 6.2831855
+                let p0 = math.Vec3.new(std.f32.sin(a0) * w, h * 0.78, std.f32.cos(a0) * w)
+                let p1 = math.Vec3.new(std.f32.sin(a1) * w, h * 0.78, std.f32.cos(a1) * w)
+                let top = math.Vec3.new(0.0, h, 0.0)
+                m.quad(p0, p1, top, top, if i % 2 == 0 { c } else { WHITE_TRIM })
+            }
+        }
+        .Crate => m.block(put(0.0, h * 0.5, 0.0), math.Vec3.new(w, h * 0.5, w), 0.06, 1, c)
+    }
+    m
+}
+
+/// Walls with windows and shutters, a plinth, and a tiled roof. The front looks along -Z.
+priv fn house(mut m: MeshData, w: f32, h: f32, c: Paint) {
+    let d = w * 0.8
+    let wall = h * 0.76
+    m.block(put(0.0, wall * 0.5 - 0.3, 0.0), math.Vec3.new(w, wall * 0.5 + 0.3, d), 0.08, 1, c)
+    m.block(put(0.0, 0.2, 0.0), math.Vec3.new(w + 0.08, 0.5, d + 0.08), 0.05, 1, paint(0.45, 0.42, 0.38, 0.9, 0.0, 0.0))
+    let tiles = paint(0.50, 0.15, 0.07, 0.8, 0.0, 0.0)
+    let e: f32 = 0.45
+    let top = h
+    let a = math.Vec3.new(-w - e, wall, -d - e)
+    let b = math.Vec3.new(w + e, wall, -d - e)
+    let f = math.Vec3.new(w + e, wall, d + e)
+    let g = math.Vec3.new(-w - e, wall, d + e)
+    let l = math.Vec3.new(-w * 0.45, top, 0.0)
+    let r = math.Vec3.new(w * 0.45, top, 0.0)
+    m.quad(b, a, l, r, tiles)
+    m.quad(g, f, r, l, tiles)
+    m.quad(f, b, r, r, tiles)
+    m.quad(a, g, l, l, tiles)
+    m.quad(a, b, f, g, paint(0.5, 0.45, 0.38, 0.9, 0.0, 0.0))
+    windows(mut m, w, d, 1.4, wall - 0.9, 2.7, 2.3, false)
+}
+
+/// Flat roof, a band on each floor. `night` lights some windows.
+priv fn tower(mut m: MeshData, w: f32, h: f32, c: Paint, night: bool) {
+    m.block(put(0.0, h * 0.5 - 0.5, 0.0), math.Vec3.new(w, h * 0.5 + 0.5, w), 0.12, 1, c)
+    m.block(put(0.0, h + 0.2, 0.0), math.Vec3.new(w + 0.25, 0.4, w + 0.25), 0.08, 1, paint(0.6, 0.57, 0.52, 0.8, 0.0, 0.0))
+    m.block(put(w * 0.3, h + 1.3, w * 0.2), math.Vec3.new(w * 0.3, 1.0, w * 0.25), 0.08, 1, c)
+    let floor: f32 = if night { std.f32.max(h / 16.0, 3.4) } else { 3.4 }
+    windows(mut m, w, w, 2.0, h - 1.4, floor, if night { std.f32.max(w / 4.0, 2.4) } else { 2.4 }, night)
+}
+
+/// Rows of windows on all four walls.
+priv fn windows(mut m: MeshData, w: f32, d: f32, from: f32, to: f32, floor: f32, gap: f32, night: bool) {
+    let glass = paint(0.05, 0.09, 0.13, 0.08, 0.2, 0.0)
+    let frame = paint(0.82, 0.80, 0.74, 0.6, 0.0, 0.0)
+    let shutter = paint(0.05, 0.20, 0.15, 0.7, 0.0, 0.0)
+    let y = from
+    let row: u32 = 0
+    while y + 1.2 < to {
+        for side in 0..4u32 {
+            let half = if side % 2 == 0 { w } else { d }
+            let deep = if side % 2 == 0 { d } else { w }
+            let n = std.f32.floor((half * 2.0 - 1.0) / gap).to_u32()
+            for i in 0..n {
+                let x = (i.to_f32() + 0.5 - n.to_f32() * 0.5) * gap
+                let t = math.Transform.from_rotation_y(side.to_f32() * 1.5707964).mul(put(x, y + 0.7, deep))
+                let hw = std.f32.min(gap * 0.24, 1.1)
+                let hh = floor * 0.27
+                let on = night && mix_bits(i * 7 + side, row, 5) % 5 < 2
+                let lamp = if mix_bits(i, row, side) % 3 == 0 { glowing(0.45, 0.72, 1.0, 0.16) } else { glowing(1.0, 0.66, 0.30, 0.18) }
+                panel(mut m, t, hw + 0.10, hh + 0.10, 0.03, frame)
+                panel(mut m, t, hw, hh, 0.06, if on { lamp } else { glass })
+                if !night {
+                    panel(mut m, t.mul(put(-hw * 1.62, 0.0, 0.0)), hw * 0.48, hh + 0.06, 0.09, shutter)
+                    panel(mut m, t.mul(put(hw * 1.62, 0.0, 0.0)), hw * 0.48, hh + 0.06, 0.09, shutter)
+                }
+            }
+        }
+        y += floor
+        row += 1
+    }
+}
+
+/// A flat rectangle that looks along its own +Z.
+priv fn panel(mut m: MeshData, t: math.Transform, hw: f32, hh: f32, z: f32, p: Paint) {
+    m.quad(t.transform_point3(math.Vec3.new(-hw, -hh, z)), t.transform_point3(math.Vec3.new(hw, -hh, z)), t.transform_point3(math.Vec3.new(hw, hh, z)), t.transform_point3(math.Vec3.new(-hw, hh, z)), p)
+}

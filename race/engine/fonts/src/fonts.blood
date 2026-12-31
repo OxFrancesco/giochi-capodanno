@@ -1,0 +1,123 @@
+/// Makes the font entries of a pack:
+///
+///     fonts engine/fonts/files web/packs/font.pack              a pack with only the fonts
+///     fonts engine/fonts/files web/packs/common.pack            puts them into a pack that already exists
+namespace fonts
+
+/// The atlas in the pack. Both fonts are in this one texture, so all text is one draw call.
+pub const TEXTURE: u32 = 900
+
+priv struct Entry { kind: u32, id: u32, data: Vec<u8> }
+
+/// One em in texels. The display face is drawn larger, so it gets more.
+priv const TEXT_SIZE: f32 = 38.0
+priv const DISPLAY_SIZE: f32 = 54.0
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, image.Error, ttf.Damaged, engine.BadPack } {
+    let args = std.os.args()
+    if args.len() < 2 {
+        std.sys.Stdio.eprintln("fonts FOLDER_WITH_TTF PACK")
+        return
+    }
+    let text = ttf.Face.read(std.sys.Fs.read("${args[0]}/Inter-SemiBold.ttf")?)?
+    let display = ttf.Face.read(std.sys.Fs.read("${args[0]}/Kanit-ExtraBoldItalic.ttf")?)?
+    let made = make(text, display)?
+    let entries: Vec<Entry> = []
+    if std.sys.Fs.exists(args[1])? {
+        let old = std.sys.Fs.read(args[1])?
+        for e in engine.pack_entries(old)? {
+            let ours = (e.kind == engine.PACK_FONT && (e.id == engine.FONT_TEXT || e.id == engine.FONT_DISPLAY)) || (e.kind == engine.PACK_TEXTURE && e.id == TEXTURE)
+            if !ours { entries.push(Entry { kind: e.kind, id: e.id, data: std.slice.to_vec(old[e.from.to_u64()..(e.from + e.size).to_u64()]) }) }
+        }
+    }
+    for e in move made { entries.push(e) }
+    let out = pack(entries)
+    std.sys.Stdio.write_out("${args[1]}: ${entries.len()} entries, ${out.len()} bytes\n")?
+    std.sys.Fs.write(args[1], out)?
+}
+
+/// The texture and the two font entries.
+priv fn make(text: ttf.Face, display: ttf.Face) -> Vec<Entry> fails { image.Error, ttf.Damaged } {
+    let cells: Vec<atlas.Cell> = []
+    for c in atlas.characters() {
+        if atlas.cell(text, 0, c, TEXT_SIZE)? is .Some(x) { cells.push(x.clone()) }
+        if atlas.cell(display, 1, c, DISPLAY_SIZE)? is .Some(x) { cells.push(x.clone()) }
+    }
+    let high = atlas.arrange(mut cells)
+    let px: Vec<u8> = Vec.filled<u8>(atlas.WIDE * high * 4, 0)
+    for i in 0..atlas.WIDE * high { px[i * 4 + 3] = 255 }
+    for c in cells {
+        for y in 0..c.h {
+            for x in 0..c.w {
+                let at = ((c.y + y) * atlas.WIDE + c.x + x) * 4
+                let v = c.px[y * c.w + x]
+                px[at] = v
+                px[at + 1] = v
+                px[at + 2] = v
+            }
+        }
+    }
+    let png = image.png.encode(image.Image { w: atlas.WIDE.to_u32(), h: high.to_u32(), pixels: px })?
+    let t = std.bytes.Bytes.new()
+    t.push_u32_le(atlas.WIDE.to_u32())
+    t.push_u32_le(high.to_u32())
+    t.push_u32_le(3)
+    t.push_u32_le(1)
+    t.push_bytes(png)
+    [
+        Entry { kind: engine.PACK_TEXTURE, id: TEXTURE, data: std.bytes.Bytes.into_vec(move t) }
+        Entry { kind: engine.PACK_FONT, id: engine.FONT_TEXT, data: font(text, cells, 0, high) }
+        Entry { kind: engine.PACK_FONT, id: engine.FONT_DISPLAY, data: font(display, cells, 1, high) }
+    ]
+}
+
+priv fn font(face: ttf.Face, cells: Vec<atlas.Cell>, which: u64, high: u64) -> Vec<u8> {
+    let em = if which == 0 { TEXT_SIZE } else { DISPLAY_SIZE }
+    let mine: Vec<u64> = []
+    let digit: f32 = 0.0
+    let cap: f32 = 0.7
+    for i in 0..cells.len() {
+        if cells[i].font != which { continue }
+        mine.push(i)
+        if cells[i].code >= '0' && cells[i].code <= '9' { digit = std.f32.max(digit, cells[i].advance) }
+        // The top of the box is rounded up to a whole texel, so half a texel off at most.
+        if cells[i].code == 'H' { cap = -cells[i].y0 - (atlas.PAD + 0.5) / em }
+    }
+    mine.sort_by { a, b => cells[a].code.cmp(cells[b].code) }
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(TEXTURE)
+    b.push_u32_le(((face.up - face.down + face.gap) / face.em).to_bits())
+    b.push_u32_le((mine.len() + 4).to_u32())
+    for m in [(engine.GLYPH_CAP, cap), (engine.GLYPH_DIGIT, digit), (engine.GLYPH_FIELD, atlas.FIELD), (engine.GLYPH_EM, em)] {
+        b.push_u32_le(m.0)
+        for _ in 0..8 { b.push_u32_le(0) }
+        b.push_u32_le(m.1.to_bits())
+    }
+    let (w, h) = (atlas.WIDE.to_f32(), high.to_f32())
+    for i in mine {
+        let c = cells[i]
+        b.push_u32_le(c.code)
+        for x in [c.x.to_f32() / w, c.y.to_f32() / h, (c.x + c.w).to_f32() / w, (c.y + c.h).to_f32() / h, c.x0, c.y0, c.x1, c.y1, c.advance] { b.push_u32_le(x.to_bits()) }
+    }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// A whole pack file from its entries.
+priv fn pack(entries: Vec<Entry>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("TSP1")
+    b.push_u32_le(entries.len().to_u32())
+    let at = (8 + entries.len() * 16 + 15) / 16 * 16
+    for e in entries {
+        b.push_u32_le(e.kind)
+        b.push_u32_le(e.id)
+        b.push_u32_le(at.to_u32())
+        b.push_u32_le(e.data.len().to_u32())
+        at = (at + e.data.len() + 15) / 16 * 16
+    }
+    for e in entries {
+        while b.len() % 16 != 0 { b.push_byte(0) }
+        b.push_bytes(e.data)
+    }
+    std.bytes.Bytes.into_vec(move b)
+}

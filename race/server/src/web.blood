@@ -1,0 +1,134 @@
+/// The HTTP side: files, `/health`, and the way into a WebSocket.
+namespace server
+
+/// Every whole request that is here, one answer at a time.
+fn Server.requests(mut s: Server, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let turn = s.conns[i].turn
+    while s.is_open(i, turn) && s.conns[i].kind is .Http && !s.conns[i].waiting() && s.conns[i].rx.len() > 0 {
+        let limits = http.ConnLimits { max_head: MAX_HEAD, max_headers: 64, max_body: 0 }
+        let step = http.next_head(s.conns[i].rx, mut s.conns[i].scan, limits)
+        match step {
+            .More => return,
+            .Refused { status, .. } => { s.plain(i, status, "", true); return }
+            .Whole { head, end } => {
+                let rx = std.mem.replace<std.bytes.Bytes>(mut s.conns[i].rx, std.bytes.Bytes.new())
+                s.conns[i].scan = 0
+                s.conns[i].since = s.now
+                s.answer(i, rx, head)
+                if !s.is_open(i, turn) { return }
+                rx.consume(end)
+                s.conns[i].rx = rx
+            }
+        }
+    }
+}
+
+fn field(rx: [u8], head: http.RequestHead, name: str) -> str {
+    let at = http.header(rx, head, name) ?? return ""
+    std.bytes.to_str(rx[at.off.to_u64()..at.off.to_u64() + at.len.to_u64()]) ?? ""
+}
+
+/// The address a proxy names, as a number: the last entry of the list, and of IPv6 only the network part.
+fn address_in(list: str) -> u64 {
+    let b: [u8] = list
+    let from: u64 = 0
+    for i in 0..b.len() { if b[i] == ',' { from = i + 1 } }
+    while from < b.len() && b[from] == ' ' { from += 1 }
+    let end = from
+    let colons: u64 = 0
+    while end < b.len() {
+        if b[end] == ':' { colons += 1; if colons == 4 { break } }
+        end += 1
+    }
+    // Never 0, which means an address nobody told us.
+    std.hash.fnv1a(b[from..end]) | 1
+}
+
+fn Server.answer(mut s: Server, i: u64, rx: [u8], head: http.RequestHead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    let who = if s.options.proxy.is_empty() { s.conns[i].address } else { address_in(field(rx, head, s.options.proxy)) }
+    let guest = s.guests.get(who, s.now)
+    let allowed = guest.requests.take(s.now, 1200, 600)
+    guest.seen = s.now
+    s.guests.put(who, guest)
+    if !allowed { s.plain(i, 429, "Too many requests", true); return }
+    if head.content_length > 0 || head.chunked { s.plain(i, 413, "No bodies here", true); return }
+    let gets = head.method is .Get
+    if !gets && !(head.method is .Head) { s.plain(i, 405, "Only GET and HEAD", true); return }
+    let path = http.path_bytes(rx, head)
+    if path == b"/ws" { s.upgrade(i, rx, head, who); return }
+    if path == b"/health" { s.health(i, head); return }
+    let .Some(f) = s.files.find(path) else { s.plain(i, 404, "Not found", !head.keep_alive); return }
+
+    let accepts = field(rx, head, "Accept-Encoding")
+    let packed = s.files.all[f].packed.len() > 0 && accepts.contains("gzip") && !accepts.contains("gzip;q=0")
+    let fresh = field(rx, head, "If-None-Match").contains(s.files.all[f].tag)
+    s.begin(i, if fresh { 304 } else { 200 }, !head.keep_alive)
+    let size = if packed { s.files.all[f].packed.len() } else { s.files.all[f].plain.len() }
+    // A link with `?v=` names one version for ever. Everything else is asked for again, and is mostly a 304.
+    let query = http.query_text(rx, head)
+    let keep = if query.starts_with("v=") { "public, max-age=31536000, immutable" } else { "no-cache" }
+    let tail = if packed { "-gz" } else { "" }
+    s.conns[i].tx.push_str("ETag: \"${s.files.all[f].tag}$tail\"\r\nCache-Control: $keep\r\nVary: Accept-Encoding\r\n")
+    if !fresh {
+        s.conns[i].tx.push_str("Content-Type: ${s.files.all[f].kind}\r\nContent-Length: $size\r\n")
+        if packed { s.conns[i].tx.push_str("Content-Encoding: gzip\r\n") }
+        if gets && size > 0 { s.conns[i].sending = .Some(Sending { file: f, packed, at: 0 }) }
+    }
+    s.conns[i].tx.push_str("\r\n")
+    let _ = s.flush(i)
+}
+
+/// The status line and the headers every answer has.
+fn Server.begin(mut s: Server, i: u64, status: u16, closes: bool) needs { std.sys.Clock } {
+    s.conns[i].tx.push_str(http.status_line(status))
+    s.conns[i].tx.push_bytes(http.date_header(std.sys.Clock.wall()))
+    s.conns[i].tx.push_str("X-Content-Type-Options: nosniff\r\n")
+    if closes {
+        s.conns[i].closing = true
+        s.conns[i].tx.push_str("Connection: close\r\n")
+    }
+}
+
+/// A short answer in plain text.
+fn Server.plain(mut s: Server, i: u64, status: u16, says: str, closes: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    s.begin(i, status, closes)
+    if status == 405 { s.conns[i].tx.push_str("Allow: GET, HEAD\r\n") }
+    s.conns[i].tx.push_str("Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: ${says.len()}\r\n\r\n$says")
+    let _ = s.flush(i)
+}
+
+/// Numbers for a health check and for the load test. Nothing about anybody.
+fn Server.health(mut s: Server, i: u64, head: http.RequestHead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    let m = s.meter
+    let up = std.sys.Clock.now() / 1000 - s.started
+    let out = "{\"ok\":true,\"rooms\":${s.open_rooms()},\"phones\":${s.sockets},\"up_us\":$up,\"ticks\":${m.ticks},\"skipped_ticks\":${m.skipped},\"tick_avg_us\":${m.average},\"tick_worst_us\":${m.worst},\"late_worst_us\":${m.late},\"snapshots\":${m.snapshots},\"held_back\":${m.held},\"snapshot_bytes\":${m.bytes}}\n"
+    s.begin(i, 200, !head.keep_alive)
+    s.conns[i].tx.push_str("Content-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: ${out.len()}\r\n\r\n")
+    if head.method is .Get { s.conns[i].tx.push_str(out) }
+    let _ = s.flush(i)
+}
+
+fn Server.upgrade(mut s: Server, i: u64, rx: [u8], head: http.RequestHead, who: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    let wants = head.upgrade_protocol(rx) ?? ""
+    if !(head.method is .Get) || !wants.eq_ignore_ascii_case("websocket") || field(rx, head, "Sec-WebSocket-Version") != "13" {
+        s.plain(i, 400, "This is a WebSocket", true)
+        return
+    }
+    let guest = s.guests.get(who, s.now)
+    if guest.sockets >= s.guests.per_address { s.plain(i, 429, "Too many connections", true); return }
+    let key = field(rx, head, "Sec-WebSocket-Key")
+    let date = http.date_header(std.sys.Clock.wall())
+    if !http.write_websocket_upgrade(mut s.conns[i].tx, key, "", date) { s.plain(i, 400, "Bad key", true); return }
+    // The first message comes straight after the answer at the earliest, so nothing of the request is left over.
+    guest.sockets += 1
+    if s.conns[i].address == 0 { guest.conns += 1; s.conns[i].address = who }
+    s.guests.put(who, guest)
+    s.sockets += 1
+    s.conns[i].kind = .Socket
+    s.conns[i].messages = Bucket.full(240, s.now)
+    // A small buffer in the kernel, so a phone that stalls gets few old snapshots when it is back.
+    let fd = std.os.from_raw(s.conns[i].fd)
+    let _ = try std.os.set_option(fd, std.os.SOL_SOCKET, std.os.SO_SNDBUF, 16384)
+    let _ = std.os.into_raw(move fd)
+    let _ = s.flush(i)
+}

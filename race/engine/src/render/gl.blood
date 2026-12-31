@@ -1,0 +1,69 @@
+/// WebGL's numbers, only the ones used here.
+namespace engine
+
+priv const GL_ARRAY: u32 = 0x8892
+priv const GL_INDEX: u32 = 0x8893
+priv const GL_UNIFORMS: u32 = 0x8A11
+priv const GL_STATIC: u32 = 0x88E4
+priv const GL_STREAM: u32 = 0x88E0
+priv const GL_DYNAMIC: u32 = 0x88E8
+
+priv const GL_TRIANGLES: u32 = 4
+priv const GL_STRIP: u32 = 5
+
+priv const GL_BYTE_U: u32 = 0x1401
+priv const GL_FLOAT: u32 = 0x1406
+priv const GL_9995: u32 = 0x8C3E
+
+priv const GL_2D: u32 = 0x0DE1
+priv const GL_CUBE: u32 = 0x8513
+priv const GL_CUBE_FACE: u32 = 0x8515
+priv const GL_LAYERS: u32 = 0x8C1A
+
+priv const GL_RED: u32 = 0x1903
+priv const GL_RGB: u32 = 0x1907
+priv const GL_RGBA: u32 = 0x1908
+priv const GL_RGBA8: u32 = 0x8058
+priv const GL_SRGB8: u32 = 0x8C43
+priv const GL_RGBA16F: u32 = 0x881A
+priv const GL_R11F: u32 = 0x8C3A
+priv const GL_RGB9E5: u32 = 0x8C3D
+priv const GL_R32F: u32 = 0x822E
+priv const GL_DEPTH24: u32 = 0x81A6
+priv const GL_DEPTH16: u32 = 0x81A5
+priv const GL_DEPTH32: u32 = 0x8CAC
+
+priv const GL_MAG: u32 = 0x2800
+priv const GL_MIN: u32 = 0x2801
+priv const GL_WRAP_S: u32 = 0x2802
+priv const GL_WRAP_T: u32 = 0x2803
+priv const GL_ANISO: u32 = 0x84FE
+priv const GL_COMPARE_MODE: u32 = 0x884C
+priv const GL_COMPARE_FUNC: u32 = 0x884D
+priv const GL_COMPARE: i32 = 0x884E
+priv const GL_NEAREST: i32 = 0x2600
+priv const GL_LINEAR: i32 = 0x2601
+priv const GL_TRILINEAR: i32 = 0x2703
+priv const GL_NEAREST_MIP_LINEAR: i32 = 0x2701
+priv const GL_REPEAT: i32 = 0x2901
+priv const GL_CLAMP: i32 = 0x812F
+
+priv const GL_FRAMEBUFFER: u32 = 0x8D40
+priv const GL_READ: u32 = 0x8CA8
+priv const GL_WRITE: u32 = 0x8CA9
+priv const GL_COLOR0: u32 = 0x8CE0
+priv const GL_DEPTH_AT: u32 = 0x8D00
+
+priv const GL_BLEND: u32 = 0x0BE2
+priv const GL_CULL: u32 = 0x0B44
+priv const GL_DEPTH: u32 = 0x0B71
+priv const GL_OFFSET: u32 = 0x8037
+priv const GL_LEQUAL: u32 = 0x0203
+priv const GL_LESS: u32 = 0x0201
+priv const GL_EQUAL: u32 = 0x0202
+priv const GL_ONE: u32 = 1
+priv const GL_ONE_LESS_ALPHA: u32 = 0x0303
+priv const GL_FRONT: u32 = 0x0404
+priv const GL_BACK: u32 = 0x0405
+priv const GL_CLEAR_COLOR: u32 = 0x4000
+priv const GL_CLEAR_DEPTH: u32 = 0x0100

@@ -1,0 +1,77 @@
+/// The room around the sounds, and an echo in time with the music.
+namespace engine.sound
+
+const LINES: u64 = 8
+/// Room for 4096 frames per line.
+const LINE_SIZE: u64 = 4096
+const LENGTHS: [u64; 8] = [1123, 1327, 1559, 1801, 2069, 2341, 2659, 3067]
+
+/// Eight delay lines that feed each other. Bright rooms and long tails cost the same.
+pub struct Room { buf: Vec<f32>, at: u64, damp: [f32; 8], keep: f32, dull: f32, long: [u64; 8] }
+
+pub fn Room.new(rate: f32) -> Room {
+    let long: [u64; 8] = LENGTHS
+    for i in 0..LINES { long[i] = std.num.min((LENGTHS[i].to_f32() * std.f32.min(rate / 48000.0, 1.3)).to_u64(), LINE_SIZE - 1) }
+    Room { buf: Vec.filled<f32>(LINES * LINE_SIZE, 0.0), at: 0, damp: [0.0; 8], keep: 0.8, dull: 0.35, long }
+}
+
+pub fn Room.clear(mut r: Room) {
+    for x in mut r.buf { x = 0.0 }
+    r.damp = [0.0; 8]
+}
+
+/// Reads what the desk sent to the room and adds the room to the desk.
+pub fn Room.run(mut r: Room, mut d: Desk) {
+    let mask = LINE_SIZE - 1
+    for i in 0..BLOCK {
+        let xs: [f32; 8] = [0.0; 8]
+        let sum: f32 = 0.0
+        for n in 0..LINES {
+            let x = r.buf[n * LINE_SIZE + ((r.at + LINE_SIZE - r.long[n]) & mask)]
+            let y = r.damp[n] + (x - r.damp[n]) * (1.0 - r.dull) + 1.0e-18
+            r.damp[n] = y
+            xs[n] = y
+            sum += y
+        }
+        let back = sum * 0.25
+        for n in 0..LINES {
+            let new = if n % 2 == 0 { d.room_left[i] } else { d.room_right[i] }
+            r.buf[n * LINE_SIZE + r.at] = (xs[n] - back) * r.keep + (if n % 4 < 2 { new } else { -new })
+        }
+        d.left[i] += (xs[0] + xs[2] - xs[4] + xs[6]) * 0.35
+        d.right[i] += (xs[1] + xs[3] - xs[5] + xs[7]) * 0.35
+        r.at = (r.at + 1) & mask
+    }
+}
+
+/// Two repeats that jump from side to side.
+pub struct Echo { buf: Vec<f32>, at: u64, long: f32, pub want: f32, dull_l: f32, dull_r: f32 }
+
+const ECHO_SIZE: u64 = 65536
+
+pub fn Echo.new() -> Echo { Echo { buf: Vec.filled<f32>(ECHO_SIZE * 2, 0.0), at: 0, long: 12000.0, want: 12000.0, dull_l: 0.0, dull_r: 0.0 } }
+
+pub fn Echo.clear(mut e: Echo) { for x in mut e.buf { x = 0.0 } }
+
+pub fn Echo.run(mut e: Echo, mut d: Desk) {
+    let mask = ECHO_SIZE - 1
+    let want = std.f32.clamp(e.want, 64.0, 60000.0)
+    for i in 0..BLOCK {
+        e.long += (want - e.long) * 0.0002
+        let whole = e.long.to_u64()
+        let part = e.long - whole.to_f32()
+        let p0 = (e.at + ECHO_SIZE - whole) & mask
+        let p1 = (p0 + ECHO_SIZE - 1) & mask
+        let l = e.buf[p0] + (e.buf[p1] - e.buf[p0]) * part
+        let r = e.buf[ECHO_SIZE + p0] + (e.buf[ECHO_SIZE + p1] - e.buf[ECHO_SIZE + p0]) * part
+        e.dull_l += (l - e.dull_l) * 0.45 + 1.0e-18
+        e.dull_r += (r - e.dull_r) * 0.45 + 1.0e-18
+        e.buf[e.at] = d.echo[i] + e.dull_r * 0.42
+        e.buf[ECHO_SIZE + e.at] = e.dull_l
+        d.left[i] += l
+        d.right[i] += r
+        d.room_left[i] += l * 0.12
+        d.room_right[i] += r * 0.12
+        e.at = (e.at + 1) & mask
+    }
+}

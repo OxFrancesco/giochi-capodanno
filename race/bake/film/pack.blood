@@ -1,0 +1,175 @@
+/// The TSP1 packs. Every bake step leaves its entries as files in one folder, `<kind>-<id>.part`; `write_pack` puts a folder into one
+/// pack, reads it back and prints what is in it. So a step can run again alone.
+namespace bloodshot.race
+
+pub const NONE: u32 = 0xffff_ffffu32
+/// Materials 10 to 15 in every pack, by `Finish`. Look is bits 8 to 15 of the flags: 1 two-sided, 2 blended, 8 no shadow.
+fn Finish.material(f: Finish) -> u32 { match f { .Plain => 10, .Glass => 11, .Leaves => 12, .Box => 13, .Boost => 14, .Sheet => 15 } }
+
+fn put(mut b: std.bytes.Bytes, x: f32) { b.push_u32_le(x.to_bits()) }
+@overflow(wrap)
+fn mark(d: [u8]) -> u64 { let h: u64 = 0xcbf29ce484222325; for b in d { h = (h ^ b.to_u64()) * 0x100000001b3 }; h ^ (h >> 29) }
+fn snap(x: f32, k: f32) -> f32 { std.f32.round(x * k) / k + 0.0 }
+fn byte01(x: f32) -> u32 { (unit01(x) * 255.0 + 0.5).to_u32() }
+
+fn put_material(mut b: std.bytes.Bytes, color: bloodshot.V3, alpha: f32, rough: f32, shiny: f32, glow: f32, flags: u32) {
+    b.push_u32_le(NONE); b.push_u32_le(NONE); b.push_u32_le(NONE)
+    put(mut b, color.x); put(mut b, color.y); put(mut b, color.z); put(mut b, alpha)
+    put(mut b, rough); put(mut b, shiny); put(mut b, glow); b.push_u32_le(flags)
+}
+
+pub fn save(dir: str, kind: u32, id: u32, move data: std.bytes.Bytes) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let path = "$dir/$kind-$id.part"
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move data))? } catch { _ => fail bloodshot.err(bloodshot.ErrorKind.Io, "cannot write $path") }
+}
+pub fn load_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { bloodshot.Error } {
+    try { std.sys.Fs.read(path)? } catch { _ => fail bloodshot.err(bloodshot.ErrorKind.Io, "missing $path") }
+}
+
+pub fn save_materials(dir: str) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let white = v(1.0, 1.0, 1.0)
+    let table: [(u32, f32, f32, u32); 6] = [(10, 1.0, 0.6, 0), (11, 0.28, 0.06, 2 | 8 | (4 << 8)), (12, 1.0, 0.75, 1 | (5 << 8)), (13, 1.0, 0.2, 2 | 8 | (3 << 8)), (14, 1.0, 0.5, 8 | (2 << 8)), (15, 1.0, 0.7, 1)]
+    for t in table { let b = std.bytes.Bytes.new(); put_material(mut b, white, t.1, t.2, 0.0, 0.0, t.3); save(dir, 3, t.0, move b)? }
+}
+/// The number a picture has to be multiplied by, as the material with the picture's id.
+pub fn save_scale(dir: str, id: u32, k: bloodshot.V3) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(id); b.push_u32_le(NONE); b.push_u32_le(NONE)
+    put(mut b, k.x); put(mut b, k.y); put(mut b, k.z); put(mut b, 1.0); put(mut b, 1.0); put(mut b, 0.0); put(mut b, 0.0); b.push_u32_le(0)
+    save(dir, 3, id, move b)?
+}
+/// `format` is 0 sRGB, 1 linear, 2 RGB9E5, 3 a file the browser decodes.
+pub fn save_texture(dir: str, id: u32, wide: u32, tall: u32, format: u32, data: [u8]) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let b = std.bytes.Bytes.with_capacity(data.len + 16)
+    b.push_u32_le(wide); b.push_u32_le(tall); b.push_u32_le(format); b.push_u32_le(1); b.push_bytes(data)
+    save(dir, 2, id, move b)?
+}
+pub fn save_model(dir: str, m: Model) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let made = std.bytes.Bytes.new()
+    made.push_u32_le(m.finish.len().to_u32())
+    for part in 0..m.finish.len() {
+        let verts = std.bytes.Bytes.new(); let index = std.bytes.Bytes.new(); let count: u32 = 0; let corners: u32 = 0
+        for s in m.solids {
+            if s.part.to_u64() != part { continue }
+            // only the vertices that a triangle still uses, each once. The pictures of a face are the only thing that needs uv.
+            let place: Vec<u32> = Vec.filled<u32>(s.mesh.positions.len(), NONE)
+            let same: Map<u64, u32> = Map.new<u64, u32>()
+            let faced = m.finish[part] == .Box || m.finish[part] == .Boost
+            for i in s.mesh.indices {
+                let k = i.to_u64()
+                if place[k] == NONE {
+                    let p = s.mesh.positions[k]; let n = s.mesh.normals[k]; let t = s.mesh.uvs[k]; let c = s.coat[k]
+                    let one = std.bytes.Bytes.new()
+                    // a quarter of a millimetre and a third of a degree: the zeros behind that make the file small when it is sent
+                    put(mut one, snap(p.x, 4096.0)); put(mut one, snap(p.y, 4096.0)); put(mut one, snap(p.z, 4096.0))
+                    put(mut one, snap(n.x, 128.0)); put(mut one, snap(n.y, 128.0)); put(mut one, snap(n.z, 128.0))
+                    put(mut one, if faced { t.u } else { 0.0 }); put(mut one, if faced { t.v } else { 0.0 })
+                    one.push_u32_le(byte01(c.color.x) | (byte01(c.color.y) << 8) | (byte01(c.color.z) << 16) | (byte01(s.open[k]) << 24))
+                    one.push_u32_le(byte01(most(c.rough, 0.004)) | (byte01(c.metal) << 8) | (byte01(c.glow) << 16) | (byte01(c.tint) << 24))
+                    let key = mark(one.view_of())
+                    if same.lookup(key) is .Some(i) { place[k] = i } else { verts.push_bytes(one.view_of()); same.insert(key, count); place[k] = count; count += 1 }
+                }
+                index.push_u32_le(place[k]); corners += 1
+            }
+        }
+        let id = m.id * 16 + part.to_u32()
+        let b = std.bytes.Bytes.new()
+        b.push_u32_le(count); b.push_u32_le(corners); b.push_bytes(verts.view_of()); b.push_bytes(index.view_of())
+        save(dir, 1, id, move b)?
+        made.push_u32_le(id); made.push_u32_le(m.finish[part].material())
+    }
+    save(dir, 4, m.id, move made)?
+}
+
+fn u32_at(d: [u8], i: u64) -> u32 { d[i].to_u32() | (d[i + 1].to_u32() << 8) | (d[i + 2].to_u32() << 16) | (d[i + 3].to_u32() << 24) }
+fn two_numbers(name: str) -> Option<(u32, u32)> {
+    if !name.ends_with(".part") { return .None }
+    let bits = name.replace(".part", "").split("-")
+    if bits.len() != 2 { return .None }
+    let a = try { std.num.parse_u64(bits[0])? } catch { _ => return .None }
+    let b = try { std.num.parse_u64(bits[1])? } catch { _ => return .None }
+    .Some((a.to_u32(), b.to_u32()))
+}
+
+/// Fonts come from another tool, which adds them to the finished pack. This takes them out of the last pack, so a new bake keeps them.
+pub fn keep_fonts(old: str, dir: str) needs { std.sys.Fs } fails { bloodshot.Error } {
+    if !(std.sys.Fs.exists(old) ?? false) { return }
+    let d = load_file(old)?
+    let _ = check_pack(d.view_of())?
+    for i in 0..u32_at(d, 4).to_u64() {
+        let o = 8 + i * 16
+        if u32_at(d, o) != 5 { continue }
+        let picture = u32_at(d, u32_at(d, o + 8).to_u64())
+        for j in 0..u32_at(d, 4).to_u64() {
+            let q = 8 + j * 16; let kind = u32_at(d, q); let id = u32_at(d, q + 4)
+            if (kind == 5 && j == i) || (kind == 2 && id == picture) {
+                let b = std.bytes.Bytes.new(); let from = u32_at(d, q + 8).to_u64(); b.push_bytes(d[from..from + u32_at(d, q + 12).to_u64()]); save(dir, kind, id, move b)?
+            }
+        }
+    }
+}
+
+/// Puts the folder into one file, in one move, after reading it back.
+pub fn write_pack(dir: str, out: str, limit: u64) needs { std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error, std.sys.IoError } {
+    let names: Vec<(u32, u32)> = []
+    for e in std.sys.Fs.list(dir)? { if two_numbers(e.name) is .Some(n) { names.push(n) } }
+    names.sort_by { a, b => if a.0 < b.0 || (a.0 == b.0 && a.1 < b.1) { .Less } else if a.0 == b.0 && a.1 == b.1 { .Equal } else { .Greater } }
+    let head = std.bytes.Bytes.new(); let body = std.bytes.Bytes.new()
+    head.push_str("TSP1"); head.push_u32_le(names.len().to_u32())
+    let start = (8 + names.len() * 16 + 15) / 16 * 16
+    let sizes: [u64; 6] = [0u64; 6]
+    for n in names {
+        let d = load_file("$dir/${n.0}-${n.1}.part")?
+        while (start + body.len()) % 16 != 0 { body.push_byte(0) }
+        head.push_u32_le(n.0); head.push_u32_le(n.1); head.push_u32_le((start + body.len()).to_u32()); head.push_u32_le(d.len().to_u32())
+        body.push_bytes(d.view_of()); sizes[n.0.to_u64()] += d.len()
+    }
+    while head.len() < start { head.push_byte(0) }
+    head.push_bytes(body.view_of())
+    let all = std.bytes.Bytes.into_vec(move head)
+    let size = all.len(); let sent = std.compress.gzip.compress(all).len()
+    std.sys.Fs.write("$out.new", all)?
+    let tris = check_pack(load_file("$out.new")?.view_of())?
+    std.sys.Fs.rename("$out.new", out)?
+    std.sys.Stdio.eprintln("$out: ${size / 1024} KB, ${sent / 1024} KB as the server sends it, ${names.len()} entries. meshes ${sizes[1] / 1024} KB ($tris triangles), pictures ${sizes[2] / 1024} KB, the rest ${(sizes[3] + sizes[4] + sizes[5]) / 1024} KB")
+    if sent > limit { std.sys.Stdio.eprintln("  over the limit of ${limit / 1024} KB") }
+}
+
+fn bad(why: str) fails { bloodshot.Error } { fail bloodshot.err(bloodshot.ErrorKind.Verify, "pack: $why") }
+/// Fails on anything the engine could trip over. Returns the number of triangles.
+pub fn check_pack(d: [u8]) -> u64 fails { bloodshot.Error } {
+    if d.len < 8 || d[0] != 'T' || d[1] != 'S' || d[2] != 'P' || d[3] != '1' { bad("not a TSP1 file")? }
+    let tris: u64 = 0
+    let ids: Set<u64> = Set.new<u64>()
+    let n = u32_at(d, 4).to_u64()
+    for i in 0..n { let o = 8 + i * 16; let _ = ids.insert((u32_at(d, o).to_u64() << 32) | u32_at(d, o + 4).to_u64()) }
+    if ids.len() != n { bad("two entries with one id")? }
+    for i in 0..n {
+        let o = 8 + i * 16; let kind = u32_at(d, o); let id = u32_at(d, o + 4); let from = u32_at(d, o + 8).to_u64(); let long = u32_at(d, o + 12).to_u64()
+        if from % 16 != 0 || from + long > d.len { bad("entry $kind-$id lies outside the file")? }
+        match kind {
+            1 => {
+                let verts = u32_at(d, from).to_u64(); let corners = u32_at(d, from + 4).to_u64()
+                if long != 8 + verts * 40 + corners * 4 || corners % 3 != 0 { bad("mesh $id has the wrong size")? }
+                for k in 0..corners { if u32_at(d, from + 8 + verts * 40 + k * 4).to_u64() >= verts { bad("mesh $id points past its end")? } }
+                for k in 0..verts { for j in 0..8u64 { if !std.f32.is_finite(std.f32.from_bits(u32_at(d, from + 8 + k * 40 + j * 4))) { bad("mesh $id has a number that isn't finite")? } } }
+                tris += corners / 3
+            }
+            2 => {
+                let w = u32_at(d, from).to_u64(); let h = u32_at(d, from + 4).to_u64(); let f = u32_at(d, from + 8)
+                if f > 3 || (f < 3 && long != 16 + w * h * 4) { bad("picture $id has the wrong size")? }
+            }
+            3 => if long != 44 { bad("material $id has the wrong size")? }
+            4 => {
+                let parts = u32_at(d, from).to_u64()
+                if long != 4 + parts * 8 { bad("model $id has the wrong size")? }
+                for k in 0..parts {
+                    if !ids.contains((1u64 << 32) | u32_at(d, from + 4 + k * 8).to_u64()) || !ids.contains((3u64 << 32) | u32_at(d, from + 8 + k * 8).to_u64()) { bad("model $id misses a part")? }
+                }
+            }
+            5 => {}
+            _ => bad("kind $kind is unknown")?
+        }
+    }
+    tris
+}

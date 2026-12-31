@@ -1,0 +1,75 @@
+/// Room codes, tokens and names.
+namespace server
+
+/// No vowels, so no words, and no letters that look or sound like another one.
+const LETTERS: str = "BCDFGHJKMNPRSTVWXZ"
+/// What people still read into four consonants, in English, Italian and German.
+const RUDE: [str; 24] = [
+    "FCK", "FKK", "CNT", "KNT", "DCK", "DKK", "SHT", "TWT", "KKK", "FGT", "NGR", "NGG",
+    "BTC", "PRN", "CZZ", "STR", "PTT", "MRD", "CCK", "PSS", "SS", "HH", "NZ", "XXX",
+]
+
+/// The code that four random bytes give, or nothing if people would laugh at it.
+pub fn code_of(four: [u8]) -> Option<str> {
+    let out = std.bytes.Bytes.with_capacity(4)
+    for b in four { out.push_byte(LETTERS.byte(b.to_u64() % LETTERS.len())) }
+    let code = out.to_str() ?? return .None
+    for word in RUDE { if code.contains(word) { return .None } }
+    .Some(code)
+}
+
+pub fn is_letter(b: u8) -> bool { (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') }
+
+/// What somebody typed as a room code, in capitals. Empty if it cannot be one.
+pub fn read_code(typed: str) -> str {
+    let b: [u8] = typed
+    if b.len() != 4 { return "" }
+    let out = std.bytes.Bytes.with_capacity(4)
+    for c in b {
+        if !is_letter(c) { return "" }
+        out.push_byte(if c >= 'a' { c - 32 } else { c })
+    }
+    out.to_str() ?? ""
+}
+
+pub fn hex(b: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(b.len() * 2)
+    for x in b { out.push_hex(x.to_u64(), 2, std.enc.Case.Lower) }
+    out.to_str() ?? ""
+}
+
+/// Letters nobody can see, and the ones that turn the rest of the line around.
+fn unseen(c: u32) -> bool {
+    c < 32 || (c >= 127 && c < 160) || c == 0xAD || c == 0x200B || c == 0x200E || c == 0x200F
+        || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF || (c >= 0xFFF0 && c <= 0xFFFD)
+}
+
+/// A name as everybody sees it: trimmed, 16 characters at most, no control characters.
+pub fn clean_name(typed: str, place: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(64)
+    let n: u64 = 0
+    let gap: bool = false
+    for c in typed.chars() {
+        if n >= 16 { break }
+        if c == 32 || c == 0xA0 || c == 9 || c == 0x3000 { gap = n > 0; continue }
+        if unseen(c) { continue }
+        if gap {
+            gap = false
+            if n >= 15 { break }
+            out.push_byte(' ')
+            n += 1
+        }
+        let _ = out.push_scalar(c)
+        n += 1
+    }
+    // The cut may have gone through an emoji that is made of several: no glue at the end.
+    while out.view_of().ends_with(b"\xE2\x80\x8D") { out.truncate(out.len() - 3) }
+    let name = out.to_str() ?? ""
+    if name.is_empty() { "Racer ${place + 1}" } else { name }
+}
+
+const BOTS: [str; 12] = [
+    "Brio", "Scintilla", "Tappo", "Zenzero", "Limoncella", "Fulmine", "Nocciola", "Mirto", "Pepita", "Ribes", "Cannella", "Bollicina",
+]
+
+pub fn bot_name(i: u64) -> str { BOTS[i % 12].clone() }

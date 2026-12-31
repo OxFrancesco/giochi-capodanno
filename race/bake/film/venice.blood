@@ -1,0 +1,218 @@
+/// Lagoon: a city on the water, its beach and its boats. Walls of houses take a tint, so one model gives many colours.
+namespace bloodshot.race
+
+const TILE: u32 = 0xc4613a
+const TRIM: u32 = 0xf6ead4
+const PANE: u32 = 0x23303c
+fn plaster() -> Stuff { Stuff { color: hue(0xf7e3c4), rough: 0.85, tint: 1.0 } }
+
+fn window(mut m: Model, p: bloodshot.Transform3D, w: f32, h: f32, point: f32, shutters: u32) {
+    m.add_at(sheet_of(arch(w * 1.36, h * 1.16, point).view_of(), 0.05), p.compose(at(0.0, -h * 0.06, 0.0)), matt(TRIM))
+    m.add_at(sheet_of(arch(w, h, point).view_of(), 0.08), p, Stuff { color: hue(PANE), rough: 0.15 })
+    if shutters != 0 { for s in [-1.0f32, 1.0] { m.add_at(sheet_of(oblong(w * 0.52, h * 0.86).view_of(), 0.12), p.compose(at(s * w * 0.95, 0.0, 0.0)), matt(shutters)) } }
+}
+/// A chimney like a cone on its head.
+fn chimney(mut m: Model, p: bloodshot.V3, k: f32) {
+    m.add_at(walls(0.62 * k, 0.62 * k, 0.0, 1.5 * k, 1, 0.0), bloodshot.Transform3D.at(p), plaster())
+    m.add_at(turned([(0.40 * k, 1.5 * k), (0.78 * k, 2.25 * k), (0.70 * k, 2.32 * k), (0.0, 2.36 * k)], 8, 30.0), bloodshot.Transform3D.at(p), matt(0xb4573a))
+}
+fn house(mut m: Model, w: f32, d: f32, floors: u64, tall: f32, per: (u64, u64), point: f32, shutters: u32) {
+    let h = floors.to_f32() * tall + 0.4
+    m.add(walls(w, d, -1.0, h, floors + 1, 0.0), plaster())
+    m.repaint { p, _n, s => if p.y < 0.6 { Stuff { color: hue(0xb79a80), ..s } } else { s } }
+    m.add(block(v(-w * 0.5 - 0.12, tall + 0.05, -d * 0.5 - 0.12), v(w * 0.5 + 0.12, tall + 0.28, d * 0.5 + 0.12)), matt(TRIM))
+    m.add(block(v(-w * 0.5 - 0.35, h - 0.30, -d * 0.5 - 0.35), v(w * 0.5 + 0.35, h + 0.02, d * 0.5 + 0.35)), matt(TRIM))
+    m.add(hip(w + 1.0, d + 1.0, h, least(w, d) * 0.27, 4), Stuff { rough: 0.8, ..matt(TILE) })
+    m.repaint { p, n, s => s.shade(0.84 + 0.30 * dice((p.x * 3.0 + 99.0).abs().to_u64() + (p.z * 5.0 + 99.0).abs().to_u64() * 7)) }
+    for k in 0..4u64 {
+        let n = if k % 2 == 0 { per.0 } else { per.1 }; let long = if k % 2 == 0 { w } else { d }
+        for f in 1..floors { for i in 0..n { let x = ((i.to_f32() + 0.5) / n.to_f32() - 0.5) * long * 0.92; window(mut m, side(k, w, d, x, f.to_f32() * tall + 0.95), 0.92, tall * 0.60, point, shutters) } }
+    }
+}
+
+fn tall_house(mut m: Model) {
+    house(mut m, 8.2, 8.0, 4, 2.9, (3, 2), 1.0, 0x3f7a5c)
+    // the door on the street, and a balcony with flowers
+    m.add_at(sheet_of(arch(1.75, 2.75, 0.0).view_of(), 0.06), side(0, 8.2, 8.0, -1.9, 0.0), matt(TRIM)); m.add_at(sheet_of(arch(1.35, 2.5, 0.0).view_of(), 0.10), side(0, 8.2, 8.0, -1.9, 0.0), satin(0x5b2f1c))
+    m.add_at(sheet_of(arch(2.4, 2.1, 0.0).view_of(), 0.06), side(0, 8.2, 8.0, 1.6, 0.35), Stuff { color: hue(0xffc98a), rough: 0.3, glow: 0.05 })
+    m.add(block(v(-1.7, 6.35, -4.95), v(1.7, 6.52, -4.0)), matt(TRIM))
+    for i in 0..7u64 { let x = -1.6 + i.to_f32() * 0.533; m.add(block(v(x - 0.05, 6.5, -4.92), v(x + 0.05, 7.25, -4.82)), matt(TRIM)) }
+    m.add(block(v(-1.7, 7.25, -4.98), v(1.7, 7.36, -4.76)), matt(TRIM))
+    for i in 0..5u64 { m.add(orb(v(-1.35 + i.to_f32() * 0.68, 7.42, -4.95), v(0.34, 0.24, 0.24), 6, 4), matt(if i % 2 == 0 { 0xd93f5c } else { 0x4d8f3a })) }
+    chimney(mut m, v(2.2, 12.3, 1.6), 1.0)
+}
+fn wide_house(mut m: Model) {
+    house(mut m, 13.2, 9.0, 3, 3.0, (5, 3), 1.0, 0)
+    for i in 0..4u64 { let p = side(0, 13.2, 9.0, (i.to_f32() - 1.5) * 3.05, 0.0); m.add_at(sheet_of(arch(2.75, 2.85, 0.0).view_of(), 0.05), p, matt(TRIM)); m.add_at(sheet_of(arch(2.25, 2.55, 0.0).view_of(), 0.09), p, Stuff { color: hue(if i == 1 { 0xffc27a } else { 0x2b2320 }), rough: 0.5, glow: if i == 1 { 0.05 } else { 0.0 } }) }
+    // striped awning
+    for i in 0..8u64 { let x = -6.1 + i.to_f32() * 0.72; let a = bloodshot.Mesh3D {}; face(mut a, v(x + 0.72, 2.45, -6.0), v(x, 2.45, -6.0), v(x, 3.0, -4.52), v(x + 0.72, 3.0, -4.52)); face(mut a, v(x, 2.44, -6.0), v(x + 0.72, 2.44, -6.0), v(x + 0.72, 2.99, -4.52), v(x, 2.99, -4.52)); m.add(move a, matt(if i % 2 == 0 { 0xd8483a } else { 0xfff4e0 })) }
+    chimney(mut m, v(-4.2, 9.5, 1.4), 1.0); chimney(mut m, v(3.8, 9.5, -1.4), 0.9)
+}
+fn small_house(mut m: Model) {
+    house(mut m, 6.2, 6.2, 2, 2.6, (2, 2), 0.0, 0xf4f1e6)
+    m.add_at(sheet_of(oblong(1.5, 2.45).view_of(), 0.06), side(0, 6.2, 6.2, 1.5, 0.0), matt(TRIM)); m.add_at(sheet_of(oblong(1.1, 2.2).view_of(), 0.10), side(0, 6.2, 6.2, 1.5, 0.0), satin(0x2f6f9f))
+    window(mut m, side(0, 6.2, 6.2, -1.4, 0.8), 1.0, 1.3, 0.0, 0xf4f1e6)
+    m.add(block(v(0.55, 0.62, -3.42), v(2.25, 0.86, -3.12)), matt(0x8a5a34)); for i in 0..3u64 { m.add(orb(v(0.9 + i.to_f32() * 0.5, 0.98, -3.3), v(0.28, 0.24, 0.22), 6, 4), matt(if i == 1 { 0xf2b632 } else { 0xe0446a })) }
+    chimney(mut m, v(1.6, 5.6, 1.2), 1.0)
+}
+fn palace(mut m: Model) {
+    let marble = Stuff { rough: 0.5, ..matt(0xfaf1e4) }
+    m.add(walls(23.0, 13.0, -1.0, 15.4, 5, 0.0), Stuff { ..plaster() })
+    m.add_at(crate(v(23.4, 15.4, 0.5), 0.0, 0, bloodshot.Transform3D {}), at(0.0, 7.7, -6.5), marble)
+    for y in [4.9f32, 10.0, 15.2] { m.add(block(v(-12.1, y, -7.1), v(12.1, y + 0.42, 6.9)), marble) }
+    // two rows of arches on columns
+    for row in 0..2u64 { let n: u64 = if row == 0 { 7 } else { 11 }; let w = 21.6 / n.to_f32(); let y = if row == 0 { 0.0 } else { 5.6 }; let h: f32 = if row == 0 { 4.6 } else { 4.0 }
+        for i in 0..n { let x = (i.to_f32() - (n - 1).to_f32() * 0.5) * w; m.add_at(sheet_of(arch(w * 0.80, h, if row == 0 { 0.0 } else { 1.0 }).view_of(), 0.30), side(0, 23.4, 13.0, x, y), Stuff { color: hue(if row == 0 { 0x3a2c28 } else { 0x2a3644 }), rough: 0.3 })
+            m.add(bar(v(x + w * 0.5, y, -7.05), v(x + w * 0.5, y + h - w * 0.42, -7.05), 0.17, 0.15, 6), marble) }
+        m.add(bar(v(-10.8, y, -7.05), v(-10.8, y + h - w * 0.42, -7.05), 0.17, 0.15, 6), marble) }
+    for i in 0..7u64 { let p = side(0, 23.4, 13.0, (i.to_f32() - 3.0) * 3.1, 11.2); m.add_at(sheet_of(arch(1.8, 3.2, 1.0).view_of(), 0.28), p, matt(0xd98a72)); m.add_at(sheet_of(arch(1.2, 2.7, 1.0).view_of(), 0.33), p, Stuff { color: hue(PANE), rough: 0.15 }) }
+    for k in 1..4u64 { let long: f32 = if k == 2 { 23.0 } else { 13.0 }; let n: u64 = if k == 2 { 6 } else { 3 }; for f in 0..3u64 { for i in 0..n { window(mut m, side(k, 23.0, 13.0, ((i.to_f32() + 0.5) / n.to_f32() - 0.5) * long * 0.94, 1.2 + f.to_f32() * 5.1), 1.3, 2.5, 1.0, 0) } } }
+    m.add(hip(23.6, 13.4, 15.6, 2.4, 4), Stuff { rough: 0.8, ..matt(TILE) })
+    // crown of points along the front
+    for i in 0..15u64 { let x = (i.to_f32() - 7.0) * 1.62; m.add(bar(v(x, 15.6, -6.6), v(x, 17.3, -6.6), 0.36, 0.0, 4), marble) }
+}
+fn bell_tower(mut m: Model) {
+    let brick = Stuff { rough: 0.85, ..matt(0xb4573c) }; let white = matt(0xf8f0e2)
+    m.add(walls(8.0, 8.0, -1.0, 34.0, 10, 0.03), brick)
+    for k in 0..4u64 { for x in [-3.3f32, -1.1, 1.1, 3.3] { m.add_at(crate(v(0.62, 32.5, 0.30), 0.0, 0, bloodshot.Transform3D {}), side(k, 7.86, 7.86, x, 16.6), brick.shade(1.18)) }
+        for i in 0..5u64 { m.add_at(sheet_of(oblong(0.42, 1.3).view_of(), 0.10), side(k, 7.9, 7.9, 0.0, 4.0 + i.to_f32() * 6.0), matt(0x2a1c18)) } }
+    m.add(block(v(-4.5, 33.4, -4.5), v(4.5, 34.5, 4.5)), white)
+    // the bells hang behind arches
+    m.add(walls(7.0, 7.0, 34.5, 39.6, 1, 0.0), white)
+    for k in 0..4u64 { for x in [-2.35f32, -0.78, 0.78, 2.35] { m.add_at(sheet_of(arch(1.12, 4.0, 0.0).view_of(), 0.08), side(k, 7.0, 7.0, x, 34.8), matt(0x2c2426)) } }
+    m.add(block(v(-4.3, 39.5, -4.3), v(4.3, 40.6, 4.3)), white)
+    m.add(walls(6.4, 6.4, 40.6, 43.4, 1, 0.0), brick); for k in 0..4u64 { m.add_at(sheet_of(oblong(2.4, 1.7).view_of(), 0.10), side(k, 6.4, 6.4, 0.0, 41.2), Stuff { color: hue(0xe5bf63), rough: 0.4, metal: 0.5 }) }
+    m.add(block(v(-3.5, 43.3, -3.5), v(3.5, 43.9, 3.5)), white)
+    m.add(hip(6.6, 6.6, 43.9, 7.2, 5), Stuff { rough: 0.45, ..matt(0x5fa588) })
+    m.add(bar(v(0.0, 50.8, 0.0), v(0.0, 52.6, 0.0), 0.10, 0.03, 6), metal(GOLD, 0.25)); m.add(orb(v(0.0, 51.3, 0.0), v(0.36, 0.36, 0.36), 8, 6), metal(GOLD, 0.25))
+}
+fn church(mut m: Model) {
+    let white = Stuff { rough: 0.6, ..matt(0xfaf3e8) }; let lead = Stuff { rough: 0.42, ..matt(0x8fa3b0) }
+    // eight sides around the big dome
+    m.add(hard(turned([(14.0, -1.0), (14.0, 4.0), (14.0, 9.6), (14.6, 9.7), (14.6, 10.5), (9.2, 10.6)], 8, 20.0)), white)
+    m.add(turned([(9.4, 10.4), (9.4, 13.0), (9.4, 16.2), (10.0, 16.3), (10.0, 17.0), (9.0, 17.1)], 16, 20.0), white)
+    m.add(turned([(9.2, 17.0), (9.1, 19.2), (8.2, 22.2), (6.4, 24.9), (4.0, 26.9), (1.7, 27.8), (1.5, 27.9)], 24, 40.0), lead)
+    for i in 0..12u64 { let a = TAU * i.to_f32() / 12.0; let q = v(cos(a), 0.0, sin(a)); m.add(pipe([q.mul(9.25).add(v(0.0, 17.0, 0.0)), q.mul(8.3).add(v(0.0, 22.2, 0.0)), q.mul(4.1).add(v(0.0, 27.0, 0.0)), q.mul(1.6).add(v(0.0, 27.9, 0.0))], 0.20, 0.10, 4, 2), lead.shade(0.75)) }
+    m.add(turned([(1.6, 27.7), (1.6, 30.2), (2.0, 30.3), (1.9, 30.7), (1.4, 31.6), (0.4, 32.3), (0.0, 32.4)], 10, 30.0), white); m.add(bar(v(0.0, 32.3, 0.0), v(0.0, 34.4, 0.0), 0.10, 0.05, 5), metal(GOLD, 0.25)); m.add(orb(v(0.0, 32.9, 0.0), v(0.32, 0.32, 0.32), 8, 5), metal(GOLD, 0.25))
+    // scrolls that hold the drum
+    for i in 0..8u64 { let a = TAU * (i.to_f32() + 0.5) / 8.0; let q = v(cos(a), 0.0, sin(a)); let side_ = v(-sin(a), 0.0, cos(a)); for s in [-0.55f32, 0.55] { m.add_at(turned([(0.0, -0.32), (1.45, -0.32), (1.45, 0.32), (0.0, 0.32)], 10, 30.0), bloodshot.Transform3D.align_y(q.mul(11.2).add(v(0.0, 11.9, 0.0)).add(side_.mul(s * 1.6)), side_), white) } }
+    for i in 0..16u64 { let a = TAU * (i.to_f32() + 0.5) / 16.0; let q = v(cos(a), 0.0, sin(a)); let z = q; m.add_at(sheet_of(arch(1.7, 3.8, 0.0).view_of(), 9.36), bloodshot.Transform3D { x: v(0.0, 1.0, 0.0).cross(z), z, origin: v(0.0, 11.6, 0.0) }, Stuff { color: hue(0x34424f), rough: 0.2 }) }
+    // a front like a gate of honour on every side that people see
+    for i in 0..8u64 { let a = TAU * (i.to_f32() + 0.5) / 8.0; let z = v(cos(a), 0.0, sin(a)); let p = bloodshot.Transform3D { x: v(0.0, 1.0, 0.0).cross(z), z, origin: v(0.0, 0.0, 0.0) }
+        m.add_at(sheet_of(arch(4.0, 7.4, 0.0).view_of(), 13.05), p, Stuff { color: hue(if i % 2 == 0 { 0x5b3a26 } else { 0x34424f }), rough: 0.4 })
+        for x in [-3.4f32, 3.4] { m.add_at(bar(v(x, 0.0, 13.2), v(x, 8.7, 13.2), 0.55, 0.48, 7), p, white) }
+        m.add_at(plate([(-4.8, 10.4), (4.8, 10.4), (0.0, 13.2)], 0.9, 0.0), p.compose(at(0.0, 0.0, 13.0)), white) }
+    // two small domes and their towers at the back
+    m.pair(turned([(2.4, -1.0), (2.4, 17.4), (2.8, 17.5), (2.8, 18.2), (2.3, 18.3), (2.1, 20.0), (1.2, 21.6), (0.0, 22.3)], 12, 30.0), white); let last = m.solids.len() - 1
+    for q in mut m.solids[last].mesh.positions { q.x += if q.x > 0.0 { 9.6 } else { -9.6 }; q.z += 12.2 }
+    m.repaint { p, n, s => if p.y > 18.25 { lead } else { s } }
+    m.add(block(v(-6.5, -1.0, -17.0), v(6.5, 0.35, -11.0)), white); m.add(block(v(-7.5, -1.0, -17.0), v(7.5, 0.0, -10.0)), white)
+}
+
+fn lamp_post(mut m: Model) {
+    let iron = Stuff { color: hue(0x263a38), rough: 0.45, metal: 0.4 }
+    m.add(turned([(0.30, -1.0), (0.30, 0.10), (0.20, 0.22), (0.12, 0.50), (0.075, 0.70), (0.065, 2.9), (0.11, 3.0), (0.05, 3.1), (0.05, 3.75)], 8, 40.0), iron)
+    m.pair(pipe([v(0.0, 3.05, 0.0), v(0.22, 2.95, 0.0), v(0.42, 3.10, 0.0), v(0.42, 3.32, 0.0)], 0.035, 0.030, 5, 3), iron)
+    let glass = lamp(0xffa6a0, 0.42)
+    m.add(orb(v(0.0, 3.98, 0.0), v(0.25, 0.27, 0.25), 10, 7), glass); m.pair(orb(v(0.42, 3.55, 0.0), v(0.21, 0.23, 0.21), 10, 7), glass)
+    m.add(bar(v(0.0, 4.22, 0.0), v(0.0, 4.42, 0.0), 0.07, 0.0, 6), iron); m.pair(bar(v(0.42, 3.75, 0.0), v(0.42, 3.92, 0.0), 0.06, 0.0, 6), iron)
+}
+fn mooring(mut m: Model) {
+    for color in 0..2u64 { let part = bloodshot.Mesh3D {}
+        for j in 0..12u64 { for i in 0..8u64 { if (i + j) / 4 % 2 != color { continue }
+            let a = TAU * i.to_f32() / 8.0; let b = TAU * (i + 1).to_f32() / 8.0; let y0 = -1.0 + j.to_f32() * 0.39; let y1 = y0 + 0.39
+            let o = part.positions.len(); for q in [(a, y0), (b, y0), (b, y1), (a, y1)] { part.vertex(v(cos(q.0) * 0.15, q.1, -sin(q.0) * 0.15), v(cos(q.0), 0.0, -sin(q.0)), 0.0, 0.0) }; part.triangle(o, o + 1, o + 2); part.triangle(o, o + 2, o + 3) } }
+        m.add(move part, matt(if color == 0 { 0xf6efe2 } else { 0x2f62b5 })) }
+    m.add(orb(v(0.0, 3.82, 0.0), v(0.19, 0.19, 0.19), 8, 6), metal(GOLD, 0.35))
+}
+/// A hull from cross sections along z: half width, keel, deck.
+fn hull(rows: [(f32, f32, f32, f32)]) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 1..rows.len { let a = rows[i - 1]; let b = rows[i]
+        for s in [1.0f32, -1.0] {
+            let a0 = v(0.0, a.2, a.0); let a1 = v(s * a.1 * 0.72, mix(a.2, a.3, 0.35), a.0); let a2 = v(s * a.1, a.3, a.0); let b0 = v(0.0, b.2, b.0); let b1 = v(s * b.1 * 0.72, mix(b.2, b.3, 0.35), b.0); let b2 = v(s * b.1, b.3, b.0)
+            if s > 0.0 { face(mut m, b0, a0, a1, b1); face(mut m, b1, a1, a2, b2); face(mut m, b2, a2, v(0.0, a.3 - 0.06, a.0), v(0.0, b.3 - 0.06, b.0)) } else { face(mut m, a0, b0, b1, a1); face(mut m, a1, b1, b2, a2); face(mut m, a2, b2, v(0.0, b.3 - 0.06, b.0), v(0.0, a.3 - 0.06, a.0)) }
+        } }
+    m
+}
+fn gondola(mut m: Model) {
+    m.add(hull([(-5.0, 0.03, 0.85, 1.15), (-4.4, 0.22, 0.30, 0.82), (-3.2, 0.52, -0.05, 0.52), (-1.0, 0.76, -0.20, 0.40), (1.5, 0.74, -0.20, 0.40), (3.4, 0.46, -0.02, 0.52), (4.5, 0.20, 0.36, 0.85), (5.0, 0.03, 0.95, 1.20)]), gloss(0x15131a))
+    m.repaint { p, n, s => if n.y > 0.8 && p.y < 0.6 { matt(0x7a1f2a) } else { s } }
+    // the iron comb on the bow
+    m.add_at(plate([(0.0, 0.7), (0.24, 0.7), (0.16, 1.5), (0.42, 1.95), (0.10, 2.05), (-0.10, 1.6)], 0.06, 0.0), bloodshot.Transform3D { x: v(0.0, 0.0, -1.0), z: v(1.0, 0.0, 0.0), origin: v(0.0, 0.0, -4.70) }, metal(CHROME, 0.25))
+    for i in 0..5u64 { m.add(block(v(-0.03, 0.85 + i.to_f32() * 0.13, -5.27), v(0.03, 0.92 + i.to_f32() * 0.13, -4.80)), metal(CHROME, 0.25)) }
+    m.add(block(v(-0.42, 0.34, 0.1), v(0.42, 0.62, 0.7)), matt(0xb8283a)); m.add(block(v(-0.46, 0.34, 0.7), v(0.46, 1.05, 0.86)), matt(0xb8283a)); m.pair(orb(v(0.62, 0.62, 0.4), v(0.07, 0.12, 0.09), 6, 4), metal(GOLD, 0.3))
+    m.add(bar(v(0.95, 1.25, 3.6), v(1.55, -0.25, 0.8), 0.035, 0.035, 5), matt(0x9a6a3c)); m.add(bar(v(0.45, 0.5, 3.2), v(0.62, 0.98, 3.2), 0.05, 0.04, 5), matt(0x6a4326))
+}
+fn sail_boat(mut m: Model) {
+    m.add(hull([(-5.2, 0.05, 0.55, 1.25), (-3.6, 0.95, -0.15, 1.10), (-0.6, 1.55, -0.55, 0.95), (2.6, 1.50, -0.45, 0.95), (4.6, 1.10, 0.05, 1.05)]), Stuff { color: hue(0xf8f6ee), rough: 0.2 })
+    m.repaint { p, n, s => if n.y > 0.8 { matt(0xb98a55) } else if p.y < 0.1 { gloss(0xc23a2e) } else { s } }
+    let stern = bloodshot.Mesh3D {}; face(mut stern, v(-1.10, 1.05, 4.6), v(-0.79, 0.40, 4.6), v(0.79, 0.40, 4.6), v(1.10, 1.05, 4.6)); m.add(move stern, gloss(0xf8f6ee))
+    m.add(crate(v(1.9, 0.75, 2.6), 0.10, 1, at(0.0, 1.25, 0.2)), gloss(0xffffff)); m.pair(block(v(0.94, 1.2, -0.7), v(0.97, 1.42, 1.1)), Stuff { color: hue(PANE), rough: 0.1 })
+    m.add(bar(v(0.0, 0.9, -1.2), v(0.0, 13.8, -1.2), 0.09, 0.05, 6), matt(0xcfa36a)); m.add(bar(v(0.0, 2.3, -1.2), v(0.55, 2.35, 3.9), 0.06, 0.05, 5), matt(0xcfa36a))
+    // sails full of wind, seen from both sides
+    let sail = bloodshot.Mesh3D {}
+    for q in [(v(0.0, 2.5, -1.1), v(0.0, 13.4, -1.15), v(0.55, 2.55, 3.8), 0.9f32), (v(0.0, 1.5, -5.0), v(0.0, 11.4, -1.35), v(0.35, 2.0, -1.5), 0.7)] {
+        let n: u64 = 5
+        for i in 0..n { for j in 0..n - i {
+            let a = belly(q.0, q.1, q.2, q.3, i, j, n); let b = belly(q.0, q.1, q.2, q.3, i + 1, j, n); let c = belly(q.0, q.1, q.2, q.3, i, j + 1, n)
+            spike(mut sail, a, b, c); spike(mut sail, a, c, b)
+            if i + j < n - 1 { let d = belly(q.0, q.1, q.2, q.3, i + 1, j + 1, n); spike(mut sail, b, d, c); spike(mut sail, b, c, d) } } }
+    }
+    m.add(move sail, Stuff { color: hue(0xfffaf0), rough: 0.8 })
+}
+fn belly(a: bloodshot.V3, b: bloodshot.V3, c: bloodshot.V3, deep: f32, i: u64, j: u64, n: u64) -> bloodshot.V3 {
+    let s = i.to_f32() / n.to_f32(); let t = j.to_f32() / n.to_f32(); let r = 1.0 - s - t
+    a.mul(r).add(b.mul(s)).add(c.mul(t)).add(v(deep * 27.0 * most(r, 0.0) * s * t * 0.6 + deep * 2.0 * most(r, 0.0) * t, 0.0, 0.0))
+}
+fn umbrella(mut m: Model) {
+    m.add(bar(v(0.0, -1.0, 0.0), v(0.0, 2.6, 0.0), 0.04, 0.035, 5), matt(0xf3ead8))
+    for i in 0..10u64 { let a = TAU * i.to_f32() / 10.0; let b = TAU * (i + 1).to_f32() / 10.0; let o = bloodshot.Mesh3D {}; let r: f32 = 1.5
+        let top = v(0.0, 2.55, 0.0); let p = v(cos(a) * r * 0.55, 2.38, sin(a) * r * 0.55); let q = v(cos(b) * r * 0.55, 2.38, sin(b) * r * 0.55); let p2 = v(cos(a) * r, 1.95, sin(a) * r); let q2 = v(cos(b) * r, 1.95, sin(b) * r)
+        spike(mut o, top, q, p); face(mut o, p, q, q2, p2); spike(mut o, top, p, q); face(mut o, q, p, p2, q2)
+        m.add(move o, if i % 2 == 0 { Stuff { color: hue(0xf5f1e6), rough: 0.8 } } else { Stuff { color: hue(0xee4a3a), rough: 0.8, tint: 0.0 } }) }
+    for s in [-1.0f32, 1.0] { let p = at(s * 0.85, 0.0, 0.25).rotated_about(v(0.0, 1.0, 0.0), s * 0.2)
+        let cloth = bloodshot.Mesh3D {}; let l: [bloodshot.V3; 4] = [v(0.0, 0.42, -0.72), v(0.0, 0.27, -0.2), v(0.0, 0.36, 0.25), v(0.0, 0.92, 0.80)]
+        for i in 0..3u64 { let a = l[i]; let b = l[i + 1]; let w = v(0.27, 0.0, 0.0); face(mut cloth, a.add(w), a.sub(w), b.sub(w), b.add(w)); face(mut cloth, a.sub(w), a.add(w), b.add(w), b.sub(w)) }
+        m.add_at(cloth, p, matt(if s > 0.0 { 0x2f7fc4 } else { 0xf2b632 }))
+        for x in [-0.29f32, 0.29] { m.add_at(bar(v(x, 0.02, 0.62), v(x, 0.44, -0.74), 0.022, 0.022, 4), p, matt(0xc99a5e)); m.add_at(bar(v(x, 0.02, -0.5), v(x, 0.94, 0.82), 0.022, 0.022, 4), p, matt(0xc99a5e)) } }
+}
+fn beach_hut(mut m: Model) {
+    m.add(walls(2.6, 2.6, -1.0, 2.5, 3, 0.0), matt(0xffffff))
+    for k in 0..4u64 { for i in 0..4u64 { m.add_at(sheet_of(oblong(0.325, 2.35).view_of(), 0.015), side(k, 2.6, 2.6, (i.to_f32() - 1.5) * 0.65, 0.12), Stuff { color: hue(0x2f86c9), rough: 0.7, tint: 0.0 }) } }
+    m.add_at(sheet_of(oblong(1.10, 2.0).view_of(), 0.04), side(0, 2.6, 2.6, 0.0, 0.12), matt(0xffffff)); m.add_at(sheet_of(oblong(0.90, 1.88).view_of(), 0.06), side(0, 2.6, 2.6, 0.0, 0.12), satin(0xe4583a))
+    let roof = bloodshot.Mesh3D {}
+    for s in [1.0f32, -1.0] { let a = v(s * 1.62, 2.28, -1.62); let b = v(s * 1.62, 2.28, 1.62); let c = v(0.0, 3.55, 1.62); let d = v(0.0, 3.55, -1.62); let u = v(0.0, 0.10, 0.0)
+        if s > 0.0 { face(mut roof, b.add(u), a.add(u), d.add(u), c.add(u)); face(mut roof, a, b, c, d); face(mut roof, b, a, a.add(u), b.add(u)) } else { face(mut roof, a.add(u), b.add(u), c.add(u), d.add(u)); face(mut roof, b, a, d, c); face(mut roof, a, b, b.add(u), a.add(u)) } }
+    m.add(move roof, matt(0xe4583a))
+    let end = bloodshot.Mesh3D {}; spike(mut end, v(1.3, 2.5, -1.3), v(-1.3, 2.5, -1.3), v(0.0, 3.5, -1.3)); spike(mut end, v(-1.3, 2.5, 1.3), v(1.3, 2.5, 1.3), v(0.0, 3.5, 1.3)); m.add(move end, matt(0xffffff))
+    m.add_at(sheet_of(round_line(0.24, 8).view_of(), 0.03), side(0, 2.6, 2.6, 0.0, 2.75), matt(0x23303c)); m.add(block(v(-1.7, -1.0, -2.2), v(1.7, 0.10, 1.6)), matt(0xc99a5e))
+}
+fn lighthouse(mut m: Model) {
+    m.add(turned([(4.3, -1.0), (4.3, 1.4), (3.9, 1.5), (3.4, 1.5)], 24, 30.0), matt(0xb8ac9c))
+    let marks: [f32; 6] = [1.5, 6.5, 11.8, 16.6, 19.6, 22.0]
+    for i in 0..5u64 { let line: Vec<(f32, f32)> = []; for j in 0..3u64 { let y = mix(marks[i], marks[i + 1], j.to_f32() * 0.5); line.push((mix(3.5, 2.0, std.f32.pow((y - 1.5) / 20.5, 0.8)), y)) }; m.add(turned(line.view_of(), 24, 60.0), Stuff { rough: 0.55, ..matt(if i % 2 == 1 { 0xd6382b } else { 0xfbf6ea }) }) }
+    m.add(turned([(2.0, 22.0), (2.9, 22.4), (2.9, 23.0), (1.5, 23.0)], 24, 30.0), matt(0xfbf6ea))
+    for i in 0..12u64 { let a = TAU * i.to_f32() / 12.0; m.add(bar(v(cos(a) * 2.8, 23.0, sin(a) * 2.8), v(cos(a) * 2.8, 24.1, sin(a) * 2.8), 0.045, 0.045, 4), matt(0x2b2f35)) }
+    m.add_at(bloodshot.mesh_torus(2.8, 0.06, 20, 4), at(0.0, 24.1, 0.0), matt(0x2b2f35))
+    m.add(turned([(1.45, 23.0), (1.45, 23.5), (1.35, 23.6)], 12, 30.0), matt(0xd6382b)); m.add(turned([(1.32, 23.55), (1.32, 26.1)], 12, 30.0), lamp(0xffe3a0, 0.5)); for i in 0..6u64 { let a = TAU * i.to_f32() / 6.0; m.add(bar(v(cos(a) * 1.36, 23.5, sin(a) * 1.36), v(cos(a) * 1.36, 26.1, sin(a) * 1.36), 0.07, 0.07, 4), matt(0xd6382b)) }
+    m.add(turned([(1.8, 26.05), (1.8, 26.2), (1.1, 27.4), (0.25, 28.3), (0.2, 28.8), (0.0, 29.0)], 16, 35.0), matt(0xd6382b)); m.add(bar(v(0.0, 28.8, 0.0), v(0.0, 30.0, 0.0), 0.06, 0.02, 4), metal(GOLD, 0.3))
+    m.add_at(sheet_of(arch(1.7, 2.9, 0.0).view_of(), 4.02), bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0) }, matt(0x2f6f9f)); for i in 0..3u64 { m.add_at(sheet_of(arch(0.8, 1.4, 0.0).view_of(), 3.25 - i.to_f32() * 0.42), bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0), origin: v(0.0, 4.6 + i.to_f32() * 5.6, 0.0) }, Stuff { color: hue(PANE), rough: 0.2 }) }
+}
+fn stall(mut m: Model) {
+    let wood = matt(0xa8703e)
+    for x in [-1.8f32, 1.8] { for z in [-1.2f32, 1.2] { m.add(bar(v(x, -1.0, z), v(x, if z < 0.0 { 2.35 } else { 2.95 }, z), 0.05, 0.05, 4), wood) } }
+    m.add(block(v(-1.85, 0.0, -1.1), v(1.85, 0.85, 0.3)), wood); m.repaint { p, n, s => if n.y > 0.5 { s.shade(1.2) } else { s } }
+    for i in 0..10u64 { let x = -2.0 + i.to_f32() * 0.4; let a = bloodshot.Mesh3D {}; let y0: f32 = 2.30; let y1: f32 = 3.0
+        face(mut a, v(x + 0.4, y0, -1.65), v(x, y0, -1.65), v(x, y1, 1.35), v(x + 0.4, y1, 1.35)); face(mut a, v(x, y0 - 0.02, -1.65), v(x + 0.4, y0 - 0.02, -1.65), v(x + 0.4, y1 - 0.02, 1.35), v(x, y1 - 0.02, 1.35)); face(mut a, v(x + 0.4, y0 - 0.32, -1.68), v(x, y0 - 0.32, -1.68), v(x, y0, -1.65), v(x + 0.4, y0, -1.65)); m.add(move a, matt(if i % 2 == 0 { 0x3fa35c } else { 0xfff6e4 })) }
+    // crates of oranges and lemons
+    for i in 0..4u64 { let x = -1.35 + i.to_f32() * 0.9; m.add_at(crate(v(0.80, 0.22, 0.95), 0.0, 0, bloodshot.Transform3D {}), at(x, 0.98, -0.5).rotated_about(v(1.0, 0.0, 0.0), 0.16), matt(0xc99a5e)); for j in 0..9u64 { m.add(orb(v(x - 0.24 + (j % 3).to_f32() * 0.24, 1.14 + (j / 3).to_f32() * 0.045, -0.78 + (j / 3).to_f32() * 0.27), v(0.13, 0.12, 0.13), 6, 4), satin(if i == 2 { 0xf6d23a } else if i == 3 { 0xd8352b } else { 0xf58a1f })) } }
+}
+/// Poles on both sides of the road and flags between them.
+fn bunting(mut m: Model) {
+    m.pair(bar(v(10.6, -1.0, 0.0), v(10.6, 8.6, 0.0), 0.12, 0.08, 6), matt(0xf6efe2)); m.pair(orb(v(10.6, 8.7, 0.0), v(0.2, 0.2, 0.2), 7, 5), metal(GOLD, 0.3))
+    for row in 0..2u64 { let y0: f32 = 8.4 - row.to_f32() * 1.1; let line: Vec<bloodshot.V3> = []; let n: u64 = 14
+        for i in 0..n + 1 { let t = i.to_f32() / n.to_f32() * 2.0 - 1.0; line.push(v(t * 10.6, y0 - 1.5 * (1.0 - t * t), 0.0)) }
+        m.add(pipe(line.view_of(), 0.022, 0.022, 3, 1), matt(0xf6efe2)); let hues: [u32; 5] = [0xe4483a, 0xf5b52e, 0x3fa35c, 0x2f86c9, 0xf6efe2]
+        for i in 0..n * 2 { let t = (i.to_f32() + 0.5) / (n * 2).to_f32() * 2.0 - 1.0; let c = v(t * 10.6, y0 - 1.5 * (1.0 - t * t) - 0.02, 0.0); let f = bloodshot.Mesh3D {}; let z = 0.10 * sin(i.to_f32() * 2.1); spike(mut f, c.add(v(0.27, 0.0, 0.0)), c.sub(v(0.27, 0.0, 0.0)), c.add(v(0.0, -0.62, z))); spike(mut f, c.sub(v(0.27, 0.0, 0.0)), c.add(v(0.27, 0.0, 0.0)), c.add(v(0.0, -0.62, z))); m.add(move f, matt(hues[(i + row * 2) % 5])) } }
+}

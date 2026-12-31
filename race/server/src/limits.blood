@@ -1,0 +1,82 @@
+/// What one phone, one address and the whole server may use.
+namespace server
+
+pub const MAX_CONNS: u64 = 900
+/// The biggest message a phone has to send is a Hello of about 130 bytes.
+pub const MAX_MESSAGE: u64 = 512
+pub const MAX_HEAD: u64 = 8192
+pub const READ_STEP: u64 = 4096
+/// A socket's replies and lobby messages waiting to go out. More than this and the phone is gone.
+pub const MAX_WAITING: u64 = 65536
+const MAX_ADDRESSES: u64 = 20000
+
+/// Tokens that come back with time. One token is 1000 units, so that slow rates need no fractions.
+@derive(Copy)
+pub struct Bucket { left: u64, at: u64 }
+
+pub fn Bucket.full(most: u64, now: u64) -> Bucket { Bucket { left: most * 1000, at: now } }
+
+/// Takes one token, if there is one. `now` is in milliseconds.
+pub fn Bucket.take(mut b: Bucket, now: u64, per_minute: u64, most: u64) -> bool {
+    let past = std.num.min<u64>(now.saturating_sub(b.at), 600_000)
+    let gained = past * per_minute / 60
+    if gained > 0 {
+        b.left = std.num.min<u64>(b.left + gained, most * 1000)
+        b.at = now
+    }
+    if b.left < 1000 { return false }
+    b.left -= 1000
+    true
+}
+
+/// What one address has open and has done lately.
+@derive(Copy)
+pub struct Guest {
+    pub conns: u64
+    pub sockets: u64
+    pub requests: Bucket
+    pub hellos: Bucket
+    pub rooms: Bucket
+    pub seen: u64
+}
+
+pub struct Guests {
+    all: std.SecureMap<u64, Guest>
+    pub per_address: u64
+}
+
+pub fn Guests.new(per_address: u64) -> Guests needs { std.sys.Random } fails { std.sys.IoError } {
+    Guests { all: std.SecureMap.new<u64, Guest>()?, per_address }
+}
+
+pub fn Guests.get(g: Guests, key: u64, now: u64) -> Guest {
+    g.all.get_cloned(key) ?? Guest {
+        conns: 0, sockets: 0, seen: now
+        requests: Bucket.full(600, now), hellos: Bucket.full(90, now), rooms: Bucket.full(10, now)
+    }
+}
+
+pub fn Guests.put(mut g: Guests, key: u64, guest: Guest) {
+    if g.all.len() >= MAX_ADDRESSES && !g.all.contains(key) { return }
+    g.all.insert(key, guest)
+}
+
+pub fn Guests.opened(mut g: Guests, key: u64, now: u64) {
+    let it = g.get(key, now)
+    it.conns += 1
+    it.seen = now
+    g.put(key, it)
+}
+
+pub fn Guests.closed(mut g: Guests, key: u64, socket: bool, now: u64) {
+    let it = g.get(key, now)
+    it.conns = it.conns.saturating_sub(1)
+    if socket { it.sockets = it.sockets.saturating_sub(1) }
+    it.seen = now
+    g.put(key, it)
+}
+
+/// An address with nothing open is forgotten after ten minutes, when its buckets are full again.
+pub fn Guests.forget(mut g: Guests, now: u64) {
+    g.all.retain { _, it => it.conns > 0 || now.saturating_sub(it.seen) < 600_000 }
+}

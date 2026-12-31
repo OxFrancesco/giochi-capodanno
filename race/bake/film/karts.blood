@@ -1,0 +1,440 @@
+/// Eight karts, each a thing from the bar with an engine in it. They look along -Z, stand on y = 0, and share the places of the wheels,
+/// the seat and the steering wheel, so every driver fits every kart.
+namespace bloodshot.race
+
+const FRONT_R: f32 = 0.30
+const REAR_R: f32 = 0.34
+const RUBBER: u32 = 0x1b1a1e
+const CHROME: u32 = 0xdfe3e8
+const GOLD: u32 = 0xe9b44c
+
+/// The slice of a citrus fruit, face towards +X.
+pub fn citrus(mut m: Model, x: f32, r: f32, rind: u32, pith: u32, flesh: u32, pieces: u64) {
+    m.add_at(turned([(r, -0.03), (r, 0.0), (r * 0.94, 0.02), (r * 0.86, 0.012), (0.0, 0.012)], 24, 40.0), lying_x(v(x, 0.0, 0.0)), satin(rind))
+    m.repaint { p, n, s => if (p.y * p.y + p.z * p.z).sqrt() < r * 0.955 { matt(pith) } else { s } }
+    for i in 0..pieces { wedge(mut m, facing_x(v(x + 0.010, 0.0, 0.0)), r * 0.84, TAU * i.to_f32() / pieces.to_f32(), PI / pieces.to_f32() * 0.84, flesh) }
+}
+pub fn wedge(mut m: Model, pose: bloodshot.Transform3D, r: f32, a: f32, wide: f32, flesh: u32) {
+    let line: Vec<(f32, f32)> = [(cos(a) * r * 0.13, sin(a) * r * 0.13)]
+    for k in 0..5u64 {
+        let t = k.to_f32() / 4.0 * 2.0 - 1.0; let b = a + t * wide * 0.96; let q = r * (1.0 - 0.10 * t * t * t * t)
+        line.push((cos(b) * q, sin(b) * q))
+    }
+    m.add_at(tile(line.view_of(), 0.018, 0.016), pose, gloss(flesh))
+    m.repaint { p, n, s => if n.x.abs() > 0.97 || n.z.abs() > 0.97 { s } else { s.shade(0.82) } }
+}
+
+/// A tyre with the axle along X.
+fn tyre(mut m: Model, r: f32, w: f32, inner: f32, hex: u32) {
+    let h = w * 0.5
+    m.add_at(turned([(inner, -h * 0.9), (r * 0.90, -h), (r * 0.975, -h * 0.80), (r, -h * 0.42), (r, h * 0.42), (r * 0.975, h * 0.80), (r * 0.90, h), (inner, h * 0.9), (inner * 0.97, h * 0.55)], 28, 32.0), lying_x(v(0.0, 0.0, 0.0)), Stuff { rough: 0.82, ..matt(hex) })
+    // blocks of the tread
+    let deep = r * 0.028
+    for i in 0..14u64 { for side in 0..2u64 {
+        let a = TAU * (i.to_f32() + side.to_f32() * 0.5) / 14.0
+        let q = v(if side == 0 { -h * 0.40 } else { h * 0.40 }, cos(a) * r, sin(a) * r)
+        let out = v(0.0, cos(a), sin(a))
+        let frame = bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, -sin(a), cos(a)), z: out, origin: q.sub(out.mul(0.004)) }
+        m.add_at(tile([(-h * 0.40, -r * 0.15), (h * 0.40, -r * 0.09), (h * 0.40, r * 0.15), (-h * 0.40, r * 0.09)], deep, 0.008), frame, Stuff { rough: 0.9, ..matt(hex) })
+    } }
+}
+fn nut(mut m: Model, x: f32, r: f32, s: Stuff) { m.add_at(turned([(r, -0.02), (r, 0.018), (r * 0.7, 0.034), (0.0, 0.036)], 6, 30.0), lying_x(v(x, 0.0, 0.0)), s) }
+/// Closes the inside of a wheel.
+fn dish(mut m: Model, x: f32, r: f32, s: Stuff) { m.add_at(turned([(0.0, -0.01), (r, 0.0)], 20, 30.0), lying_x(v(x, 0.0, 0.0)), s) }
+
+fn wheel(mut m: Model, kart: u32, front: bool) {
+    let r = if front { FRONT_R } else { REAR_R }; let w: f32 = if front { 0.22 } else { 0.30 }; let x = w * 0.5
+    let hub = r * 0.68
+    let steel = metal(CHROME, 0.25)
+    match kart {
+        1 => { tyre(mut m, r, w, hub, RUBBER); citrus(mut m, x - 0.02, hub * 1.04, 0xf07a18, 0xffe6c0, 0xff8a1c, 8); nut(mut m, x + 0.02, 0.036, metal(GOLD, 0.2)) }
+        2 => {
+            // the muzzle of a sparkling wine: a plaque with wires
+            tyre(mut m, r, w, hub, RUBBER)
+            m.add_at(turned([(hub * 1.03, -0.05), (hub * 1.03, 0.0), (hub * 0.94, 0.014), (hub * 0.80, 0.0), (hub * 0.30, 0.004), (0.0, 0.02)], 28, 30.0), lying_x(v(x - 0.03, 0.0, 0.0)), metal(GOLD, 0.24))
+            for i in 0..6u64 { let a = TAU * i.to_f32() / 6.0; let d = v(0.0, cos(a), sin(a)); m.add(bar(v(x - 0.012, 0.0, 0.0).add(d.mul(0.05)), v(x - 0.012, 0.0, 0.0).add(d.mul(hub * 0.92)), 0.014, 0.009, 6), metal(0xf7e3b0, 0.2)) }
+            nut(mut m, x + 0.004, 0.05, gloss(0x8d1f2b))
+        }
+        3 => {
+            tyre(mut m, r, w, hub, 0x222126)
+            m.add_at(turned([(hub * 1.04, -0.05), (hub * 1.04, 0.004), (hub * 0.92, 0.012), (hub * 0.88, -0.01), (hub * 0.5, 0.012), (0.0, 0.05)], 28, 25.0), lying_x(v(x - 0.02, 0.0, 0.0)), metal(0xeef1f5, 0.12))
+            // holes of a strainer
+            for i in 0..8u64 { let a = TAU * i.to_f32() / 8.0; m.add_at(tile(round_line(hub * 0.105, 8).view_of(), 0.004, 0.004), facing_x(v(x - 0.012, cos(a) * hub * 0.66, sin(a) * hub * 0.66)), matt(0x15151a)) }
+            nut(mut m, x + 0.03, 0.03, livery(0.2))
+        }
+        4 => {
+            tyre(mut m, r, w, hub, 0x26313c)
+            dish(mut m, x - 0.05, hub * 1.02, metal(0xaebccb, 0.35))
+            for i in 0..5u64 { let a = TAU * i.to_f32() / 5.0; let p = at(x - 0.02, cos(a) * hub * 0.55, sin(a) * hub * 0.55).rotated_about(v(1.0, 0.0, 0.0), a); m.add_at(crate(v(0.07, hub * 0.62, hub * 0.50), 0.018, 1, bloodshot.Transform3D {}), p, Stuff { color: hue(0xbfe6fb), rough: 0.08 }) }
+            nut(mut m, x + 0.012, 0.05, steel)
+        }
+        5 => {
+            tyre(mut m, r, w, hub * 1.05, 0x2a2320)
+            // the end of a barrel
+            m.add_at(turned([(hub * 1.08, -0.05), (hub * 1.08, 0.012), (hub * 0.96, 0.012), (hub * 0.96, -0.012), (0.0, -0.012)], 28, 30.0), lying_x(v(x - 0.012, 0.0, 0.0)), metal(0x6d6a68, 0.4))
+            for i in 0..5u64 {
+                let z = (i.to_f32() - 2.0) * hub * 0.375; let h = (hub * hub * 0.90 - z * z).sqrt() * 0.98; let g = hub * 0.17
+                m.add_at(tile([(z - g, -h * 0.96), (z + g, -h * 0.96), (z + g, h * 0.96), (z - g, h * 0.96)], 0.022, 0.008), facing_x(v(x - 0.03, 0.0, 0.0)), matt(if i % 2 == 0 { 0xb9793f } else { 0xa56734 }))
+            }
+            nut(mut m, x, 0.06, metal(GOLD, 0.3))
+        }
+        6 => {
+            // an olive with its pepper
+            tyre(mut m, r, w, hub, 0x20241d)
+            m.add_at(orb(v(0.0, 0.0, 0.0), v(hub * 1.02, 0.09, hub * 1.02), 24, 10), lying_x(v(x - 0.05, 0.0, 0.0)), gloss(0x86a63a))
+            m.add_at(orb(v(0.0, 0.0, 0.0), v(hub * 0.36, 0.05, hub * 0.36), 14, 6), lying_x(v(x + 0.012, 0.0, 0.0)), gloss(0xd8321f))
+        }
+        7 => { tyre(mut m, r, w, hub, 0x231d1a); citrus(mut m, x - 0.02, hub * 1.04, 0x3f9b34, 0xeaf6c8, 0x9ed83c, 8); nut(mut m, x + 0.02, 0.036, matt(0x7a4a26)) }
+        _ => {
+            tyre(mut m, r, w, hub, 0x1c2026)
+            // a crown cap
+            let line: Vec<(f32, f32)> = []
+            for i in 0..36u64 { let a = TAU * i.to_f32() / 36.0; let q = hub * (if i % 3 == 0 { 1.05 } else { 0.96 }); line.push((cos(a) * q, sin(a) * q)) }
+            m.add_at(tile(line.view_of(), 0.05, 0.03), facing_x(v(x - 0.035, 0.0, 0.0)), metal(0xd9dee6, 0.22))
+            m.add_at(turned([(hub * 0.74, 0.0), (hub * 0.70, 0.010), (0.0, 0.012)], 24, 30.0), lying_x(v(x + 0.013, 0.0, 0.0)), livery(0.25))
+            m.add_at(tile(star(hub * 0.42, hub * 0.2).view_of(), 0.006, 0.004), facing_x(v(x + 0.022, 0.0, 0.0)), gloss(0xffffff))
+        }
+    }
+}
+fn star(a: f32, b: f32) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    for i in 0..10u64 { let q = if i % 2 == 0 { a } else { b }; let w = TAU * i.to_f32() / 10.0 + PI * 0.5; out.push((cos(w) * q, sin(w) * q)) }
+    out
+}
+
+// ---- parts that every kart has ----
+
+fn cockpit(mut m: Model, leather: u32, wheel_paint: Stuff) fails { bloodshot.Error } {
+    // seat with a tall back
+    m.clay([brick(v(0.0, 0.42, 0.22), v(0.25, 0.06, 0.24), 0.05), brick(v(0.0, 0.66, 0.47), v(0.25, 0.27, 0.06), 0.055).turn(v(1.0, 0.0, 0.0), 0.20).melt(0.06)
+        brick(v(0.22, 0.50, 0.26), v(0.05, 0.10, 0.22), 0.045).twin().melt(0.04)], 0.022, 420, matt(leather))?
+    // steering wheel, held at arm's length
+    let axis = v(0.0, 0.62, 0.78)
+    m.add_at(bloodshot.mesh_torus(0.17, 0.024, 20, 7), along(v(0.0, 0.73, -0.25), axis), matt(0x1c1b20))
+    m.add_at(turned([(0.055, -0.02), (0.055, 0.012), (0.03, 0.026), (0.0, 0.028)], 12, 30.0), along(v(0.0, 0.73, -0.25), axis), wheel_paint)
+    for i in 0..3u64 { let a = TAU * i.to_f32() / 3.0 + PI * 0.5; let f = along(v(0.0, 0.73, -0.25), axis); m.add(bar(f.point(v(0.0, 0.0, 0.0)), f.point(v(cos(a) * 0.16, 0.0, sin(a) * 0.16)), 0.016, 0.012, 5), metal(CHROME, 0.3)) }
+    m.add(bar(v(0.0, 0.73, -0.25), v(0.0, 0.50, -0.55), 0.022, 0.022, 8), metal(0x55585e, 0.4))
+}
+fn axles(mut m: Model, s: Stuff) {
+    m.add(bar(v(-0.58, FRONT_R, -0.78), v(0.58, FRONT_R, -0.78), 0.035, 0.035, 8), s)
+    m.add(bar(v(-0.58, REAR_R, 0.66), v(0.58, REAR_R, 0.66), 0.045, 0.045, 8), s)
+    // wishbones and dampers
+    m.pair(bar(v(0.56, 0.36, -0.78), v(0.22, 0.48, -0.60), 0.020, 0.020, 6), s)
+    m.pair(bar(v(0.50, 0.30, -0.78), v(0.24, 0.26, -0.40), 0.022, 0.022, 6), s)
+}
+fn eyes_of_light(mut m: Model, x: f32, y: f32, z: f32, r: f32, ring: Stuff) {
+    let f = along(v(x, y, z), v(0.10, 0.10, -1.0))
+    let part = bloodshot.Mesh3D {}
+    part.push_mesh(turned([(r * 0.5, -r * 1.1), (r, -r * 0.3), (r * 1.08, 0.0), (r * 0.96, r * 0.08), (r * 0.86, 0.0)], 16, 40.0), f)
+    m.pair(part, ring)
+    let glass = bloodshot.Mesh3D {}
+    glass.push_mesh(turned([(r * 0.88, 0.0), (r * 0.6, r * 0.16), (0.0, r * 0.24)], 16, 60.0), f)
+    m.pair(glass, lamp(0xfff0cc, 0.22))
+}
+/// Red lights at the back, which is the side everybody sees.
+fn tail_lights(mut m: Model, x: f32, y: f32, z: f32, r: f32) {
+    let f = along(v(x, y, z), v(0.0, 0.05, 1.0))
+    let part = bloodshot.Mesh3D {}
+    part.push_mesh(turned([(r, -0.03), (r, 0.0), (r * 0.7, 0.018), (0.0, 0.024)], 14, 50.0), f)
+    m.pair(part, lamp(0xff2a1a, 0.18))
+    let ring = bloodshot.Mesh3D {}
+    ring.push_mesh(turned([(r * 1.0, -0.04), (r * 1.25, -0.03), (r * 1.25, 0.0), (r * 1.02, 0.01)], 14, 40.0), f)
+    m.pair(ring, metal(CHROME, 0.2))
+}
+fn exhaust(mut m: Model, x: f32, y: f32, z: f32, r: f32, up: f32, s: Stuff) {
+    let part = bloodshot.Mesh3D {}
+    part.push_mesh(turned([(r * 0.8, -0.24), (r * 0.8, -0.05), (r, 0.0), (r * 1.08, 0.05), (r * 0.98, 0.055), (r * 0.8, 0.02), (r * 0.74, -0.12)], 14, 40.0), along(v(x, y, z), v(0.0, up, 1.0)))
+    m.pair(part, s)
+    let dark = bloodshot.Mesh3D {}
+    dark.push_mesh(turned([(r * 0.8, -0.10), (0.0, -0.10)], 12, 30.0), along(v(x, y, z), v(0.0, up, 1.0)))
+    m.pair(dark, matt(0x0c0a0a))
+}
+
+// ---- the bodies ----
+
+/// A tub: wide at the hips, a hole for the driver.
+fn tub(wide: f32, tall: f32, long: f32) -> Vec<Blob> {
+    [egg(v(0.0, 0.40, 0.02), v(wide, tall, long)), brick(v(0.0, 0.24, 0.0), v(wide * 0.8, 0.07, long * 0.78), 0.06).melt(0.12)]
+}
+fn hole() -> Blob { egg(v(0.0, 0.80, 0.14), v(0.33, 0.42, 0.50)).cut(0.05) }
+
+fn spritz(mut m: Model) fails { bloodshot.Error } {
+    let body = tub(0.47, 0.23, 1.0)
+    body.push(egg(v(0.36, 0.42, 0.62), v(0.20, 0.17, 0.42)).twin().melt(0.14))
+    body.push(pill(v(0.0, 0.42, -0.4), v(0.0, 0.45, -0.70), 0.26, 0.20).melt(0.2))
+    body.push(half(v(0.0, 0.44, -0.68), v(0.0, 0.2, -1.0)).keep(0.04))
+    body.push(hole())
+    m.clay(body, 0.022, 1500, livery(0.18))?
+    // the glass lies in the nose, drink and all
+    let nose = along(v(0.0, 0.47, -0.62), v(0.0, 0.22, -1.0))
+    m.add_at(turned([(0.0, 0.0), (0.16, 0.03), (0.245, 0.13), (0.275, 0.26), (0.262, 0.40)], 28, 60.0), nose, Stuff { rough: 0.10, ..gloss(0xf4650c) })
+    m.repaint { p, n, s => Stuff { color: hue(0xff7a12).lerp(hue(0xd92f08), unit01((-0.62 - p.z) * 1.8)), ..s } }
+    m.add_at(turned([(0.262, 0.385), (0.0, 0.385)], 28, 30.0), nose, Stuff { color: hue(0xff8a1f), rough: 0.05 })
+    m.add_at(bloodshot.mesh_torus(0.268, 0.014, 28, 6), nose.compose(at(0.0, 0.41, 0.0)), Stuff { color: hue(0xfdf6ea), rough: 0.04 })
+    for q in [(0.10f32, 0.06f32, 0.4f32), (-0.09, 0.09, 1.1), (0.01, -0.11, 2.0)] { m.add_at(crate(v(0.13, 0.12, 0.13), 0.02, 1, bloodshot.Transform3D {}), nose.compose(at(q.0, 0.39, q.1)).rotated_about(v(0.3, 0.5, 0.8).unit(), q.2), Stuff { color: hue(0xffe2c4), rough: 0.05 }) }
+    // the slice behind the driver is the wing
+    let wing = bloodshot.Transform3D { origin: v(0.0, 0.80, 0.97) }
+    let line: Vec<(f32, f32)> = []; for i in 0..13u64 { let a = PI * i.to_f32() / 12.0; line.push((cos(a) * 0.56, sin(a) * 0.40)) }
+    m.add_at(plate(line.view_of(), 0.09, 0.018), wing, satin(0xf07a18))
+    m.repaint { p, n, s => if n.z.abs() > 0.8 { matt(0xffe9c8) } else { s } }
+    for face in 0..2u64 {
+        let turn = if face == 0 { bloodshot.Transform3D { origin: v(0.0, 0.80, 1.012) } } else { bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0), origin: v(0.0, 0.80, 0.928) } }
+        for i in 0..5u64 {
+            let a = PI * (i.to_f32() + 0.5) / 5.0; let l: Vec<(f32, f32)> = [(cos(a) * 0.09, 0.025 + sin(a) * 0.06)]
+            for k in 0..5u64 { let t = k.to_f32() / 4.0 * 2.0 - 1.0; let b = a + t * 0.27; let q = 0.89 - 0.05 * t * t * t * t; l.push((cos(b) * 0.56 * q, most(sin(b) * 0.40 * q, 0.022))) }
+            m.add_at(tile(l.view_of(), 0.014, 0.014), turn, gloss(0xff8f22))
+        }
+    }
+    m.pair(bar(v(0.26, 0.46, 0.80), v(0.26, 0.84, 0.97), 0.028, 0.024, 8), metal(CHROME, 0.2))
+    // straws
+    m.pair(pipe([v(0.36, 0.44, 0.50), v(0.40, 0.52, 0.86), v(0.46, 0.74, 1.02), v(0.52, 1.02, 1.10)], 0.045, 0.045, 10, 5), gloss(0xffffff))
+    m.repaint { p, n, s => if std.f32.fract((p.y + p.z) * 5.2) > 0.5 { gloss(0xe23b2a) } else { s } }
+    tail_lights(mut m, 0.20, 0.46, 0.985, 0.062)
+    exhaust(mut m, 0.0, 0.30, 0.98, 0.075, 0.1, metal(CHROME, 0.18))
+    cockpit(mut m, 0x3a2620, livery(0.3))?
+    axles(mut m, metal(0x9aa0a8, 0.35))
+}
+
+fn bottle(mut m: Model) fails { bloodshot.Error } {
+    // it lies with the bottom ahead and the neck behind: whatever pops, pushes
+    let back = along(v(0.0, 0.44, -1.06), v(0.0, 0.05, 1.0))
+    let green = Stuff { color: hue(0x12502b), rough: 0.07 }
+    let hull: Vec<Blob> = [can(v(0.0, 0.43, -1.04), v(0.0, 0.45, 0.50), 0.33, 0.10), pill(v(0.0, 0.45, 0.42), v(0.0, 0.50, 0.98), 0.29, 0.10).melt(0.12), can(v(0.0, 0.49, 0.80), v(0.0, 0.53, 1.10), 0.105, 0.02).melt(0.03)]
+    hull.push(egg(v(0.40, 0.36, 0.62), v(0.15, 0.13, 0.36)).twin().melt(0.10)); hull.push(hole())
+    m.clay(hull, 0.022, 1500, green)?
+    m.repaint { p, n, s => if p.z > 0.86 { metal(GOLD, 0.26) } else if p.z > 0.70 && p.y > 0.3 && p.x.abs() < 0.3 { metal(0xf3cf7d, 0.32) } else { s } }
+    // the label in the driver's colour, and its gold frame
+    m.add_at(turned([(0.336, 0.13), (0.341, 0.135), (0.341, 0.52), (0.336, 0.525)], 32, 30.0), back, livery(0.45))
+    m.add_at(turned([(0.340, 0.08), (0.345, 0.085), (0.345, 0.115), (0.340, 0.12)], 32, 30.0), back, metal(GOLD, 0.25))
+    m.add_at(turned([(0.340, 0.535), (0.345, 0.54), (0.345, 0.565), (0.340, 0.57)], 32, 30.0), back, metal(GOLD, 0.25))
+    for s in [-1.0f32, 1.0] { m.add_at(tile(star(0.115, 0.05).view_of(), 0.012, 0.006), bloodshot.Transform3D { x: v(0.0, 0.0, -s), y: v(0.0, 1.0, 0.0), z: v(s, 0.0, 0.0), origin: v(s * 0.338, 0.46, -0.73) }, metal(GOLD, 0.2)) }
+    // the bottom of the bottle, pushed in, with a grille
+    m.add_at(turned([(0.0, 0.10), (0.12, 0.07), (0.22, 0.0), (0.27, -0.02)], 28, 60.0), along(v(0.0, 0.43, -1.05), v(0.0, 0.0, 1.0)), Stuff { ..green }.shade(0.6))
+    // cork on the way out
+    m.add_at(turned([(0.0, 0.0), (0.075, 0.0), (0.082, 0.09), (0.12, 0.12), (0.125, 0.20), (0.07, 0.235), (0.0, 0.24)], 18, 45.0), along(v(0.0, 0.532, 1.06), v(0.0, 0.12, 1.0)), matt(0xd9ab72))
+    m.add_at(bloodshot.mesh_torus(0.112, 0.016, 20, 6), along(v(0.0, 0.52, 1.00), v(0.0, 0.1, 1.0)), metal(0xf7e3b0, 0.2))
+    // wing of twisted wire and a plaque
+    m.add_at(crate(v(1.10, 0.035, 0.26), 0.015, 1, bloodshot.Transform3D {}), at(0.0, 0.98, 0.86).rotated_about(v(1.0, 0.0, 0.0), -0.16), metal(GOLD, 0.28))
+    m.pair(crate(v(0.03, 0.20, 0.30), 0.012, 1, at(0.55, 0.97, 0.86)), livery(0.2))
+    m.pair(pipe([v(0.20, 0.62, 0.62), v(0.26, 0.80, 0.80), v(0.30, 0.97, 0.88)], 0.02, 0.02, 7, 4), metal(0xf7e3b0, 0.2))
+    eyes_of_light(mut m, 0.24, 0.60, -1.02, 0.085, metal(GOLD, 0.2))
+    tail_lights(mut m, 0.40, 0.40, 0.97, 0.052)
+    exhaust(mut m, 0.26, 0.28, 0.98, 0.055, 0.1, metal(GOLD, 0.25))
+    cockpit(mut m, 0x5a1f24, livery(0.3))?
+    axles(mut m, metal(0xc09a4c, 0.35))
+}
+
+fn shaker(mut m: Model) fails { bloodshot.Error } {
+    let steel = metal(0xe9edf2, 0.10)
+    let hull: Vec<Blob> = [egg(v(0.0, 0.42, -0.32), v(0.36, 0.25, 0.88)), can(v(0.0, 0.44, -0.2), v(0.0, 0.48, 0.80), 0.34, 0.08).melt(0.18), hole()]
+    m.clay(hull, 0.022, 1500, steel)?
+    // the seams of the three pieces
+    for q in [(0.60f32, 0.352f32, 0.024f32), (0.80, 0.335, 0.018)] { m.add_at(bloodshot.mesh_torus(q.1, q.2, 32, 6), along(v(0.0, 0.473, q.0), v(0.0, 0.04, 1.0)), livery(0.15)) }
+    // cap and its little lid are the tail
+    m.add_at(turned([(0.33, 0.0), (0.31, 0.10), (0.24, 0.20), (0.17, 0.25), (0.165, 0.37), (0.15, 0.39), (0.12, 0.385), (0.10, 0.30), (0.0, 0.29)], 28, 40.0), along(v(0.0, 0.48, 0.80), v(0.0, 0.06, 1.0)), steel)
+    m.add_at(turned([(0.10, 0.31), (0.0, 0.312)], 20, 30.0), along(v(0.0, 0.48, 0.80), v(0.0, 0.06, 1.0)), lamp(0xff7a2a, 0.12))
+    // fins
+    let fin = plate([(0.0, 0.0), (0.62, 0.0), (0.72, 0.36), (0.55, 0.40), (0.30, 0.17)], 0.05, 0.014)
+    m.pair({ let f = bloodshot.Mesh3D {}; f.push_mesh(fin, bloodshot.Transform3D { x: v(0.12, 0.0, 1.0).unit(), y: v(0.22, 1.0, 0.0).unit(), z: v(1.0, -0.22, -0.12).unit(), origin: v(0.30, 0.54, 0.40) }); f }, livery(0.12))
+    // strainer grille
+    m.add_at(turned([(0.20, 0.0), (0.215, 0.02), (0.20, 0.045), (0.0, 0.06)], 26, 40.0), along(v(0.0, 0.42, -1.10), v(0.0, 0.08, -1.0)), metal(0xc9ced6, 0.2))
+    for i in 0..3u64 { for k in 0..(i * 6 + 1) { let a = TAU * k.to_f32() / most(i.to_f32() * 6.0, 1.0); let r = i.to_f32() * 0.068
+        m.add_at(tile(round_line(0.022, 7).view_of(), 0.003, 0.003), along(v(0.0, 0.42, -1.10), v(0.0, 0.08, -1.0)).compose(bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, -1.0), z: v(0.0, 1.0, 0.0), origin: v(cos(a) * r, 0.057, sin(a) * r) }), matt(0x101014)) } }
+    // the spring of the strainer as a bumper
+    let coil: Vec<bloodshot.V3> = []; for i in 0..49u64 { let t = i.to_f32() / 48.0; let a = t * TAU * 12.0; let w = (t - 0.5) * PI * 0.95; coil.push(v(sin(w) * 0.50, 0.27 + cos(a) * 0.035, -0.80 - cos(w) * 0.42 + sin(a) * 0.035)) }
+    m.add(pipe(coil.view_of(), 0.013, 0.013, 5, 2), metal(CHROME, 0.2))
+    eyes_of_light(mut m, 0.25, 0.52, -0.96, 0.075, steel)
+    tail_lights(mut m, 0.27, 0.40, 0.90, 0.045)
+    exhaust(mut m, 0.40, 0.34, 0.92, 0.06, 0.12, steel)
+    m.pair(pipe([v(0.30, 0.42, -0.30), v(0.42, 0.36, -0.10), v(0.44, 0.33, 0.35), v(0.40, 0.33, 0.75)], 0.045, 0.045, 9, 4), steel)
+    cockpit(mut m, 0x27405e, livery(0.3))?
+    axles(mut m, metal(0x9aa0a8, 0.3))
+}
+
+fn bucket(mut m: Model) fails { bloodshot.Error } {
+    let zinc = metal(0xc3cfda, 0.28)
+    m.clay([brick(v(0.0, 0.32, -0.12), v(0.40, 0.12, 0.86), 0.09), brick(v(0.0, 0.46, -0.62), v(0.34, 0.13, 0.40), 0.10).melt(0.10), egg(v(0.40, 0.38, 0.30), v(0.12, 0.12, 0.34)).twin().melt(0.08), hole()], 0.022, 1200, livery(0.2))?
+    // the bucket, full of ice
+    let up = along(v(0.0, 0.34, 0.80), v(0.0, 1.0, 0.16))
+    m.add_at(turned([(0.0, 0.0), (0.29, 0.0), (0.31, 0.03), (0.325, 0.14), (0.345, 0.16), (0.335, 0.18), (0.355, 0.34), (0.375, 0.36), (0.365, 0.38), (0.385, 0.50), (0.415, 0.52), (0.41, 0.55), (0.375, 0.54), (0.36, 0.42)], 28, 28.0), up, zinc)
+    m.add_at(turned([(0.37, 0.46), (0.0, 0.47)], 20, 30.0), up, Stuff { color: hue(0x7fc4e8), rough: 0.1 })
+    for q in [(0.0f32, 0.55f32, 0.0f32, 0.3f32, 0.20f32), (0.20, 0.52, 0.08, 1.1, 0.19), (-0.19, 0.53, 0.10, 2.2, 0.20), (0.10, 0.54, -0.20, 2.9, 0.18), (-0.13, 0.53, -0.17, 0.8, 0.19), (0.24, 0.50, -0.12, 1.9, 0.15), (-0.25, 0.51, -0.06, 2.6, 0.15), (0.02, 0.52, 0.22, 1.5, 0.18), (0.04, 0.67, -0.03, 2.4, 0.17)] {
+        m.add_at(crate(v(q.4, q.4, q.4), 0.026, 1, bloodshot.Transform3D {}), up.compose(at(q.0, q.1, q.2)).rotated_about(v(0.4, 0.7, 0.55).unit(), q.3), Stuff { color: hue(0xcdeefd), rough: 0.05 })
+        m.repaint { p, n, s => Stuff { color: hue(0xa9dcf5).lerp(hue(0xf4fcff), unit01(n.y * 0.5 + 0.5)), ..s } }
+    }
+    // ring handles, and tongs for a wing
+    for s in [-1.0f32, 1.0] { m.add_at(bloodshot.mesh_torus(0.085, 0.018, 18, 6), lying_x(v(s * 0.415, 0.60, 0.86)), metal(GOLD, 0.25)); m.add_at(orb(v(0.0, 0.0, 0.0), v(0.035, 0.05, 0.035), 8, 5), at(s * 0.39, 0.69, 0.865), metal(GOLD, 0.25)) }
+    m.pair(pipe([v(0.20, 0.30, -1.0), v(0.44, 0.27, -1.16), v(0.52, 0.27, -1.0), v(0.46, 0.27, -0.95)], 0.03, 0.024, 8, 4), zinc)
+    m.add(bar(v(-0.24, 0.295, -1.05), v(0.24, 0.295, -1.05), 0.036, 0.036, 8), zinc)
+    // engine of two ice cubes on the nose
+    m.pair(crate(v(0.20, 0.20, 0.22), 0.03, 1, at(0.125, 0.64, -0.70).rotated_about(v(0.0, 1.0, 0.0), 0.2)), Stuff { color: hue(0xc4ebfc), rough: 0.05 })
+    m.add_at(crate(v(0.46, 0.05, 0.34), 0.02, 1, bloodshot.Transform3D {}), at(0.0, 0.565, -0.70), zinc)
+    eyes_of_light(mut m, 0.25, 0.47, -1.00, 0.08, zinc)
+    tail_lights(mut m, 0.22, 0.44, 1.14, 0.055)
+    exhaust(mut m, 0.42, 0.44, 0.98, 0.06, 0.35, zinc)
+    cockpit(mut m, 0x24466b, livery(0.3))?
+    axles(mut m, metal(0x8a97a5, 0.35))
+}
+
+fn barrel(mut m: Model) fails { bloodshot.Error } {
+    let oak = Stuff { rough: 0.55, ..matt(0xa9662f) }; let iron = metal(0x57565a, 0.42)
+    // the hull is half a barrel, cut open
+    m.clay([egg(v(0.0, 0.40, -0.15), v(0.44, 0.29, 1.35)), brick(v(0.0, 0.42, -0.10), v(0.47, 0.34, 0.92), 0.03).keep(0.02), hole()], 0.022, 1400, oak)?
+    m.repaint { p, n, s => { let a = std.f32.atan2(p.y - 0.40, p.x) * 4.4; let k = std.f32.fract(a + 40.0); s.shade(if k < 0.10 { 0.45 } else { 0.86 + 0.28 * std.f32.fract(std.f32.floor(a + 40.0) * 0.618) }) } }
+    for z in [-0.92f32, -0.62, 0.70] { let k = 1.0 - (z + 0.15) * (z + 0.15) / 1.8225; let q = k.sqrt(); m.add_at(hooped(0.44 * q + 0.008, 0.29 * q + 0.008, 0.035), at(0.0, 0.40, z), iron) }
+    // a small barrel across the back, with the tap
+    let keg = turned([(0.0, -0.44), (0.17, -0.44), (0.185, -0.46), (0.235, -0.24), (0.25, 0.0), (0.235, 0.24), (0.185, 0.46), (0.17, 0.44), (0.0, 0.44)], 24, 40.0)
+    m.add_at(keg, lying_x(v(0.0, 0.74, 0.86)), oak)
+    m.repaint { p, n, s => { let a = std.f32.atan2(p.y - 0.74, p.z - 0.86) * 2.55; let k = std.f32.fract(a + 40.0); if n.x.abs() > 0.9 { s.shade(0.8) } else { s.shade(if k < 0.08 { 0.5 } else { 0.9 + 0.3 * std.f32.fract(std.f32.floor(a + 40.0) * 0.618) }) } } }
+    for x in [-0.36f32, -0.16, 0.16, 0.36] { m.add_at(turned([(0.212, -0.02), (if x.abs() > 0.2 { 0.224 } else { 0.252 }, -0.022), (if x.abs() > 0.2 { 0.224 } else { 0.252 }, 0.022), (0.212, 0.02)], 24, 30.0), lying_x(v(x, 0.74, 0.86)), livery(0.3)) }
+    m.pair(crate(v(0.06, 0.34, 0.22), 0.02, 1, at(0.27, 0.52, 0.84)), iron)
+    m.add(bar(v(0.0, 0.70, 1.08), v(0.0, 0.70, 1.22), 0.035, 0.035, 10), metal(GOLD, 0.2)); m.add(bar(v(0.0, 0.72, 1.20), v(0.0, 0.58, 1.22), 0.034, 0.040, 10), metal(GOLD, 0.2))
+    m.add(bar(v(-0.075, 0.80, 1.17), v(0.075, 0.80, 1.17), 0.018, 0.018, 7), metal(GOLD, 0.2)); m.add(bar(v(0.0, 0.70, 1.17), v(0.0, 0.80, 1.17), 0.016, 0.016, 7), metal(GOLD, 0.2))
+    m.add_at(crate(v(0.86, 0.12, 0.07), 0.03, 1, bloodshot.Transform3D {}), at(0.0, 0.30, -1.09), iron)
+    m.add_at(crate(v(0.50, 0.17, 0.03), 0.012, 1, bloodshot.Transform3D {}), at(0.0, 0.46, -1.025), livery(0.3))
+    eyes_of_light(mut m, 0.31, 0.62, -0.93, 0.08, metal(GOLD, 0.25))
+    tail_lights(mut m, 0.30, 0.42, 0.835, 0.055)
+    exhaust(mut m, 0.44, 0.36, 0.96, 0.06, 0.2, iron)
+    cockpit(mut m, 0x3b2418, livery(0.3))?
+    axles(mut m, iron)
+}
+/// An iron band around an oval, in XY.
+fn hooped(rx: f32, ry: f32, wide: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    let n: u64 = 32
+    for i in 0..n + 1 { let a = TAU * i.to_f32() / n.to_f32(); let q = v(cos(a) * rx, sin(a) * ry, 0.0); let o = v(cos(a) / rx, sin(a) / ry, 0.0).unit()
+        for z in [-wide, wide] { m.vertex(q.add(o.mul(0.012)).add(v(0.0, 0.0, z)), o, 0.0, 0.0) }
+        for z in [-1.0f32, 1.0] { m.vertex(q.add(o.mul(0.012)).add(v(0.0, 0.0, z * wide)), v(0.0, 0.0, z), 0.0, 0.0); m.vertex(q.sub(o.mul(0.02)).add(v(0.0, 0.0, z * wide)), v(0.0, 0.0, z), 0.0, 0.0) }
+        if i > 0 { let b = i * 6; let c = b - 6
+            m.triangle(c, b, b + 1); m.triangle(c, b + 1, c + 1)
+            m.triangle(c + 2, c + 3, b + 3); m.triangle(c + 2, b + 3, b + 2); m.triangle(c + 4, b + 4, b + 5); m.triangle(c + 4, b + 5, c + 5) }
+    }
+    m
+}
+
+fn martini(mut m: Model) fails { bloodshot.Error } {
+    // a wedge, low at the front
+    m.clay([pill(v(0.0, 0.34, 0.30), v(0.0, 0.27, -1.02), 0.27, 0.07), brick(v(0.0, 0.32, 0.10), v(0.42, 0.11, 0.66), 0.10).melt(0.14), egg(v(0.42, 0.38, 0.56), v(0.13, 0.15, 0.44)).twin().melt(0.10), hole()], 0.020, 1300, livery(0.14))?
+    // the glass behind is the nozzle
+    let away = along(v(0.0, 0.52, 0.62), v(0.0, 0.20, 1.0))
+    m.next_part(.Glass)
+    m.add_at(turned([(0.05, 0.0), (0.44, 0.52), (0.425, 0.52), (0.04, 0.02)], 32, 30.0), away, Stuff { color: hue(0xe8fff4), rough: 0.04 })
+    m.part = 0
+    m.add_at(turned([(0.0, 0.04), (0.055, 0.045), (0.345, 0.42), (0.0, 0.42)], 28, 40.0), away, Stuff { color: hue(0xdaf3a0), rough: 0.05 })
+    m.add_at(bloodshot.mesh_torus(0.432, 0.013, 32, 6), away.compose(at(0.0, 0.52, 0.0)), Stuff { color: hue(0xffffff), rough: 0.04 })
+    // three olives on a pick
+    let a = away.compose(at(0.0, 0.47, 0.0))
+    m.add(bar(a.point(v(-0.52, 0.10, 0.10)), a.point(v(0.52, 0.02, -0.10)), 0.012, 0.012, 6), matt(0xd9a55c))
+    for i in 0..3u64 { let x = (i.to_f32() - 1.0) * 0.205; let q = a.point(v(x, 0.06 - x * 0.077, -x * 0.19))
+        m.add(orb(q, v(0.105, 0.088, 0.088), 16, 9), gloss(0x8aa838)); m.add(orb(q.add(v(0.085, 0.0, 0.0)), v(0.032, 0.034, 0.034), 8, 5), gloss(0xd8321f)) }
+    // front wing: the pick again, an olive at each end
+    m.add_at(crate(v(1.12, 0.03, 0.26), 0.012, 1, bloodshot.Transform3D {}), at(0.0, 0.17, -1.03).rotated_about(v(1.0, 0.0, 0.0), 0.10), gloss(0x24331a))
+    m.pair(crate(v(0.03, 0.17, 0.32), 0.012, 1, at(0.57, 0.22, -1.02)), livery(0.14))
+    m.add_at(tile([(-0.14, -0.50), (0.14, -0.50), (0.045, 0.32), (-0.045, 0.32)], 0.012, 0.01), bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.10, -1.0).unit(), z: v(0.0, 1.0, 0.10).unit(), origin: v(0.0, 0.535, -0.62) }.rotated_about(v(1.0, 0.0, 0.0), -0.10), gloss(0xd8321f))
+    eyes_of_light(mut m, 0.18, 0.40, -0.80, 0.06, metal(CHROME, 0.2))
+    tail_lights(mut m, 0.40, 0.42, 0.985, 0.05)
+    exhaust(mut m, 0.17, 0.30, 0.92, 0.055, 0.1, metal(CHROME, 0.2))
+    cockpit(mut m, 0x2b3a1c, livery(0.3))?
+    axles(mut m, metal(0x9aa0a8, 0.3))
+}
+
+fn tiki(mut m: Model) fails { bloodshot.Error } {
+    let husk = matt(0x6b3f22)
+    let shell: Vec<Blob> = [egg(v(0.0, 0.50, 0.08), v(0.54, 0.40, 0.86)), half(v(0.0, 0.56, 0.0), v(0.0, 1.0, -0.05)).keep(0.02), egg(v(0.0, 0.62, 0.12), v(0.42, 0.34, 0.66)).cut(0.02)]
+    m.clay(shell, 0.022, 1300, husk)?
+    m.repaint { p, n, s => {
+        let inside = egg(v(0.0, 0.62, 0.12), v(0.44, 0.36, 0.68)).far(p) < 0.0
+        if n.y > 0.6 && p.y > 0.5 { matt(0xfff6e4) } else if inside { satin(0xf4e7cf) } else { s.shade(0.75 + 0.6 * std.f32.fract(sin(p.x * 31.0 + p.z * 47.0 + p.y * 67.0) * 7.3).abs()) }
+    } }
+    // hair of the coconut, combed back
+    // bamboo frame
+    let cane = Stuff { rough: 0.35, ..matt(0xd8b45a) }
+    m.pair(pipe([v(0.18, 0.24, -1.02), v(0.42, 0.24, -0.62), v(0.47, 0.24, 0.10), v(0.42, 0.26, 0.92)], 0.045, 0.045, 9, 5), cane)
+    m.repaint { p, n, s => if std.f32.fract(p.z * 3.1 + 10.0) < 0.10 { s.shade(0.55) } else { s } }
+    for z in [-1.02f32, 0.94] { m.add(bar(v(-0.46, 0.27, z), v(0.46, 0.27, z), 0.05, 0.05, 10), cane) }
+    m.add_at(crate(v(0.62, 0.06, 0.46), 0.03, 1, bloodshot.Transform3D {}), at(0.0, 0.40, -0.80).rotated_about(v(1.0, 0.0, 0.0), 0.30), livery(0.3))
+    // a tiki face on the nose
+    m.clay([brick(v(0.0, 0.46, -0.98), v(0.22, 0.24, 0.09), 0.05).turn(v(1.0, 0.0, 0.0), 0.12), brick(v(0.11, 0.54, -1.06), v(0.075, 0.045, 0.06), 0.02).twin().cut(0.01), brick(v(0.0, 0.36, -1.05), v(0.15, 0.055, 0.06), 0.02).cut(0.01), brick(v(0.0, 0.48, -1.07), v(0.04, 0.10, 0.05), 0.03).melt(0.03)], 0.014, 620, satin(0x9a5a2c))?
+    m.pair(orb(v(0.11, 0.54, -1.045), v(0.045, 0.030, 0.02), 10, 6), lamp(0xffd27a, 0.30))
+    for i in 0..5u64 { let x = (i.to_f32() - 2.0) * 0.058; m.add_at(crate(v(0.046, 0.055, 0.03), 0.008, 1, bloodshot.Transform3D {}), at(x, 0.365 + (if i % 2 == 0 { 0.02 } else { -0.02 }), -1.045), matt(0xfff3dc)) }
+    // the paper umbrella
+    let top = along(v(0.0, 0.52, 0.78), v(0.10, 1.0, 0.34))
+    m.add(bar(top.point(v(0.0, 0.0, 0.0)), top.point(v(0.0, 0.98, 0.0)), 0.018, 0.018, 7), matt(0xe2bf83))
+    let shade = bloodshot.Mesh3D {}
+    let sides: u64 = 12
+    for i in 0..sides { let a = TAU * i.to_f32() / sides.to_f32(); let b = TAU * (i.to_f32() + 1.0) / sides.to_f32(); let c = (a + b) * 0.5
+        let tip = v(0.0, 0.96, 0.0); let p = v(cos(a) * 0.60, 0.70, sin(a) * 0.60); let q = v(cos(b) * 0.60, 0.70, sin(b) * 0.60); let h = v(cos(c) * 0.55, 0.765, sin(c) * 0.55)
+        for t in [(tip, h, p), (tip, q, h)] { let n = t.1.sub(t.0).cross(t.2.sub(t.0)).unit()
+            let o = shade.positions.len(); shade.vertex(t.0, n, 0.0, 0.0); shade.vertex(t.1, n, 0.0, 0.0); shade.vertex(t.2, n, 0.0, 0.0); shade.triangle(o, o + 1, o + 2)
+            let d = v(0.0, -0.012, 0.0); let u = shade.positions.len(); let k = n.mul(-1.0); shade.vertex(t.0.add(d), k, 0.0, 0.0); shade.vertex(t.2.add(d), k, 0.0, 0.0); shade.vertex(t.1.add(d), k, 0.0, 0.0); shade.triangle(u, u + 1, u + 2) } }
+    m.add_at(shade, top, livery(0.6))
+    let back = top
+    m.repaint { p, n, s => { let q = p.sub(back.origin); let l = v(q.dot(back.x), q.dot(back.y), q.dot(back.z)); let r = (l.x * l.x + l.z * l.z).sqrt(); if r > 0.5 || r < 0.05 { matt(0xfff1d6) } else { s } } }
+    m.add_at(orb(v(0.0, 0.0, 0.0), v(0.03, 0.04, 0.03), 8, 5), top.compose(at(0.0, 0.98, 0.0)), gloss(0xd8321f))
+    tail_lights(mut m, 0.24, 0.42, 0.90, 0.055)
+    exhaust(mut m, 0.42, 0.40, 0.92, 0.06, 0.3, cane)
+    cockpit(mut m, 0x2f5a3a, livery(0.3))?
+    axles(mut m, matt(0x5a3a22))
+}
+
+fn siphon(mut m: Model) fails { bloodshot.Error } {
+    let blue = Stuff { color: hue(0x1d6fc4), rough: 0.06 }; let steel = metal(0xe9edf2, 0.12)
+    // a torpedo of blue glass
+    m.clay([egg(v(0.0, 0.44, -0.20), v(0.35, 0.29, 0.98)), egg(v(0.0, 0.46, 0.42), v(0.33, 0.29, 0.48)).melt(0.12), hole()], 0.022, 1500, blue)?
+    m.repaint { p, n, s => Stuff { color: hue(0x0f3f93).lerp(hue(0x3fa4ea), unit01(0.5 + n.y * 0.6)), ..s } }
+    // the wire net around old siphons
+    for k in 0..8u64 {
+        let line: Vec<bloodshot.V3> = []
+        for i in 0..9u64 { let t = i.to_f32() / 8.0; let z = mix(-1.02, -0.34, t); let q = most(1.0 - (z + 0.20) * (z + 0.20) / 0.9604, 0.02).sqrt()
+            let a = TAU * k.to_f32() / 8.0 + (if k % 2 == 0 { 1.0 } else { -1.0 }) * t * 1.35; line.push(v(cos(a) * 0.355 * q, 0.44 + sin(a) * 0.295 * q, z)) }
+        m.add(pipe(line.view_of(), 0.011, 0.011, 5, 1), steel)
+    }
+    m.add_at(hooped(0.352, 0.292, 0.03), at(0.0, 0.44, -0.33), steel)
+    m.add_at(turned([(0.0, -0.02), (0.13, 0.0), (0.12, 0.05), (0.05, 0.10), (0.0, 0.17)], 18, 40.0), along(v(0.0, 0.44, -1.13), v(0.0, 0.0, -1.0)), livery(0.15))
+    // the head: valve, lever, spout
+    let neck = along(v(0.0, 0.50, 0.78), v(0.0, 0.10, 1.0))
+    m.add_at(turned([(0.26, 0.0), (0.27, 0.05), (0.20, 0.09), (0.18, 0.13), (0.205, 0.15), (0.205, 0.27), (0.15, 0.32), (0.0, 0.33)], 26, 30.0), neck, steel)
+    m.add_at(turned([(0.21, 0.17), (0.216, 0.175), (0.216, 0.245), (0.21, 0.25)], 26, 30.0), neck, livery(0.15))
+    m.add(pipe([v(0.0, 0.62, 0.90), v(0.0, 0.84, 0.92), v(0.0, 0.95, 1.06), v(0.0, 0.88, 1.24)], 0.060, 0.045, 12, 5), steel)
+    m.add_at(turned([(0.040, 0.0), (0.056, 0.01), (0.056, 0.05), (0.040, 0.06), (0.036, 0.02), (0.0, 0.02)], 14, 30.0), along(v(0.0, 0.89, 1.22), v(0.0, -0.55, 1.0)), metal(GOLD, 0.2))
+    m.add(pipe([v(0.0, 0.88, 0.86), v(0.0, 1.00, 0.84), v(0.0, 1.05, 1.02), v(0.0, 1.03, 1.22)], 0.026, 0.040, 9, 4), livery(0.15))
+    // gas cartridges for exhausts
+    m.pair({ let f = bloodshot.Mesh3D {}; f.push_mesh(turned([(0.0, -0.02), (0.07, 0.0), (0.095, 0.08), (0.095, 0.42), (0.06, 0.52), (0.045, 0.56), (0.055, 0.62), (0.04, 0.625), (0.0, 0.60)], 16, 40.0), along(v(0.40, 0.40, 0.44), v(0.0, 0.14, 1.0))); f }, metal(0xe05a2b, 0.25))
+    m.pair(crate(v(0.12, 0.05, 0.30), 0.02, 1, at(0.33, 0.36, 0.62)), steel)
+    // wing plates
+    m.pair({ let f = bloodshot.Mesh3D {}; f.push_mesh(plate([(0.0, 0.0), (0.42, 0.0), (0.30, 0.20), (0.10, 0.20)], 0.035, 0.01), bloodshot.Transform3D { x: v(0.0, 0.0, 1.0), y: v(1.0, -0.15, 0.0).unit(), z: v(0.15, 1.0, 0.0).unit().mul(-1.0), origin: v(0.28, 0.44, -0.98) }); f }, livery(0.15))
+    eyes_of_light(mut m, 0.17, 0.66, -0.86, 0.062, steel)
+    tail_lights(mut m, 0.17, 0.40, 1.035, 0.045)
+    cockpit(mut m, 0x8c2f22, livery(0.3))?
+    axles(mut m, metal(0xb8bec6, 0.25))
+}
+
+pub const KART_NAMES: [str; 8] = ["Spritz", "Bottiglia", "Shaker", "Secchiello", "Botte", "Martini", "Tiki", "Sifone"]
+
+/// Part 0 the body, 1 the front wheel, 2 the rear wheel, both on their own origin, then glass.
+pub fn kart(n: u32) -> Model fails { bloodshot.Error } {
+    let m = Model.new(n, KART_NAMES[n.to_u64() - 1])
+    match n { 1 => spritz(mut m)?, 2 => bottle(mut m)?, 3 => shaker(mut m)?, 4 => bucket(mut m)?, 5 => barrel(mut m)?, 6 => martini(mut m)?, 7 => tiki(mut m)?, _ => siphon(mut m)? }
+    // glass goes behind the wheels
+    let glass = m.finish.len() > 1
+    if glass { for s in mut m.solids { if s.part == 1 { s.part = 3 } } }
+    m.finish = if glass { [.Plain, .Plain, .Plain, .Glass] } else { [.Plain, .Plain, .Plain] }
+    let near = Model.new(0, "wheels")
+    for front in [true, false] {
+        let w = Model.new(0, "wheel"); wheel(mut w, n, front)
+        for side in [1.0f32, -1.0] { let p = wheel_place(front, side); for s in w.solids { near.add_at(s.mesh, p, matt(0)) } }
+        w.settle(Shade { reach: 0.35, dark: 0.25 }, [])
+        for s in move w.solids { s.part = if front { 1 } else { 2 }; m.solids.push(move s) }
+    }
+    let block: Vec<bloodshot.Mesh3D> = []; for s in near.solids { block.push(s.mesh.clone()) }
+    let body = Model { id: n, name: m.name.clone(), finish: m.finish.clone() }
+    let wheels: Vec<Solid> = []
+    for s in move m.solids { if s.part == 1 || s.part == 2 { wheels.push(move s) } else { body.solids.push(move s) } }
+    body.settle(Shade { floor: .Some(0.0) }, block.view_of())
+    for s in move wheels { body.solids.push(move s) }
+    body
+}
+pub fn wheel_place(front: bool, side: f32) -> bloodshot.Transform3D {
+    let p = if front { v(0.64 * side, FRONT_R, -0.78) } else { v(0.66 * side, REAR_R, 0.66) }
+    if side > 0.0 { bloodshot.Transform3D.at(p) } else { bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0), origin: p } }
+}

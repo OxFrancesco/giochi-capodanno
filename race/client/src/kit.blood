@@ -1,0 +1,234 @@
+/// The controls every screen uses, in one look: dark panels, one coral button, the same corner everywhere.
+namespace client
+
+pub const DARK: u32 = 0x111214
+pub const CARD: u32 = 0x191a1e
+pub const GREY: u32 = 0x2b2c32
+pub const LINE: u32 = 0x3a3b42
+pub const TEXT: u32 = 0xeeeff1
+pub const QUIET: u32 = 0xa9abb2
+pub const CORAL: u32 = 0xe8654f
+pub const INK: u32 = 0x0f1012
+pub const CORNER: f32 = 10.0
+
+@derive(Copy, Eq)
+pub enum Kind { Main, Plain, Ghost }
+
+@derive(Copy)
+priv struct Spot { id: u32, at: engine.Rect }
+
+/// What the screens share: the font, what is pressed, what the keys point at, and what should be heard.
+pub struct Ui {
+    pub font: engine.Font
+    pub big: engine.Font
+    pub presses: engine.Presses
+    pub sound: engine.Commands
+    pub buzz: u32 = 0
+    /// Where the arrow keys are. 0 until somebody uses them.
+    focus: u32 = 0
+    spots: Vec<Spot>
+    pick: bool = false
+    pub leave: bool = false
+}
+
+pub fn Ui.new() -> Ui {
+    Ui { font: engine.Font.plain(), big: engine.Font.plain(), presses: engine.Presses.new(), sound: engine.Commands.new(), spots: Vec.with_capacity<Spot>(48) }
+}
+
+/// Reads the menu keys and moves the focus to the next button that way.
+pub fn Ui.frame(mut u: Ui, i: engine.Input, dt: f32) {
+    u.presses.frame(dt)
+    u.pick = false
+    u.leave = false
+    for t in i.taps() {
+        match t {
+            .At { .. } => u.focus = 0
+            .Pick => u.pick = true
+            .Leave => u.leave = true
+            .Up => u.move_focus(0.0, -1.0)
+            .Down => u.move_focus(0.0, 1.0)
+            .Left => u.move_focus(-1.0, 0.0)
+            .Right => u.move_focus(1.0, 0.0)
+        }
+    }
+    u.spots.clear()
+}
+
+priv fn Ui.move_focus(mut u: Ui, dx: f32, dy: f32) {
+    let from = engine.Rect {}
+    let have = false
+    for s in u.spots { if s.id == u.focus { from = s.at; have = true } }
+    if !have {
+        if u.spots.len() > 0 { u.focus = u.spots[0].id }
+        return
+    }
+    let best: f32 = 1.0e9
+    let to = u.focus
+    for s in u.spots {
+        let x = s.at.mid_x() - from.mid_x()
+        let y = s.at.mid_y() - from.mid_y()
+        let along = x * dx + y * dy
+        if along < 4.0 { continue }
+        let far = along + (x * dy + y * dx).abs() * 2.0
+        if far < best { best = far; to = s.id }
+    }
+    u.focus = to
+}
+
+/// Something that can be pressed. The caller draws it at `Press.at`.
+pub fn Ui.press(mut u: Ui, mut q: Vec<engine.Quad>, mut i: engine.Input, id: u32, r: engine.Rect) -> engine.Press {
+    let p = u.presses.button(mut i, id, r)
+    u.spots.push(Spot { id, at: r })
+    if u.focus == id {
+        engine.box_line(mut q, r.inset(-4.0), engine.hex(CORAL, 0.0), CORNER + 4.0, 2.5, engine.hex(TEXT, 0.95))
+        if u.pick {
+            p.hit = true
+            u.pick = false
+        }
+    }
+    if p.hit {
+        u.sound.cue(.Tap)
+        u.buzz = std.num.max(u.buzz, 8)
+    }
+    p
+}
+
+pub fn style(size: f32, rgb: u32, align: engine.Align) -> engine.TextStyle {
+    engine.TextStyle { size, color: engine.hex(rgb, 1.0), align, track: if size > 26.0 { -0.02 } else { 0.0 } }
+}
+
+pub fn Ui.label(u: Ui, mut q: Vec<engine.Quad>, r: engine.Rect, s: str, size: f32, rgb: u32, align: engine.Align) {
+    engine.text_in(mut q, u.font, s, r, style(size, rgb, align))
+}
+
+pub fn Ui.button(mut u: Ui, mut q: Vec<engine.Quad>, mut i: engine.Input, id: u32, r: engine.Rect, s: str, kind: Kind) -> bool {
+    let p = u.press(mut q, mut i, id, r)
+    let fill = match kind {
+        .Main => engine.blend(engine.hex(CORAL, 1.0), engine.hex(0xc9503c, 1.0), p.push)
+        .Plain => engine.blend(engine.hex(GREY, 0.94), engine.hex(LINE, 0.97), p.push)
+        .Ghost => engine.hex(DARK, 0.35 + 0.3 * p.push)
+    }
+    engine.box(mut q, p.at, fill, CORNER)
+    u.label(mut q, p.at.inset(10.0), s, 17.0, if kind is .Main { INK } else { TEXT }, .Center)
+    p.hit
+}
+
+/// A round-cornered button with a drawing instead of a word. `draw` 0 back, 1 share, 2 left, 3 right, 4 pause.
+pub fn Ui.icon(mut u: Ui, mut q: Vec<engine.Quad>, mut i: engine.Input, id: u32, r: engine.Rect, draw: u8, on: bool) -> bool {
+    if !on {
+        chevron(mut q, r, draw, engine.hex(QUIET, 0.3))
+        return false
+    }
+    let p = u.press(mut q, mut i, id, r)
+    engine.box(mut q, p.at, engine.hex(GREY, 0.75 + 0.22 * p.push), CORNER)
+    chevron(mut q, p.at, draw, engine.hex(TEXT, 1.0))
+    p.hit
+}
+
+priv fn chevron(mut q: Vec<engine.Quad>, r: engine.Rect, draw: u8, c: math.Vec4) {
+    let x = r.mid_x()
+    let y = r.mid_y()
+    if draw == 1 {
+        // An arrow going up out of a tray.
+        engine.line(mut q, x, y + 3.0, x, y - 8.0, 2.4, c)
+        engine.line(mut q, x - 4.5, y - 4.0, x, y - 8.5, 2.4, c)
+        engine.line(mut q, x + 4.5, y - 4.0, x, y - 8.5, 2.4, c)
+        engine.line(mut q, x - 7.5, y + 1.0, x - 7.5, y + 8.0, 2.4, c)
+        engine.line(mut q, x + 7.5, y + 1.0, x + 7.5, y + 8.0, 2.4, c)
+        engine.line(mut q, x - 7.5, y + 8.0, x + 7.5, y + 8.0, 2.4, c)
+        return
+    }
+    if draw == 4 {
+        engine.line(mut q, x - 4.5, y - 6.0, x - 4.5, y + 6.0, 3.6, c)
+        engine.line(mut q, x + 4.5, y - 6.0, x + 4.5, y + 6.0, 3.6, c)
+        return
+    }
+    let d: f32 = if draw == 3 { 1.0 } else { -1.0 }
+    engine.line(mut q, x - 3.0 * d, y - 6.5, x + 3.5 * d, y, 2.6, c)
+    engine.line(mut q, x - 3.0 * d, y + 6.5, x + 3.5 * d, y, 2.6, c)
+}
+
+pub fn panel(mut q: Vec<engine.Quad>, r: engine.Rect) {
+    engine.shadow(mut q, r, CORNER, 10.0, 26.0, engine.hex(0x000000, 0.35))
+    engine.box(mut q, r, engine.hex(CARD, 0.9), CORNER)
+}
+
+/// A name and a value with an arrow on each side. Answers -1, 0 or 1. `id` and `id + 1` are used.
+pub fn Ui.stepper(mut u: Ui, mut q: Vec<engine.Quad>, mut i: engine.Input, id: u32, r: engine.Rect, name: str, value: str, less: bool, more: bool, mine: bool) -> i32 {
+    let left = r
+    let box = left.cut_right(std.f32.min(r.w * 0.56, 230.0))
+    u.label(mut q, left, name, 16.0, QUIET, .Left)
+    if !mine {
+        u.label(mut q, box, value, 17.0, TEXT, .Right)
+        return 0
+    }
+    let side = std.f32.min(r.h, 44.0)
+    let a = box.place(0.0, 0.5, side, side - 4.0)
+    let b = box.place(1.0, 0.5, side, side - 4.0)
+    let out: i32 = 0
+    if u.icon(mut q, mut i, id, a, 2, less) { out = -1 }
+    if u.icon(mut q, mut i, id + 1, b, 3, more) { out = 1 }
+    u.label(mut q, engine.Rect.new(a.right() + 4.0, r.y, b.x - a.right() - 8.0, r.h), value, 17.0, TEXT, .Center)
+    out
+}
+
+pub fn rule(mut q: Vec<engine.Quad>, r: engine.Rect) {
+    engine.box(mut q, engine.Rect.new(r.x, r.bottom() - 0.5, r.w, 1.0), engine.hex(TEXT, 0.09), 0.0)
+}
+
+/// The picture of an item, drawn from shapes. `size` is the side of the square it fills.
+pub fn item_picture(mut q: Vec<engine.Quad>, item: rules.Item, x: f32, y: f32, size: f32, alpha: f32) {
+    let s = size / 40.0
+    match item {
+        .None => ()
+        .Fizz => bottle(mut q, x, y, s, alpha)
+        .TripleFizz => {
+            bottle(mut q, x - 11.0 * s, y + 3.0 * s, s * 0.72, alpha)
+            bottle(mut q, x + 11.0 * s, y + 3.0 * s, s * 0.72, alpha)
+            bottle(mut q, x, y - 1.0 * s, s * 0.84, alpha)
+        }
+        .Cork => {
+            block(mut q, x, y + 6.0 * s, 17.0 * s, 18.0 * s, 3.0 * s, engine.hex(0xcf9a62, alpha))
+            block(mut q, x, y - 6.0 * s, 25.0 * s, 13.0 * s, 6.0 * s, engine.hex(0xe8b87c, alpha))
+            block(mut q, x, y + 1.5 * s, 19.0 * s, 2.5 * s, 1.0 * s, engine.hex(0x8d6236, alpha))
+        }
+        .Seeker => {
+            // An olive with a red eye that looks for somebody.
+            block(mut q, x, y, 32.0 * s, 26.0 * s, 13.0 * s, engine.hex(0x7fa63a, alpha))
+            block(mut q, x + 7.0 * s, y, 13.0 * s, 13.0 * s, 6.5 * s, engine.hex(0xf4f1e6, alpha))
+            block(mut q, x + 9.0 * s, y, 7.0 * s, 7.0 * s, 3.5 * s, engine.hex(0xd23b2a, alpha))
+            engine.line(mut q, x - 13.0 * s, y - 9.0 * s, x - 18.0 * s, y - 15.0 * s, 3.0 * s, engine.hex(0xe6b062, alpha))
+        }
+        .Spill => {
+            block(mut q, x, y + 7.0 * s, 36.0 * s, 13.0 * s, 6.5 * s, engine.hex(0xf08a2c, alpha))
+            block(mut q, x - 8.0 * s, y + 1.0 * s, 15.0 * s, 13.0 * s, 6.5 * s, engine.hex(0xf08a2c, alpha))
+            block(mut q, x + 10.0 * s, y - 9.0 * s, 8.0 * s, 10.0 * s, 4.0 * s, engine.hex(0xf6ab5c, alpha))
+            block(mut q, x - 8.0 * s, y + 1.0 * s, 8.0 * s, 3.0 * s, 1.5 * s, engine.hex(0xffd9a8, alpha))
+        }
+        .Bubble => {
+            q.push(engine.Quad {
+                rect: math.Vec4.new(x - 17.0 * s, y - 17.0 * s, 34.0 * s, 34.0 * s), radius: 17.0 * s
+                color: engine.hex(0x8fdcf0, 0.5 * alpha), color_low: engine.hex(0x4aa6d8, 0.25 * alpha), border: 2.5 * s, border_color: engine.hex(0xd5f5ff, alpha)
+            })
+            block(mut q, x - 6.0 * s, y - 7.0 * s, 9.0 * s, 6.0 * s, 3.0 * s, engine.hex(0xffffff, 0.9 * alpha))
+        }
+        .Storm => {
+            block(mut q, x, y - 6.0 * s, 34.0 * s, 15.0 * s, 7.5 * s, engine.hex(0xc9ccd6, alpha))
+            block(mut q, x - 4.0 * s, y - 11.0 * s, 18.0 * s, 17.0 * s, 8.5 * s, engine.hex(0xc9ccd6, alpha))
+            engine.line(mut q, x + 3.0 * s, y + 2.0 * s, x - 4.0 * s, y + 9.0 * s, 4.0 * s, engine.hex(0xffd54a, alpha))
+            engine.line(mut q, x - 4.0 * s, y + 9.0 * s, x + 4.0 * s, y + 9.0 * s, 4.0 * s, engine.hex(0xffd54a, alpha))
+            engine.line(mut q, x + 4.0 * s, y + 9.0 * s, x - 3.0 * s, y + 18.0 * s, 4.0 * s, engine.hex(0xffd54a, alpha))
+        }
+    }
+}
+
+priv fn block(mut q: Vec<engine.Quad>, x: f32, y: f32, w: f32, h: f32, r: f32, c: math.Vec4) {
+    engine.box(mut q, engine.Rect.new(x - w * 0.5, y - h * 0.5, w, h), c, r)
+}
+
+priv fn bottle(mut q: Vec<engine.Quad>, x: f32, y: f32, s: f32, alpha: f32) {
+    block(mut q, x, y + 6.0 * s, 17.0 * s, 24.0 * s, 5.0 * s, engine.hex(0xe8654f, alpha))
+    block(mut q, x, y - 9.0 * s, 8.0 * s, 13.0 * s, 3.0 * s, engine.hex(0xe8654f, alpha))
+    block(mut q, x, y - 16.0 * s, 10.0 * s, 4.0 * s, 1.5 * s, engine.hex(0xf5e9d6, alpha))
+    block(mut q, x, y + 7.0 * s, 17.0 * s, 9.0 * s, 0.0, engine.hex(0xf5e9d6, alpha))
+}

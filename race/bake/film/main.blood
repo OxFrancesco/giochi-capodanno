@@ -1,0 +1,60 @@
+/// Bakes the look of the kart race. `race models DIR`, `race pack DIR OUT`, or a film command line: `--set view=karts --stills DIR --at f0`.
+namespace bloodshot.race
+
+pub struct Shot { pub props: Vec<(u64, Prop, bloodshot.Transform3D)>, pub span: f32, pub aim: f32, pub turn: f32 }
+pub struct Rig { shots: Vec<Shot>, floor: bloodshot.MeshId, card: bloodshot.MeshId }
+
+/// Sheets: each frame is one shot with a row of models.
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v0: ui.View<bloodshot.PreviewMsg>) {
+        let root = v0.open_stack("race", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill })
+        let n = std.num.min<u64>((sample.t_ns * 60 + 30000000) / 1000000000, r.shots.len() - 1)
+        let q = r.shots[n]
+        let eye = v(sin(q.turn) * q.span * 5.2, q.aim + q.span * 1.5, -cos(q.turn) * q.span * 5.2)
+        let c = bloodshot.Camera3D { eye, target: v(0.0, q.aim, 0.0), fov_y_deg: 26.0, focus_distance: q.span * 5.4 }
+        stage.scene3d.begin_shutter(c, c, bloodshot.Trace3D { spp: 48u32, bounces: 5u32, denoise_passes: 2u32, coverage_filter: 0.6, environment: v(0.55, 0.62, 0.75), zenith: v(0.5, 0.6, 0.8), exposure: 0.8 })
+        for p in q.props { show(mut stage.scene3d, p.1, p.2) }
+        stage.scene3d.instance(r.floor, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(0.30, 0.29, 0.28), roughness: 0.7 })
+        stage.scene3d.directional(r.card, v(0.5, -0.8, 0.55).unit(), 1.5, v(7.0, 6.2, 5.2))
+        v0.end(move root)
+    }
+}
+
+fn film(mut p: bloodshot.FilmParams) -> bloodshot.Scene<Rig> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let view = p.text(bloodshot.TextParam { name: "view", domain: .Look, initial: "karts", max_bytes: 40, help: "What to show" })?
+    let g = bloodshot.Geometry3D {}
+    let shots = sheet(view, mut g)?
+    let n = shots.len()
+    let rig = Rig { shots: move shots, floor: g.add(bloodshot.Mesh3D.slab(v(4000.0, 0.02, 4000.0), 0.0)), card: g.add(bloodshot.Mesh3D.panel()) }
+    let seq = bloodshot.Seq.new(); let _ = seq.beat("Look"); let long = n * 1000000000 / 60 + 1
+    seq.seek(long)
+    bloodshot.Scene<Rig> { title: "Race", duration_ns: long, rig: move rig, geometry: move g, tl: seq.compile_timeline()?, audio: [], spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(1u8), ..bloodshot.CanvasSpec.hd1080p60() } }
+}
+
+fn tool(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error, std.sys.IoError } {
+    if args.len() == 0 { return .None }
+    match args[0] {
+        "models" => { bake_common(args[1])?; .Some(0) }
+        "scenery" => { bake_scenery(args[1], args[2])?; .Some(0) }
+        "sky-test" => { look_at_sky(args[1], args[2])?; .Some(0) }
+        "fonts" => { keep_fonts(args[1], args[2])?; .Some(0) }
+        "pack" => { write_pack(args[1], args[2], 4 * 1024 * 1024)?; .Some(0) }
+        _ => .None
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        try {
+            if tool(args)? is .Some(code) { return code }
+            let params = try { bloodshot.FilmParams.parse(args.clone())? } catch { u => return cli.report(u) }
+            params.apply_cli_overrides()?
+            let scene = film(mut params)?
+            match params.finish()? { .Some(opts) => bloodshot.run_scene_cli(scene, opts), .None => 0u8 }
+        } catch {
+            bloodshot.Error { detail, .. } => { std.sys.Stdio.eprintln("race: $detail"); 1u8 }
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("race: a file could not be read or written"); 1u8 }
+        }
+    }
+}

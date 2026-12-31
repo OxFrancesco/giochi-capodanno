@@ -3,6 +3,7 @@ Package {
     name: "rules"
     src: "src"
     caps: []
+    test_caps: [.Stdio, .Fs]
     deps: [
         Dep { name: "math", source: .Blood, caps: [] }
         Dep { name: "noise", source: .Blood, caps: [] }

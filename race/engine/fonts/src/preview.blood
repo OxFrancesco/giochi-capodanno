@@ -1,0 +1,170 @@
+/// Draws a few screens without a browser, with the same maths as the quad shader, to look at the fonts and the shapes:
+///
+///     preview web/packs/font.pack out.png
+namespace fonts.preview
+
+priv const WIDE: u64 = 844
+priv const HIGH: u64 = 390
+priv const DPR: u64 = 2
+
+priv struct Atlas { w: u64, h: u64, value: Vec<f32> }
+
+priv fn straight(x: u8) -> f32 {
+    let v = x.to_f32() / 255.0
+    if v <= 0.04045 { v / 12.92 } else { std.f32.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn sample(a: Atlas, u: f32, v: f32) -> f32 {
+    let x = std.f32.clamp(u * a.w.to_f32() - 0.5, 0.0, a.w.to_f32() - 1.001)
+    let y = std.f32.clamp(v * a.h.to_f32() - 0.5, 0.0, a.h.to_f32() - 1.001)
+    let (ix, iy) = (x.to_u64(), y.to_u64())
+    let (fx, fy) = (x - ix.to_f32(), y - iy.to_f32())
+    let at = iy * a.w + ix
+    let top = a.value[at] * (1.0 - fx) + a.value[at + 1] * fx
+    let low = a.value[at + a.w] * (1.0 - fx) + a.value[at + a.w + 1] * fx
+    top * (1.0 - fy) + low * fy
+}
+
+priv fn draw(quads: Vec<engine.Quad>, a: Atlas, mut px: Vec<f32>) {
+    let k = DPR.to_f32()
+    let w = WIDE * DPR
+    let h = HIGH * DPR
+    for q in quads {
+        let (hx, hy) = (q.rect.z * 0.5, q.rect.w * 0.5)
+        let (mx, my) = (q.rect.x + hx, q.rect.y + hy)
+        let grow = if q.field > 0.0 { 0.0 } else { q.soft + 1.0 / k }
+        let (s, c) = std.f32.sin_cos(q.rotate)
+        let ex = (c.abs() * (hx + grow) + s.abs() * (hy + grow)) * k
+        let ey = (s.abs() * (hx + grow) + c.abs() * (hy + grow)) * k
+        let from_x = std.f32.max(mx * k - ex, 0.0).to_u64()
+        let to_x = std.num.min((std.f32.max(mx * k + ex, 0.0)).to_u64() + 1, w)
+        let from_y = std.f32.max(my * k - ey, 0.0).to_u64()
+        let to_y = std.num.min((std.f32.max(my * k + ey, 0.0)).to_u64() + 1, h)
+        for y in from_y..to_y {
+            for x in from_x..to_x {
+                let ox = (x.to_f32() + 0.5) / k
+                let oy = (y.to_f32() + 0.5) / k
+                if ox < q.clip.x || oy < q.clip.y || ox > q.clip.z || oy > q.clip.w { continue }
+                let dx = ox - mx
+                let dy = oy - my
+                let ax = dx * c + dy * s
+                let ay = dy * c - dx * s
+                if ax.abs() > hx + grow || ay.abs() > hy + grow { continue }
+                let fx = ax / hx * 0.5 + 0.5
+                let fy = ay / hy * 0.5 + 0.5
+                let col = engine.blend(q.color, q.color_low, std.f32.clamp(fy, 0.0, 1.0))
+                let (r, g, b, alpha): (f32, f32, f32, f32) = (0.0, 0.0, 0.0, 0.0)
+                let e = q.border_color
+                if q.field > 0.0 {
+                    let t = sample(a, q.uv.x + (q.uv.z - q.uv.x) * fx, q.uv.y + (q.uv.w - q.uv.y) * fy)
+                    let per = (q.uv.z - q.uv.x) * a.w.to_f32() / (q.rect.z * k)
+                    let d = (t - 0.5) * std.f32.max(q.field / per, 1.0)
+                    let i = std.f32.clamp(d + 0.5, 0.0, 1.0)
+                    alpha = col.w * i
+                    let m = engine.blend(e, col, if q.border > 0.0 { i * col.w } else { 1.0 })
+                    if q.border > 0.0 { alpha = std.f32.max(std.f32.clamp(d + q.border * k + 0.5, 0.0, 1.0) * e.w, alpha) }
+                    r = m.x * alpha
+                    g = m.y * alpha
+                    b = m.z * alpha
+                } else {
+                    let rad = std.f32.min(q.radius, std.f32.min(hx, hy))
+                    let qx = ax.abs() - hx + rad
+                    let qy = ay.abs() - hy + rad
+                    let d = engine_len(std.f32.max(qx, 0.0), std.f32.max(qy, 0.0)) + std.f32.min(std.f32.max(qx, qy), 0.0) - rad
+                    let cover = if q.soft > 0.0 { 1.0 - std.f32.smoothstep(-q.soft, q.soft, d) } else { std.f32.clamp(0.5 - d * k, 0.0, 1.0) }
+                    let m = if q.border > 0.0 { std.f32.clamp(0.5 + (d + q.border) * k, 0.0, 1.0) * e.w } else { 0.0 }
+                    alpha = (col.w * (1.0 - m) + m) * cover
+                    r = (col.x * col.w * (1.0 - m) + e.x * m) * cover
+                    g = (col.y * col.w * (1.0 - m) + e.y * m) * cover
+                    b = (col.z * col.w * (1.0 - m) + e.z * m) * cover
+                }
+                let at = (y * w + x) * 3
+                px[at] = px[at] * (1.0 - alpha) + r
+                px[at + 1] = px[at + 1] * (1.0 - alpha) + g
+                px[at + 2] = px[at + 2] * (1.0 - alpha) + b
+            }
+        }
+    }
+}
+
+priv fn engine_len(x: f32, y: f32) -> f32 { (x * x + y * y).sqrt() }
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, image.Error, engine.BadPack } {
+    let args = std.os.args()
+    let file = std.sys.Fs.read(args[0])?
+    let faces: Vec<engine.Font> = []
+    let a = Atlas { w: 0, h: 0, value: [] }
+    for e in engine.pack_entries(file)? {
+        if e.kind == engine.PACK_TEXTURE && e.id == fonts.TEXTURE {
+            let p = engine.pack_image(file, e)?
+            let img = image.decode(file[p.from.to_u64()..(p.from + p.size).to_u64()], image.Caps.default())?
+            a = Atlas { w: img.w.to_u64(), h: img.h.to_u64(), value: [] }
+            for i in 0..a.w * a.h { a.value.push(straight(img.pixels[i * 4])) }
+        }
+        if e.kind == engine.PACK_FONT {
+            let f = engine.pack_font(file, e)?
+            faces.push(engine.Font { texture: engine.TextureId { n: 1 }, line: f.line, glyphs: f.glyphs.clone() })
+        }
+    }
+    let quads: Vec<engine.Quad> = []
+    screen(mut quads, faces[0], faces[1])
+    let w = WIDE * DPR
+    let h = HIGH * DPR
+    let px: Vec<f32> = Vec.with_capacity(w * h * 3)
+    for y in 0..h {
+        for x in 0..w {
+            let t = y.to_f32() / h.to_f32()
+            px.push(0.28 + 0.2 * t)
+            px.push(0.55 + 0.1 * t)
+            px.push(0.75 - 0.35 * t)
+        }
+    }
+    draw(quads, a, mut px)
+    let bytes: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for i in 0..w * h {
+        for c in 0..3 { bytes.push((std.f32.clamp(px[i * 3 + c], 0.0, 1.0) * 255.0 + 0.5).to_u8()) }
+        bytes.push(255)
+    }
+    std.sys.Fs.write(args[1], image.png.encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: bytes })?)?
+    std.sys.Stdio.write_out("${quads.len()} quads\n")?
+}
+
+priv fn screen(mut q: Vec<engine.Quad>, text: engine.Font, big: engine.Font) {
+    let white = engine.hex(0xffffff, 1.0)
+    let ink = engine.hex(0x111214, 1.0)
+    let coral = engine.hex(0xe8654f, 1.0)
+    let page = engine.Page { w: WIDE.to_f32(), h: HIGH.to_f32(), left: 47.0, right: 47.0, bottom: 21.0 }
+    let safe = page.safe(16.0)
+    // Race: place, lap, time, the driving buttons.
+    let race = engine.TextStyle { size: 84.0, color: white, outline: 4.0, outline_color: ink, track: -0.02 }
+    engine.text(mut q, big, "3", safe.x, safe.bottom() - 36.0, race)
+    engine.text(mut q, big, "rd", safe.x + big.width("3", race) + 2.0, safe.bottom() - 24.0, engine.TextStyle { size: 32.0, ..race })
+    engine.text(mut q, big, "Lap 2/3", safe.x, safe.y + 14.0, engine.TextStyle { size: 28.0, outline: 2.5, ..race })
+    engine.text(mut q, text, "1:11.114", safe.x, safe.y + 46.0, engine.TextStyle { size: 18.0, color: white, even: true, outline: 1.5, outline_color: engine.hex(0x111214, 0.7) })
+    engine.text(mut q, text, "0:48.950", safe.x, safe.y + 68.0, engine.TextStyle { size: 18.0, color: white, even: true, outline: 1.5, outline_color: engine.hex(0x111214, 0.7) })
+    let i = engine.Input.new(page.w, page.h)
+    let pads = i.pads()
+    for (r, push) in [(pads.drift.moved(-47.0, 0.0), 0.0f32), (pads.item.moved(-47.0, 0.0), 1.0f32)] {
+        let at = r.scaled(1.0 - 0.03 * push)
+        engine.shadow(mut q, at, at.w * 0.5, 4.0, 14.0, engine.hex(0x000000, 0.25))
+        engine.box_line(mut q, at, engine.hex(0x111214, 0.35 + 0.2 * push), at.w * 0.5, 2.0, engine.hex(0xffffff, 0.8))
+        engine.progress_ring(mut q, at.mid_x(), at.mid_y(), at.w * 0.5 - 6.0, 6.0, 0.66, coral, engine.hex(0xffffff, 0.15))
+    }
+    // A menu card.
+    let card = engine.Rect.new(250.0, 40.0, 320.0, 300.0)
+    engine.shadow(mut q, card, 20.0, 12.0, 40.0, engine.hex(0x000000, 0.35))
+    engine.box(mut q, card, engine.hex(0x111214, 0.94), 20.0)
+    let in_card = card.inset(20.0)
+    engine.text_in(mut q, big, "Turbo Spritz", in_card.cut_top(44.0), engine.TextStyle { size: 38.0, color: white, align: .Center, track: -0.02 })
+    let _ = in_card.cut_top(10.0)
+    engine.text(mut q, text, "Perché così? Più velocità, è già lì. AV To", in_card.x, in_card.y + 8.0, engine.TextStyle { size: 13.0, color: engine.hex(0x9a9ca3, 1.0) })
+    let _ = in_card.cut_top(28.0)
+    for n in 0..3 {
+        let row = in_card.row(n, 44.0, 8.0)
+        let at = if n == 1 { row.scaled(0.97) } else { row }
+        engine.box(mut q, at, if n == 0 { coral } else { engine.hex(0x232429, 1.0) }, 10.0)
+        engine.text_in(mut q, text, ["Start Race", "Join With A Code", "A very long label that has to shrink until it fits in here"][n], at.inset(12.0), engine.TextStyle { size: 16.0, color: if n == 0 { ink } else { white }, align: .Center })
+    }
+    engine.text(mut q, text, "the quick brown fox jumps 11px {}[]@#&", 250.0, 356.0, engine.TextStyle { size: 11.0, color: ink })
+    engine.line(mut q, 600.0, 40.0, 640.0, 80.0, 6.0, coral)
+}

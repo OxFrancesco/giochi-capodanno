@@ -1,0 +1,279 @@
+/// From a plan to something to drive on: roads, land, walls, boxes, props, and grids to find them quickly.
+namespace rules
+
+/// Metres per metre a ramp rises.
+pub const RAMP_RISE: f32 = 0.22
+/// Gates that have to be passed in order, for a lap to count.
+pub const GATES: u64 = 16
+/// Metres between two points of the land grid.
+priv const LAND_STEP: f32 = 5.0
+priv const CELL: f32 = 16.0
+priv const NONE: u32 = 0xffff_ffff
+
+pub struct Course {
+    priv it: Plan
+    /// The main road first, then the branches.
+    priv all: Vec<Spot>
+    priv roads: Vec<Road>
+    /// The way a good driver takes: metres to the right of the middle, and how much that way bends (left is positive).
+    priv line: Vec<f32>
+    priv bends: Vec<f32>
+    priv land_n: u64
+    priv land_step: f32
+    priv heights: Vec<f32>
+    /// Metres from each point of the land to the edge of the nearest road, up to about 40.
+    priv clear: Vec<f32>
+    priv cell_n: u64
+    /// Pieces of road near each cell: `road_items[road_at[c]..road_at[c + 1]]`.
+    priv road_at: Vec<u32>
+    priv road_items: Vec<u32>
+    priv solid_at: Vec<u32>
+    priv solid_items: Vec<u32>
+    /// The piece of road nearest to the middle of each cell.
+    priv nearest: Vec<u32>
+    /// Where the main road ends in the air, metres along the lap.
+    priv holes: Vec<f32>
+    priv box_spots: Vec<math.Vec3>
+    /// Where each box is on the road: metres along the lap, metres to the right.
+    priv box_ways: Vec<(f32, f32)>
+}
+
+pub fn Course.length(c: Course) -> f32 { c.roads[0].span }
+pub fn Course.plan(c: Course) -> view Plan { c.it }
+/// The main road.
+pub fn Course.spots(c: Course) -> [Spot] { c.all[0..c.roads[0].count] }
+pub fn Course.branch_spots(c: Course, i: u64) -> [Spot] {
+    let r = c.roads[i + 1]
+    c.all[r.first..r.first + r.count]
+}
+pub fn Course.box_at(c: Course, i: u64) -> math.Vec3 { c.box_spots[i] }
+pub fn Course.boxes(c: Course) -> u64 { c.box_spots.len() }
+/// The land's grid: points per side. Point (i, j) is at `-size / 2 + i * size / (points - 1)`, and each square is cut by the
+/// diagonal from its low corner to its high corner. A mesh made like this fits `Course.land` exactly.
+pub fn Course.land_points(c: Course) -> u64 { c.land_n }
+
+pub fn Course.build(move p: Plan) -> Course {
+    let all: Vec<Spot> = []
+    let roads: Vec<Road> = []
+    let main = trace(p.knots, true, mut all)
+    roads.push(main)
+    for b in p.branches { roads.push(trace_branch(b, main, mut all)) }
+    let cells = std.f32.ceil(p.size / CELL).to_u64()
+    let points = std.f32.ceil(p.size / LAND_STEP).to_u64() + 1
+    let step = p.size / (points - 1).to_f32()
+    let c = Course {
+        it: p, all, roads, line: [], bends: [], land_n: points, land_step: step
+        heights: Vec.with_capacity(points * points), clear: Vec.filled(points * points, 60.0)
+        cell_n: cells, road_at: [], road_items: [], solid_at: [], solid_items: [], nearest: [], holes: [], box_spots: [], box_ways: []
+    }
+    c.open_walls()
+    c.raise_land()
+    c.index_roads()
+    c.find_line()
+    c.place_boxes()
+    c.place_props()
+    c.index_solids()
+    c
+}
+
+/// A branch starts and ends on the main road, in the main road's direction.
+priv fn trace_branch(b: Branch, main: Road, mut all: Vec<Spot>) -> Road {
+    let knots: Vec<Knot> = Vec.with_capacity(b.knots.len() + 4)
+    let from = (b.from_s / main.step).to_u64() % main.count
+    let to = (b.to_s / main.step).to_u64() % main.count
+    let first = b.knots[0]
+    let last = b.knots[b.knots.len() - 1]
+    knots.push(Knot { at: all[main.near(from, -12)].at, ..first })
+    knots.push(Knot { at: all[from].at, half: first.half, wall: .None })
+    for k in b.knots { knots.push(k) }
+    knots.push(Knot { at: all[to].at, half: last.half, wall: .None })
+    knots.push(Knot { at: all[main.near(to, 12)].at, ..last })
+    let r = trace(knots, false, mut all)
+    Road { from_s: b.from_s, span: std.f32.rem_euclid(b.to_s - b.from_s, main.span), ..r }
+}
+
+// ---------- roads ----------
+
+/// The sample after `i` on the same road, or `i` itself at the end of a branch.
+fn Course.after(c: Course, i: u64) -> u64 {
+    if i + 1 < c.roads[0].count { return i + 1 }
+    if i < c.roads[0].count { return 0 }
+    let r = c.road_of(i)
+    let road = c.roads[r]
+    if i + 1 < road.first + road.count { i + 1 } else { i }
+}
+fn Course.road_of(c: Course, i: u64) -> u64 {
+    let r: u64 = 0
+    while r + 1 < c.roads.len() && i >= c.roads[r + 1].first { r += 1 }
+    r
+}
+/// Metres along the lap of sample `i` plus `t` of the way to the next one.
+fn Course.s_of(c: Course, i: u64, t: f32) -> f32 {
+    let r = c.roads[c.road_of(i)]
+    let k = (i - r.first).to_f32() + t
+    if r.closed { return std.f32.rem_euclid(k * r.step, r.span) }
+    std.f32.rem_euclid(r.from_s + r.span * k / (r.count - 1).to_f32(), c.roads[0].span)
+}
+
+/// Where one road meets another there is no wall between them.
+fn Course.open_walls(mut c: Course) {
+    if c.roads.len() == 1 { return }
+    for i in 0..c.all.len() {
+        let a = c.all[i]
+        if a.wall is .None { continue }
+        let mine = c.road_of(i)
+        let left = a.wall is .Left | .Both
+        let right = a.wall is .Right | .Both
+        for j in 0..c.all.len() {
+            if c.road_of(j) == mine { continue }
+            let b = c.all[j]
+            if (b.at.y - a.at.y).abs() > 4.0 { continue }
+            let reach = b.half + 1.0
+            if left && flat_gap(a.at.sub(a.right.scale(a.half)), b.at) < reach { left = false }
+            if right && flat_gap(a.at.add(a.right.scale(a.half)), b.at) < reach { right = false }
+        }
+        c.all[i].wall = if left && right { Wall.Both } else if left { Wall.Left } else if right { Wall.Right } else { Wall.None }
+    }
+}
+priv fn flat_gap(a: math.Vec3, b: math.Vec3) -> f32 {
+    let x = a.x - b.x
+    let z = a.z - b.z
+    std.f32.sqrt(x * x + z * z)
+}
+
+/// Which cell a coordinate falls in, kept inside the land.
+fn Course.cell(c: Course, x: f32) -> u64 {
+    let k = std.f32.floor((x + c.it.size * 0.5) / CELL)
+    limit(k, 0.0, (c.cell_n - 1).to_f32()).to_u64()
+}
+
+fn Course.index_roads(mut c: Course) {
+    let n = c.cell_n * c.cell_n
+    let counts: Vec<u32> = Vec.filled(n + 1, 0)
+    // Twice over the same boxes: first to count, then to fill.
+    for i in 0..c.all.len() {
+        let box = c.reach(i)
+        for z in box.2..box.3 + 1 { for x in box.0..box.1 + 1 { counts[z * c.cell_n + x + 1] += 1 } }
+    }
+    for k in 0..n { counts[k + 1] += counts[k] }
+    let next = counts.clone()
+    let items: Vec<u32> = Vec.filled(counts[n].to_u64(), 0)
+    for i in 0..c.all.len() {
+        let box = c.reach(i)
+        for z in box.2..box.3 + 1 {
+            for x in box.0..box.1 + 1 {
+                let k = z * c.cell_n + x
+                items[next[k].to_u64()] = i.to_u32()
+                next[k] += 1
+            }
+        }
+    }
+    c.road_at = counts
+    c.road_items = items
+    c.nearest = Vec.filled(n, 0)
+    // Every fourth sample is close enough here: `probe` walks along the road from there.
+    for z in 0..c.cell_n {
+        for x in 0..c.cell_n {
+            let p = math.Vec3.new((x.to_f32() + 0.5) * CELL - c.it.size * 0.5, 0.0, (z.to_f32() + 0.5) * CELL - c.it.size * 0.5)
+            let best: f32 = 1.0e12
+            let i: u64 = 0
+            while i < c.all.len() {
+                let q = c.all[i].at
+                let d = (q.x - p.x) * (q.x - p.x) + (q.z - p.z) * (q.z - p.z)
+                if d < best {
+                    best = d
+                    c.nearest[z * c.cell_n + x] = i.to_u32()
+                }
+                i += 4
+            }
+        }
+    }
+}
+/// The cells a piece of road may matter in.
+fn Course.reach(c: Course, i: u64) -> (u64, u64, u64, u64) {
+    let a = c.all[i]
+    let r = a.half + 6.0
+    (c.cell(a.at.x - r), c.cell(a.at.x + r), c.cell(a.at.z - r), c.cell(a.at.z + r))
+}
+
+/// Pulls a string tight inside the road: long pulls first for the big bends, then shorter ones to make it smooth.
+fn Course.find_line(mut c: Course) {
+    let road = c.roads[0]
+    let n = road.count
+    let offs: Vec<f32> = Vec.filled(n, 0.0)
+    // Straight down the middle towards a hole, over it, and where the kart lands.
+    let room: Vec<f32> = [std.f32.max(c.all[i].half - 2.6, 0.0) for i in 0..n]
+    for i in 0..n {
+        if !(c.all[i].surface is .Void) { continue }
+        for by in -60..75i64 {
+            let j = road.near(i, by)
+            let beyond = std.num.max(std.num.max(-28 - by, by - 40), 0).to_f32()
+            room[j] = std.f32.min(room[j], 0.6 + beyond * 0.15)
+        }
+    }
+    let reach: i64 = 24
+    while reach >= 3 {
+        for round in 0..60 {
+            for i in 0..n {
+                let p = c.all[road.near(i, -reach)]
+                let q = c.all[road.near(i, reach)]
+                let a = p.at.add(p.right.scale(offs[road.near(i, -reach)]))
+                let b = q.at.add(q.right.scale(offs[road.near(i, reach)]))
+                let me = c.all[i]
+                let want = a.add(b).scale(0.5).sub(me.at).dot(me.right)
+                let most = room[i]
+                offs[i] = limit(mix(offs[i], want, 0.6), -most, most)
+            }
+        }
+        reach = reach / 2
+    }
+    let bends: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let a = c.on_line(offs, road.near(i, -5))
+        let b = c.on_line(offs, i)
+        let d = c.on_line(offs, road.near(i, 5))
+        let turned = wrap_half(yaw_of(d.sub(b)) - yaw_of(b.sub(a)), TURN)
+        bends.push(turned / std.f32.max(flat_gap(a, d) * 0.5, 0.5))
+    }
+    c.line = offs
+    c.bends = bends
+    for i in 0..n { if c.all[i].surface is .Void && !(c.all[road.near(i, -1)].surface is .Void) { c.holes.push(i.to_f32() * road.step) } }
+}
+fn Course.on_line(c: Course, offs: [f32], i: u64) -> math.Vec3 { c.all[i].at.add(c.all[i].right.scale(offs[i])) }
+
+/// How much the best way bends at `s`, in radians per metre. Left is positive.
+pub fn Course.bend(c: Course, s: f32) -> f32 { c.bends[c.index(s)] }
+/// The best way at `s`: metres to the right of the middle.
+pub fn Course.line(c: Course, s: f32) -> f32 { c.line[c.index(s)] }
+fn Course.index(c: Course, s: f32) -> u64 {
+    let r = c.roads[0]
+    let k = (std.f32.rem_euclid(s, r.span) / r.step).to_u64()
+    if k >= r.count { 0 } else { k }
+}
+
+fn Course.place_boxes(mut c: Course) {
+    let spots: Vec<math.Vec3> = []
+    let ways: Vec<(f32, f32)> = []
+    for s in c.it.boxes {
+        let me = c.spot(s)
+        let n = limit(std.f32.floor((me.half * 2.0 - 2.0) / 2.9), 3.0, 6.0)
+        for k in 0..n.to_u64() {
+            if spots.len() >= 64 { break }
+            let x = (k.to_f32() - (n - 1.0) * 0.5) * 2.9
+            spots.push(me.at.add(me.right.scale(x)).add(me.up.scale(1.0)))
+            ways.push((s, x))
+        }
+    }
+    c.box_spots = spots
+    c.box_ways = ways
+}
+
+/// Where racer `place` starts, 0 is the front: rows of three, each kart a length behind the one beside it.
+pub fn Course.grid(c: Course, place: u64) -> Kart {
+    let row = (place / 3).to_f32()
+    let col = place % 3
+    let s = -7.0 - row * 8.0 - col.to_f32() * 2.4
+    let me = c.spot(s)
+    let x = (col.to_f32() - 1.0) * std.f32.min(me.half * 0.5, 3.6)
+    Kart { at: me.at.add(me.right.scale(x)), vel: math.Vec3.ZERO, yaw: yaw_of(me.ahead), up: me.up, s: std.f32.rem_euclid(s, c.length()) }
+}

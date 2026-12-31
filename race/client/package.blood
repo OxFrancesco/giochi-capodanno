@@ -1,5 +1,13 @@
+/// The game as people play it: prediction, camera, drawing and screens. Built to `web/race.wasm`.
 Package {
     name: "client"
     src: "src"
-    deps: [Dep { name: "rules" }]
+    deps: [
+        Dep { name: "rules", caps: [] }
+        Dep { name: "engine", caps: [], allow_ffi: true }
+        Dep { name: "math", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["race_*", "sound_*"]
+    }
 }

@@ -1,0 +1,199 @@
+/// Talking to the server: a room, its messages, and coming back after the line dropped.
+namespace client
+
+/// Opens a room, or goes into `room`.
+pub fn Game.join(mut g: Game, move room: str) needs { engine.Host } {
+    g.alone = false
+    // A token only fits the room it came from.
+    if load("room") != room { g.token = "" }
+    g.opened = room.is_empty()
+    g.room = room
+    g.players.clear()
+    g.tries = 0
+    g.retry = 0.0
+    g.clock = Clock {}
+    g.link = .Opening
+    engine.Host.host_connect()
+}
+
+pub fn Game.send(mut g: Game, m: rules.ToServer) needs { engine.Host } {
+    if !(g.link is .Open) { return }
+    g.out.clear()
+    rules.ToServer.encode(m, mut g.out)
+    engine.Host.host_send(g.out.view_of())
+}
+
+priv fn Game.hello(mut g: Game) needs { engine.Host } {
+    g.send(.Hello { version: rules.WIRE_VERSION, room: g.room.clone(), token: g.token.clone(), name: g.name.clone(), look: g.look })
+}
+
+/// The controls of the last few ticks. Built by hand, because it goes out sixty times a second and must not allocate.
+pub fn Game.send_drive(mut g: Game, ticks: u64) needs { engine.Host } {
+    if !(g.link is .Open) || g.predictor.len() == 0 { return }
+    let n = std.num.min(g.last.len(), ticks + 2)
+    g.out.clear()
+    push_drive(mut g.out, g.predictor[0].seq, g.last.view_of()[g.last.len() - n..])
+    engine.Host.host_send(g.out.view_of())
+}
+
+/// Leaves the room for good.
+pub fn Game.leave_room(mut g: Game) needs { engine.Host } {
+    engine.Host.host_close()
+    g.link = .Off
+    g.room = ""
+    g.token = ""
+    g.code = ""
+    g.alone = true
+    g.players.clear()
+    save("token", "")
+    save("room", "")
+    engine.Host.host_go("/")
+}
+
+/// Pings, and tries again when the line is down.
+pub fn Game.keep_link(mut g: Game) needs { engine.Host } {
+    match g.link {
+        .Off => ()
+        .Open => {
+            g.ping -= g.dt
+            if g.ping <= 0.0 {
+                g.ping = if g.clock.known { 2.0 } else { 0.5 }
+                g.send(.Ping { at: (g.now * 1.0).to_u64().to_u32() })
+            }
+        }
+        .Opening | .Lost => {
+            g.retry += g.dt
+            let wait = std.f32.min(0.6 + g.tries.to_f32() * 0.8, 5.0)
+            if g.link is .Lost && g.retry > wait || g.retry > 8.0 {
+                g.tries += 1
+                g.retry = 0.0
+                g.link = .Opening
+                // Nobody waits for ever for a room they were never in.
+                if g.players.is_empty() && g.tries > 3 {
+                    g.fail_room(.NoServer)
+                    return
+                }
+                engine.Host.host_connect()
+            }
+        }
+    }
+}
+
+priv fn Game.fail_room(mut g: Game, why: Word) needs { engine.Host } {
+    let race = g.screen is .Race
+    g.leave_room()
+    if race { g.leave_race() }
+    g.go(.Home)
+    g.tell(why)
+}
+
+/// One message, or what became of the socket: 254 open, 255 closed with its code.
+pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
+    if data.len() == 0 || g.link is .Off { return }
+    if data[0] == 254 && data.len() == 1 {
+        g.link = .Open
+        g.tries = 0
+        g.ping = 0.0
+        g.hello()
+        return
+    }
+    if data[0] == 255 && data.len() <= 3 {
+        let code: u32 = if data.len() == 3 { data[1].to_u32() | (data[2].to_u32() << 8) } else { 0 }
+        // The same seat was taken on another page. That one plays now.
+        if code == 4001 { g.fail_room(.Elsewhere); return }
+        g.link = .Lost
+        g.retry = 0.0
+        return
+    }
+    let m = rules.ToClient.decode(data) catch { std.Malformed { .. } => return }
+    match move m {
+        .Welcome { id, room, token } => {
+            g.id = id
+            g.room = room.clone()
+            g.token = token.clone()
+            g.code = room.clone()
+            save("token", token)
+            save("room", room)
+            engine.Host.host_go("/?r=$room")
+        }
+        .Lobby { host, settings, players } => {
+            if g.screen is .Race { g.leave_race() }
+            g.host = host
+            // Your own arrows answer at once. The server's echo of an older press must not turn them back.
+            if g.opened {
+                g.opened = false
+                g.since_set = 0.0
+                g.send(.Set { settings: g.settings })
+            } else if g.id != host || g.since_set > 0.6 { g.settings = settings }
+            g.players = players
+            if !(g.screen is .Setup) { g.go(.Setup) }
+        }
+        .Grid { settings, players, tick, go_tick } => {
+            // The same race again means the line was down for a moment.
+            let same = g.screen is .Race && g.go_tick == go_tick && g.racers.len() == players.len()
+            g.clock.heard(tick, g.now)
+            g.go_tick = go_tick
+            g.settings = settings
+            g.players = players
+            g.me = std.num.min(g.id.to_u64(), std.num.max(g.players.len(), 1) - 1)
+            if same {
+                g.predictor.clear()
+                g.last.clear()
+            } else {
+                g.world.clear()
+                g.begin(((go_tick.to_f64() - tick.to_f64()) / 60.0).to_f32())
+            }
+        }
+        .State { snap } => g.snapshot(move snap)
+        .Results { order, times } => {
+            for n in 0..std.num.min(order.len(), times.len()) {
+                let i = order[n].to_u64()
+                if i < g.racers.len() {
+                    g.racers[i].place = (n + 1).to_u8()
+                    g.racers[i].ms = times[n]
+                }
+            }
+            if !(g.phase is .Done) {
+                g.phase = .Done
+                g.input.racing(false)
+                g.eye.cut(.Finish, 1.0)
+            }
+            g.hud.all_in = true
+        }
+        .Pong { at, tick } => {
+            let trip = g.now - at.to_f64()
+            if trip >= 0.0 { g.clock.pong(trip) }
+        }
+        .Refused { why } => {
+            // An old token for a room that is gone, or a wrong code.
+            g.fail_room(match why { 1 => .NoRoom, 2 => .FullRoom, 3 => .OldPage, _ => .RaceOn })
+        }
+    }
+}
+
+priv fn Game.snapshot(mut g: Game, move s: rules.Snapshot) {
+    if !(g.screen is .Race) || g.racers.len() == 0 { return }
+    g.clock.heard(s.tick, g.now)
+    g.boxes = s.boxes
+    for pair in s.happened {
+        let (i, h) = pair
+        if i.to_u64() == g.me {
+            if !felt_here(h) || g.phase is .Done { g.happen(g.me, h, s.tick) }
+        } else if g.later.len() < 120 {
+            g.later.push(Later { tick: s.tick, kart: i, what: h })
+        }
+    }
+    if g.me < s.karts.len() {
+        let truth = s.karts[g.me]
+        if g.predictor.len() == 0 { g.predictor.push(Predictor.new(truth)) }
+        if g.stage.len() > 0 && !(g.phase is .Done) {
+            let before = g.predictor[0].worst
+            g.predictor[0].correct(g.stage[0].course, truth, s.ack, s.tick >= g.go_tick)
+            // Coming back to a race that runs is not a mistake of the prediction.
+            if g.predictor[0].seq < 60 { g.predictor[0].worst = before }
+        }
+    }
+    let flying = s.flying
+    let karts = s.karts
+    g.others.add(s.tick, move karts, move flying)
+}

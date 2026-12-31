@@ -1,0 +1,188 @@
+/// What the game says to the mixer, as bytes. The game side builds them with `engine.Commands`, the mixer reads them in the
+/// audio worklet. A message holds any number of commands, one after the other.
+namespace engine
+
+/// One sound that plays once. The order is the number on the wire.
+@derive(Copy, Eq, Show)
+pub enum Cue {
+    /// Menus.
+    Tap, Back, Toggle, Ready, Join,
+    /// The lights before the start, and the start.
+    Light, Go,
+    /// Driving.
+    Jump, Trick, Land, Wall, Bump, Boost, Pad, Charged1, Charged2, Charged3, Splash, Respawn,
+    /// The item box, one tick of the roll, and the item that came out.
+    Box, Roll, Got,
+    /// Using an item, in the order of `rules.Item`.
+    UseFizz, UseTriple, UseCork, UseSeeker, UseSpill, UseBubble, UseStorm,
+    /// Being hit by one, in the same order.
+    HitFizz, HitTriple, HitCork, HitSeeker, HitSpill, HitBubble, HitStorm,
+    /// A homing item is behind you.
+    Warning,
+    Lap, LastLap, Finish, Won,
+}
+
+pub const CUES: u64 = 41
+
+/// Every cue, at its number on the wire.
+pub const CUE_LIST: [Cue; 41] = [
+    .Tap, .Back, .Toggle, .Ready, .Join, .Light, .Go, .Jump, .Trick, .Land, .Wall, .Bump, .Boost, .Pad, .Charged1, .Charged2, .Charged3, .Splash,
+    .Respawn, .Box, .Roll, .Got, .UseFizz, .UseTriple, .UseCork, .UseSeeker, .UseSpill, .UseBubble, .UseStorm, .HitFizz, .HitTriple, .HitCork,
+    .HitSeeker, .HitSpill, .HitBubble, .HitStorm, .Warning, .Lap, .LastLap, .Finish, .Won,
+]
+pub const SONG_LIST: [Song; 5] = [.Lobby, .Lagoon, .Volcano, .Glacier, .Skyline]
+
+/// The sound of using item number `item`, as `rules.Item` counts them (1 is the first real item).
+pub fn Cue.used(item: u8) -> Cue {
+    match item {
+        1 => .UseFizz, 2 => .UseTriple, 3 => .UseCork, 4 => .UseSeeker, 5 => .UseSpill, 6 => .UseBubble, 7 => .UseStorm, _ => .Tap,
+    }
+}
+
+/// The sound of being hit by item number `item`.
+pub fn Cue.hit(item: u8) -> Cue {
+    match item {
+        1 => .HitFizz, 2 => .HitTriple, 3 => .HitCork, 4 => .HitSeeker, 5 => .HitSpill, 6 => .HitBubble, 7 => .HitStorm, _ => .Bump,
+    }
+}
+
+/// The sound of a drift that reached `level` (1 to 3).
+pub fn Cue.charged(level: u8) -> Cue {
+    if level <= 1 { .Charged1 } else if level == 2 { .Charged2 } else { .Charged3 }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Song { Lobby, Lagoon, Volcano, Glacier, Skyline }
+
+/// The song of course number `course`.
+pub fn Song.of(course: u8) -> Song {
+    match course { 0 => .Lagoon, 1 => .Volcano, 2 => .Glacier, 3 => .Skyline, _ => .Lobby }
+}
+
+/// Everything the engine, the tyres and the drift of one kart need. Send it every frame, for your own kart and up to three others.
+@derive(Copy, Eq, Show)
+pub struct Hum {
+    /// 0 standing, 1 full speed, up to 2.
+    pub speed: f32 = 0.0
+    /// 0 to 1.
+    pub gas: f32 = 0.0
+    /// 0 to 1.
+    pub boost: f32 = 0.0
+    /// How much the tyres slide, 0 to 1.
+    pub skid: f32 = 0.0
+    /// 0 while not drifting, then 1.0, 2.0 and 3.0 as each level is reached, and everything between.
+    pub charge: f32 = 0.0
+    /// In the air: the motor spins free and the tyres are silent.
+    pub air: bool = false
+    /// Loose ground: 0 road, 1 grass or sand or snow.
+    pub rough: f32 = 0.0
+    /// Which motor, 0 to 7. Give every kart look its own.
+    pub motor: u8 = 0
+    /// From `Ear.hear`.
+    pub heard: Heard = Heard {}
+}
+
+/// How something sounds from where the listener is.
+@derive(Copy, Eq, Show)
+pub struct Heard {
+    pub gain: f32 = 1.0
+    /// -1 left, 1 right.
+    pub pan: f32 = 0.0
+    /// How much the pitch is changed by moving closer or away. 1 is not at all.
+    pub pitch: f32 = 1.0
+}
+
+/// The listener: where the camera is, which way is right, and how fast it moves.
+@derive(Copy)
+pub struct Ear { pub at: math.Vec3, pub right: math.Vec3, pub vel: math.Vec3 }
+
+/// Pan, loudness and doppler of something at `at` that moves with `vel`. Silent past 90 m.
+pub fn Ear.hear(e: Ear, at: math.Vec3, vel: math.Vec3) -> Heard {
+    let d = at.sub(e.at)
+    let far = d.dot(d).sqrt()
+    if !(far < 90.0) { return Heard { gain: 0.0 } }
+    if far < 0.01 { return Heard {} }
+    let to = d.scale(1.0 / far)
+    let edge = 1.0 - far / 90.0
+    let near = if far < 6.0 { 1.0 } else { 6.0 / far }
+    let away = vel.sub(e.vel).dot(to)
+    Heard {
+        gain: near * (if edge > 0.25 { 1.0 } else { edge * 4.0 }),
+        pan: std.f32.clamp(to.dot(e.right), -1.0, 1.0) * (if far < 6.0 { far / 6.0 } else { 1.0 }) * 0.85,
+        pitch: std.f32.clamp(340.0 / (340.0 + std.f32.clamp(away * 1.6, -120.0, 200.0)), 0.6, 1.6),
+    }
+}
+
+/// The commands of one frame. Keep one, `clear` it after sending; it stops allocating after the first few frames.
+pub struct Commands { priv out: std.bytes.Bytes }
+
+pub fn Commands.new() -> Commands { Commands { out: std.bytes.Bytes.with_capacity(256) } }
+pub fn Commands.clear(mut c: Commands) { c.out.clear() }
+pub fn Commands.is_empty(c: Commands) -> bool { c.out.is_empty() }
+pub fn Commands.view(c: Commands) -> [u8] { c.out.view_of() }
+
+/// Plays a cue in the middle at its normal loudness.
+pub fn Commands.cue(mut c: Commands, cue: Cue) { c.cue_heard(cue, Heard {}) }
+
+/// Plays a cue that belongs somewhere: another kart's crash, for example. Nothing is sent for one too quiet to hear.
+pub fn Commands.cue_heard(mut c: Commands, cue: Cue, h: Heard) {
+    if !(h.gain > 0.01) { return }
+    c.out.push_byte(sound.C_CUE)
+    c.out.push_byte(sound.cue_number(cue))
+    c.out.push_byte(sound.unit(h.gain))
+    c.out.push_byte(sound.signed(h.pan))
+    c.out.push_byte(sound.ratio(h.pitch))
+}
+
+/// The state of the kart in `slot`: 0 is your own, 1 to 3 the nearest others.
+pub fn Commands.kart(mut c: Commands, slot: u8, h: Hum) {
+    c.out.push_byte(sound.C_KART)
+    c.out.push_byte(slot)
+    c.out.push_byte((h.motor & 7) | (if h.air { 8 } else { 0 }))
+    c.out.push_byte(sound.ratio(h.speed))
+    c.out.push_byte(sound.unit(h.gas))
+    c.out.push_byte(sound.unit(h.boost))
+    c.out.push_byte(sound.unit(h.skid))
+    c.out.push_byte(sound.ratio(h.charge))
+    c.out.push_byte(sound.unit(h.rough))
+    c.out.push_byte(sound.unit(h.heard.gain))
+    c.out.push_byte(sound.signed(h.heard.pan))
+    c.out.push_byte(sound.ratio(h.heard.pitch))
+}
+
+/// Nobody is in `slot` any more: its motor fades out.
+pub fn Commands.quiet(mut c: Commands, slot: u8) {
+    c.out.push_byte(sound.C_QUIET)
+    c.out.push_byte(slot)
+}
+
+/// Starts a song from its beginning. The one that plays fades out first. Sending the song that already plays does nothing.
+pub fn Commands.song(mut c: Commands, s: Song) {
+    c.out.push_byte(sound.C_SONG)
+    c.out.push_byte(sound.song_number(s))
+}
+
+/// The music fades out.
+pub fn Commands.hush(mut c: Commands) { c.out.push_byte(sound.C_HUSH) }
+
+/// The last lap: the music gets faster and a tone higher. Starting a song ends it.
+pub fn Commands.hurry(mut c: Commands, on: bool) {
+    c.out.push_byte(sound.C_HURRY)
+    c.out.push_byte(if on { 1 } else { 0 })
+}
+
+/// How loud everything is, 0 to 1 each.
+pub fn Commands.volume(mut c: Commands, music: f32, effects: f32) {
+    c.out.push_byte(sound.C_VOLUME)
+    c.out.push_byte(sound.unit(music))
+    c.out.push_byte(sound.unit(effects))
+}
+
+/// Everything fades to silence and stands still, or goes on. For a hidden page.
+pub fn Commands.pause(mut c: Commands, on: bool) {
+    c.out.push_byte(sound.C_PAUSE)
+    c.out.push_byte(if on { 1 } else { 0 })
+}
+
+/// Stops the motors and every sound that still rings, not the music. For leaving a race.
+pub fn Commands.reset(mut c: Commands) { c.out.push_byte(sound.C_RESET) }

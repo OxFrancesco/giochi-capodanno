@@ -1,0 +1,462 @@
+/// Messages to bytes and back.
+namespace rules
+
+/// Longest message either side accepts.
+pub const MAX_MESSAGE: u64 = 4096
+
+/// Reads a message from somebody we don't trust. Every read checks that the bytes are there.
+struct Reader { at: u64 }
+
+fn Reader.byte(mut r: Reader, b: [u8]) -> u8 fails { std.Malformed } {
+    if r.at >= b.len() { fail std.Malformed { at: r.at } }
+    let x = b[r.at]
+    r.at += 1
+    x
+}
+fn Reader.short(mut r: Reader, b: [u8]) -> u16 fails { std.Malformed } {
+    let lo = r.byte(b)?.to_u16()
+    lo | (r.byte(b)?.to_u16() << 8)
+}
+fn Reader.word(mut r: Reader, b: [u8]) -> u32 fails { std.Malformed } {
+    let lo = r.short(b)?.to_u32()
+    lo | (r.short(b)?.to_u32() << 16)
+}
+fn Reader.long(mut r: Reader, b: [u8]) -> u64 fails { std.Malformed } {
+    let lo = r.word(b)?.to_u64()
+    lo | (r.word(b)?.to_u64() << 32)
+}
+/// Three bytes with a sign, for places.
+fn Reader.place(mut r: Reader, b: [u8]) -> i32 fails { std.Malformed } {
+    let lo = r.short(b)?.to_u32()
+    let all = lo | (r.byte(b)?.to_u32() << 16)
+    if all >= 0x80_0000 { all.to_i32() - 0x100_0000 } else { all.to_i32() }
+}
+fn Reader.yes(mut r: Reader, b: [u8]) -> bool fails { std.Malformed } {
+    let x = r.byte(b)?
+    if x > 1 { fail std.Malformed { at: r.at } }
+    x == 1
+}
+/// A number that has to be below `most`.
+fn Reader.below(mut r: Reader, b: [u8], most: u8) -> u8 fails { std.Malformed } {
+    let x = r.byte(b)?
+    if x >= most { fail std.Malformed { at: r.at } }
+    x
+}
+fn Reader.text(mut r: Reader, b: [u8], most: u64) -> str fails { std.Malformed } {
+    let n = r.byte(b)?.to_u64()
+    if n > most || r.at + n > b.len() { fail std.Malformed { at: r.at } }
+    let s = std.text.from_utf8_slice(b[r.at..r.at + n])?
+    r.at += n
+    s
+}
+fn Reader.end(r: Reader, b: [u8]) fails { std.Malformed } { if r.at != b.len() { fail std.Malformed { at: r.at } } }
+
+/// Cuts a text that is too long, between two characters.
+priv fn push_text(mut out: std.bytes.Bytes, s: str, most: u64) {
+    let n = if s.len() > most { s.floor_char_boundary(most) } else { s.len() }
+    out.push_byte(n.to_u8())
+    out.push_str(s[0..n])
+}
+priv const ROOM: u64 = 12
+priv const TOKEN: u64 = 64
+priv const NAME: u64 = 48
+
+// ---------- to the server ----------
+
+pub fn ToServer.encode(m: ToServer, mut out: std.bytes.Bytes) {
+    match m {
+        .Hello { version, room, token, name, look } => {
+            out.push_byte(1)
+            out.push_byte(version)
+            push_text(mut out, room, ROOM)
+            push_text(mut out, token, TOKEN)
+            push_text(mut out, name, NAME)
+            out.push_byte(look)
+        }
+        .Ready(ready) => {
+            out.push_byte(2)
+            out.push_byte(if ready { 1 } else { 0 })
+        }
+        .Set(settings) => {
+            out.push_byte(3)
+            push_settings(mut out, settings)
+        }
+        .Start => out.push_byte(4)
+        .Again => out.push_byte(5)
+        .Drive { seq, last } => {
+            out.push_byte(6)
+            out.push_u32_le(seq)
+            let n = std.num.min(last.len(), MAX_LAST)
+            out.push_byte(n.to_u8())
+            for i in last.len() - n..last.len() { push_controls(mut out, last[i]) }
+        }
+        .Ping(at) => {
+            out.push_byte(7)
+            out.push_u32_le(at)
+        }
+    }
+}
+/// Controls in one `Drive`: half a second.
+pub const MAX_LAST: u64 = 30
+
+pub fn ToServer.decode(b: [u8]) -> ToServer fails { std.Malformed } {
+    if b.len() > MAX_MESSAGE { fail std.Malformed { at: 0 } }
+    let r = Reader { at: 0 }
+    let kind = r.byte(b)?
+    let m: ToServer = match kind {
+        1 => {
+            let version = r.byte(b)?
+            // An older or newer phone may write the rest in another way, but the server still wants to tell it so.
+            if version != WIRE_VERSION { return .Hello { version, room: "", token: "", name: "", look: 0 } }
+            let room = r.text(b, ROOM)?
+            let token = r.text(b, TOKEN)?
+            let name = r.text(b, NAME)?
+            .Hello { version, room, token, name, look: r.byte(b)? }
+        }
+        2 => .Ready(r.yes(b)?)
+        3 => .Set(r.settings(b)?)
+        4 => .Start
+        5 => .Again
+        6 => {
+            let seq = r.word(b)?
+            let n = r.byte(b)?.to_u64()
+            if n > MAX_LAST { fail std.Malformed { at: r.at } }
+            let last: Vec<Controls> = Vec.with_capacity(n)
+            for i in 0..n { last.push(r.controls(b)?) }
+            .Drive { seq, last }
+        }
+        7 => .Ping(r.word(b)?)
+        _ => fail std.Malformed { at: r.at }
+    }
+    r.end(b)?
+    m
+}
+
+priv fn push_settings(mut out: std.bytes.Bytes, s: Settings) {
+    out.push_byte(s.course)
+    out.push_byte(s.laps)
+    out.push_byte(s.bots)
+    out.push_byte(s.level)
+}
+fn Reader.settings(mut r: Reader, b: [u8]) -> Settings fails { std.Malformed } {
+    let course = r.byte(b)?
+    let laps = r.byte(b)?
+    let bots = r.byte(b)?
+    Settings { course, laps, bots, level: r.byte(b)? }
+}
+priv fn push_controls(mut out: std.bytes.Bytes, c: Controls) {
+    out.push_byte(c.steer.to_u8())
+    out.push_byte(c.gas.to_u8())
+    out.push_byte((if c.drift { 1u8 } else { 0 }) | (if c.item { 2u8 } else { 0 }) | (if c.back { 4u8 } else { 0 }))
+}
+fn Reader.controls(mut r: Reader, b: [u8]) -> Controls fails { std.Malformed } {
+    let steer = std.num.max(r.byte(b)?.to_i8(), -127)
+    let gas = std.num.max(r.byte(b)?.to_i8(), -127)
+    let f = r.below(b, 8)?
+    Controls { steer, gas, drift: f & 1 != 0, item: f & 2 != 0, back: f & 4 != 0 }
+}
+
+// ---------- to the phones ----------
+
+pub fn ToClient.encode(m: ToClient, mut out: std.bytes.Bytes) {
+    match m {
+        .Welcome { id, room, token } => {
+            out.push_byte(1)
+            out.push_byte(id)
+            push_text(mut out, room, ROOM)
+            push_text(mut out, token, TOKEN)
+        }
+        .Lobby { host, settings, players } => {
+            out.push_byte(2)
+            out.push_byte(host)
+            push_settings(mut out, settings)
+            push_players(mut out, players)
+        }
+        .Grid { settings, players, tick, go_tick } => {
+            out.push_byte(3)
+            push_settings(mut out, settings)
+            push_players(mut out, players)
+            out.push_u32_le(tick)
+            out.push_u32_le(go_tick)
+        }
+        .State(snap) => {
+            out.push_byte(4)
+            push_snapshot(mut out, snap)
+        }
+        .Results { order, times } => {
+            out.push_byte(5)
+            let n = std.num.min(std.num.min(order.len(), times.len()), MAX_RACERS)
+            out.push_byte(n.to_u8())
+            for i in 0..n {
+                out.push_byte(order[i])
+                out.push_u32_le(times[i])
+            }
+        }
+        .Pong { at, tick } => {
+            out.push_byte(6)
+            out.push_u32_le(at)
+            out.push_u32_le(tick)
+        }
+        .Refused(why) => {
+            out.push_byte(7)
+            out.push_byte(why)
+        }
+    }
+}
+
+pub fn ToClient.decode(b: [u8]) -> ToClient fails { std.Malformed } {
+    if b.len() > MAX_MESSAGE { fail std.Malformed { at: 0 } }
+    let r = Reader { at: 0 }
+    let kind = r.byte(b)?
+    let m: ToClient = match kind {
+        1 => {
+            let id = r.byte(b)?
+            let room = r.text(b, ROOM)?
+            .Welcome { id, room, token: r.text(b, TOKEN)? }
+        }
+        2 => {
+            let host = r.byte(b)?
+            let settings = r.settings(b)?
+            .Lobby { host, settings, players: r.players(b)? }
+        }
+        3 => {
+            let settings = r.settings(b)?
+            let players = r.players(b)?
+            let tick = r.word(b)?
+            .Grid { settings, players, tick, go_tick: r.word(b)? }
+        }
+        4 => .State(r.snapshot(b)?)
+        5 => {
+            let n = r.byte(b)?.to_u64()
+            if n > MAX_RACERS { fail std.Malformed { at: r.at } }
+            let order: Vec<u8> = []
+            let times: Vec<u32> = []
+            for i in 0..n {
+                order.push(r.byte(b)?)
+                times.push(r.word(b)?)
+            }
+            .Results { order, times }
+        }
+        6 => {
+            let at = r.word(b)?
+            .Pong { at, tick: r.word(b)? }
+        }
+        7 => .Refused(r.byte(b)?)
+        _ => fail std.Malformed { at: r.at }
+    }
+    r.end(b)?
+    m
+}
+
+priv fn push_players(mut out: std.bytes.Bytes, players: [Player]) {
+    let n = std.num.min(players.len(), MAX_RACERS)
+    out.push_byte(n.to_u8())
+    for i in 0..n {
+        let p: view Player = players[i]
+        out.push_byte(p.id)
+        push_text(mut out, p.name, NAME)
+        out.push_byte(p.look)
+        out.push_byte((if p.bot { 1u8 } else { 0 }) | (if p.ready { 2u8 } else { 0 }) | (if p.online { 4u8 } else { 0 }))
+    }
+}
+fn Reader.players(mut r: Reader, b: [u8]) -> Vec<Player> fails { std.Malformed } {
+    let n = r.byte(b)?.to_u64()
+    if n > MAX_RACERS { fail std.Malformed { at: r.at } }
+    let out: Vec<Player> = []
+    for i in 0..n {
+        let id = r.byte(b)?
+        let name = r.text(b, NAME)?
+        let look = r.byte(b)?
+        let f = r.below(b, 8)?
+        out.push(Player { id, name, look, bot: f & 1 != 0, ready: f & 2 != 0, online: f & 4 != 0 })
+    }
+    out
+}
+
+// ---------- the race itself ----------
+
+/// Fixed point: places to 1/256 m, speeds to 1/256 m/s, angles to 1/65536 of a turn.
+priv const FINE_PLACE: f32 = 256.0
+priv const FINE_SPEED: f32 = 256.0
+priv const FINE_ANGLE: f32 = 10430.378
+priv const FINE_RATE: f32 = 2048.0
+/// Things in the air and happenings in one snapshot. More than that is dropped, oldest first.
+pub const MAX_FLYING: u64 = 48
+pub const MAX_HAPPENED: u64 = 48
+
+priv fn push_place(mut out: std.bytes.Bytes, x: f32) { out.push_u24_le((limit(std.f32.round(x * FINE_PLACE), -8388607.0, 8388607.0).to_i32().to_u32()) & 0xff_ffff) }
+priv fn push_small(mut out: std.bytes.Bytes, x: f32, fine: f32) { out.push_u16_le(limit(std.f32.round(x * fine), -32767.0, 32767.0).to_i16().to_u16()) }
+priv fn push_time(mut out: std.bytes.Bytes, x: f32, fine: f32) { out.push_byte(limit(std.f32.ceil(x * fine), 0.0, 255.0).to_u8()) }
+fn Reader.small(mut r: Reader, b: [u8], fine: f32) -> f32 fails { std.Malformed } { r.short(b)?.to_i16().to_f32() / fine }
+fn Reader.time(mut r: Reader, b: [u8], fine: f32) -> f32 fails { std.Malformed } { r.byte(b)?.to_f32() / fine }
+priv fn push_angle(mut out: std.bytes.Bytes, yaw: f32) { out.push_u16_le(std.f32.round(wrap_half(yaw, TURN) * FINE_ANGLE).to_i32().to_u16()) }
+fn Reader.angle(mut r: Reader, b: [u8]) -> f32 fails { std.Malformed } { r.short(b)?.to_i16().to_f32() / FINE_ANGLE }
+
+/// 38 bytes.
+priv fn push_kart(mut out: std.bytes.Bytes, k: Kart) {
+    push_place(mut out, k.at.x)
+    push_place(mut out, k.at.y)
+    push_place(mut out, k.at.z)
+    push_small(mut out, k.vel.x, FINE_SPEED)
+    push_small(mut out, k.vel.y, FINE_SPEED)
+    push_small(mut out, k.vel.z, FINE_SPEED)
+    push_angle(mut out, k.yaw)
+    push_small(mut out, k.yaw_rate, FINE_RATE)
+    // Up is never far from straight up, so two numbers are enough.
+    out.push_byte(limit(std.f32.round(k.up.x * 127.0), -127.0, 127.0).to_i8().to_u8())
+    out.push_byte(limit(std.f32.round(k.up.z * 127.0), -127.0, 127.0).to_i8().to_u8())
+    let side: u8 = if k.drift_side < 0 { 1 } else if k.drift_side > 0 { 2 } else { 0 }
+    out.push_byte((if k.grounded { 1u8 } else { 0 }) | (if k.trick { 2u8 } else { 0 }) | (side << 2) | (std.num.min(k.more, 3) << 4))
+    push_time(mut out, k.drift_charge, 64.0)
+    push_time(mut out, k.boost, 64.0)
+    push_time(mut out, k.spin, 64.0)
+    push_time(mut out, k.shield, 20.0)
+    push_time(mut out, k.respawn, 64.0)
+    push_time(mut out, k.lost, 64.0)
+    out.push_byte(item_number(k.item))
+    out.push_byte(std.num.clamp(k.lap, -1, 120).to_u8())
+    out.push_byte(k.gate)
+    out.push_u16_le(limit(std.f32.round(k.s * 16.0), 0.0, 65535.0).to_u16())
+    out.push_byte(limit(std.f32.round(k.pace * 128.0), 0.0, 255.0).to_u8())
+}
+fn Reader.kart(mut r: Reader, b: [u8]) -> Kart fails { std.Malformed } {
+    let x = r.place(b)?.to_f32() / FINE_PLACE
+    let y = r.place(b)?.to_f32() / FINE_PLACE
+    let z = r.place(b)?.to_f32() / FINE_PLACE
+    let vx = r.small(b, FINE_SPEED)?
+    let vy = r.small(b, FINE_SPEED)?
+    let vz = r.small(b, FINE_SPEED)?
+    let yaw = r.angle(b)?
+    let yaw_rate = r.small(b, FINE_RATE)?
+    let ux = r.byte(b)?.to_i8().to_f32() / 127.0
+    let uz = r.byte(b)?.to_i8().to_f32() / 127.0
+    let uy = std.f32.sqrt(std.f32.max(1.0 - ux * ux - uz * uz, 0.01))
+    let f = r.below(b, 64)?
+    let side = (f >> 2) & 3
+    if side == 3 { fail std.Malformed { at: r.at } }
+    let drift_charge = r.time(b, 64.0)?
+    let boost = r.time(b, 64.0)?
+    let spin = r.time(b, 64.0)?
+    let shield = r.time(b, 20.0)?
+    let respawn = r.time(b, 64.0)?
+    let lost = r.time(b, 64.0)?
+    let item = item_of(r.byte(b)?)?
+    let lap = r.byte(b)?.to_i8().to_i16()
+    let gate = r.below(b, GATES.to_u8())?
+    let s = r.short(b)?.to_f32() / 16.0
+    Kart {
+        at: math.Vec3.new(x, y, z), vel: math.Vec3.new(vx, vy, vz), yaw, yaw_rate
+        up: math.Vec3.new(ux, uy, uz).normalize_or_zero(), grounded: f & 1 != 0, trick: f & 2 != 0
+        drift_side: if side == 1 { -1 } else { side.to_i8() / 2 }
+        drift_charge, boost, spin, shield, respawn, lost, item, more: f >> 4, lap, gate, s, pace: r.byte(b)?.to_f32() / 128.0
+    }
+}
+
+pub fn item_number(i: Item) -> u8 {
+    match i { .None => 0, .Fizz => 1, .TripleFizz => 2, .Cork => 3, .Seeker => 4, .Spill => 5, .Bubble => 6, .Storm => 7 }
+}
+fn item_of(n: u8) -> Item fails { std.Malformed } {
+    match n { 0 => .None, 1 => .Fizz, 2 => .TripleFizz, 3 => .Cork, 4 => .Seeker, 5 => .Spill, 6 => .Bubble, 7 => .Storm, _ => fail std.Malformed { at: 0 } }
+}
+
+priv fn push_snapshot(mut out: std.bytes.Bytes, s: Snapshot) {
+    out.push_u32_le(s.tick)
+    out.push_u32_le(s.ack)
+    out.push_u64_le(s.boxes)
+    let karts = std.num.min(s.karts.len(), MAX_RACERS)
+    out.push_byte(karts.to_u8())
+    for i in 0..karts { push_kart(mut out, s.karts[i]) }
+    let flying = std.num.min(s.flying.len(), MAX_FLYING)
+    out.push_byte(flying.to_u8())
+    for i in s.flying.len() - flying..s.flying.len() {
+        let f = s.flying[i]
+        out.push_u16_le(f.id)
+        out.push_byte(item_number(f.item))
+        push_small(mut out, f.at.x, 32.0)
+        push_small(mut out, f.at.y, 32.0)
+        push_small(mut out, f.at.z, 32.0)
+        out.push_byte(std.f32.round(wrap_half(f.yaw, TURN) * 40.743664).to_i32().to_u8())
+    }
+    let happened = std.num.min(s.happened.len(), MAX_HAPPENED)
+    out.push_byte(happened.to_u8())
+    for i in s.happened.len() - happened..s.happened.len() {
+        let h = s.happened[i]
+        out.push_byte(h.0)
+        push_happening(mut out, h.1)
+    }
+}
+fn Reader.snapshot(mut r: Reader, b: [u8]) -> Snapshot fails { std.Malformed } {
+    let tick = r.word(b)?
+    let ack = r.word(b)?
+    let boxes = r.long(b)?
+    let n = r.byte(b)?.to_u64()
+    if n > MAX_RACERS { fail std.Malformed { at: r.at } }
+    let karts: Vec<Kart> = Vec.with_capacity(n)
+    for i in 0..n { karts.push(r.kart(b)?) }
+    let m = r.byte(b)?.to_u64()
+    if m > MAX_FLYING { fail std.Malformed { at: r.at } }
+    let flying: Vec<Flying> = Vec.with_capacity(m)
+    for i in 0..m {
+        let id = r.short(b)?
+        let item = item_of(r.byte(b)?)?
+        let x = r.small(b, 32.0)?
+        let y = r.small(b, 32.0)?
+        let z = r.small(b, 32.0)?
+        flying.push(Flying { id, item, at: math.Vec3.new(x, y, z), yaw: r.byte(b)?.to_i8().to_f32() / 40.743664 })
+    }
+    let e = r.byte(b)?.to_u64()
+    if e > MAX_HAPPENED { fail std.Malformed { at: r.at } }
+    let happened: Vec<(u8, Happening)> = Vec.with_capacity(e)
+    for i in 0..e {
+        let who = r.below(b, MAX_RACERS.to_u8())?
+        happened.push((who, r.happening(b)?))
+    }
+    Snapshot { tick, ack, karts, flying, boxes, happened }
+}
+
+/// A number for what happened, and one or two more for the details.
+priv fn push_happening(mut out: std.bytes.Bytes, h: Happening) {
+    match h {
+        .Jumped => out.push_byte(0)
+        .Landed => out.push_byte(1)
+        .Slid => out.push_byte(2)
+        .Charged(level) => out.push_u16_le(3 | (level.to_u16() << 8))
+        .Burst(level) => out.push_u16_le(4 | (level.to_u16() << 8))
+        .Pad => out.push_byte(5)
+        .Wall => out.push_byte(6)
+        .Bumped(other) => out.push_u16_le(7 | (other.to_u16() << 8))
+        .Box => out.push_byte(8)
+        .Used(item) => out.push_u16_le(9 | (item_number(item).to_u16() << 8))
+        .Hit { by, item } => {
+            out.push_u16_le(10 | (by.to_u16() << 8))
+            out.push_byte(item_number(item))
+        }
+        .Splash => out.push_byte(11)
+        .Respawned => out.push_byte(12)
+        .Lap(n) => out.push_u16_le(13 | (std.num.clamp(n, 0, 255).to_u16() << 8))
+        .Finished(place) => out.push_u16_le(14 | (place.to_u16() << 8))
+    }
+}
+fn Reader.happening(mut r: Reader, b: [u8]) -> Happening fails { std.Malformed } {
+    match r.byte(b)? {
+        0 => .Jumped
+        1 => .Landed
+        2 => .Slid
+        3 => .Charged(r.byte(b)?)
+        4 => .Burst(r.byte(b)?)
+        5 => .Pad
+        6 => .Wall
+        7 => .Bumped(r.byte(b)?)
+        8 => .Box
+        9 => .Used(item_of(r.byte(b)?)?)
+        10 => {
+            let by = r.byte(b)?
+            .Hit { by, item: item_of(r.byte(b)?)? }
+        }
+        11 => .Splash
+        12 => .Respawned
+        13 => .Lap(r.byte(b)?.to_i16())
+        14 => .Finished(r.byte(b)?)
+        _ => fail std.Malformed { at: r.at }
+    }
+}

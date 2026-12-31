@@ -1,1 +1,232 @@
+/// The race server: one thread, one loop. It waits for sockets until the next tick is due, runs the rooms that race,
+/// and goes back to waiting.
 namespace server
+
+pub struct Options {
+    pub port: u16 = 8090
+    pub root: str = "web"
+    /// The header in which a proxy in front names the real address, such as `cf-connecting-ip`. Empty without a proxy.
+    pub proxy: str = ""
+    /// Read files again when they change.
+    pub watch: bool = false
+    pub rooms: u64 = 64
+    /// Phones behind one address. A party shares one, so this is generous.
+    pub per_address: u64 = 64
+}
+
+/// How the ticks go. Times are in microseconds, and average and worst cover the last ten seconds.
+@derive(Copy)
+pub struct Meter {
+    pub ticks: u64 = 0
+    pub skipped: u64 = 0
+    pub average: u64 = 0
+    pub worst: u64 = 0
+    /// How late a tick began, at worst.
+    pub late: u64 = 0
+    pub snapshots: u64 = 0
+    pub held: u64 = 0
+    pub bytes: u64 = 0
+    sum: u64 = 0
+    count: u64 = 0
+    top: u64 = 0
+    top_late: u64 = 0
+    from: u64 = 0
+}
+
+pub struct Server {
+    pub options: Options
+    poll: std.sys.Poller
+    files: Files
+    courses: Vec<rules.Course>
+    conns: Vec<Conn>
+    free: Vec<u64>
+    rooms: Vec<Room>
+    guests: Guests
+    /// Milliseconds, the same for everything in one turn of the loop.
+    now: u64
+    /// Not listening for a moment, because the system has no descriptors left.
+    deaf: bool
+    sockets: u64
+    keys: u64
+    scratch: std.bytes.Bytes
+    log: Vec<str>
+    meter: Meter
+    started: u64
+}
+
+const TICK_NS: u64 = 16_666_667
+/// After a stall the race runs at most this many ticks at once and forgets the rest.
+const CATCH_UP: u64 = 6
+
+/// One line for the log. The loop writes it out.
+fn Server.note(mut s: Server, move line: str) { s.log.push(line) }
+
+fn Server.any_race(s: Server) -> bool { s.rooms.any { r => r.racing() } }
+
+fn read_options(args: [str]) -> Options fails { std.Malformed, std.Overflow } {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let name = args[i].clone()
+        i += 1
+        if name == "--watch" { o.watch = true; continue }
+        if i >= args.len() { fail std.Malformed { at: i } }
+        let value = args[i].clone()
+        i += 1
+        match name {
+            "--port" => { o.port = std.num.parse_u64(value)?.to_u16() }
+            "--root" => { o.root = value }
+            "--proxy" => { o.proxy = value }
+            "--rooms" => { o.rooms = std.num.parse_u64(value)? }
+            "--per-address" => { o.per_address = std.num.parse_u64(value)? }
+            _ => fail std.Malformed { at: i }
+        }
+    }
+    o
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let options = try { read_options(std.os.args())? } catch {
+            _ => {
+                std.sys.Stdio.eprintln("server [--port 8090] [--root web] [--proxy HEADER] [--watch] [--rooms 64] [--per-address 64]")
+                return 2
+            }
+        }
+        try { serve(move options)?; 0 } catch {
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("server: ${kind.message()} $path"); 1 }
+        }
+    }
+}
+
+fn serve(move options: Options) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    let signals = std.sys.Signals.open([.Term, .Int])?
+    defer { let _ = try std.sys.Signals.close(move signals) }
+    let files = Files.open(options.root, options.watch)?
+    let courses = [rules.Course.build(move p) for p in move rules.plans()]
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.unspecified(options.port), std.sys.ListenOptions { backlog: 512 })?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    let guests = Guests.new(options.per_address)?
+    let s = Server {
+        poll: std.sys.Poll.open()?, options, files, courses, conns: [], free: [], rooms: [], guests, now: 0, deaf: false
+        sockets: 0, keys: 0, scratch: std.bytes.Bytes.with_capacity(4096), log: [], meter: Meter {}, started: 0
+    }
+    std.sys.Poll.register_fd(mut s.poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) {
+        std.sys.Poll.register_fd(mut s.poll, fd, std.sys.Token { raw: SIGNALS }, std.sys.Interest.of(.Readable))?
+    }
+    s.started = std.sys.Clock.now() / 1000
+    s.note("listening on port ${std.sys.Net.local_port(listener)?}, ${s.files.all.len()} files, ${s.courses.len()} courses")
+    s.run(listener, signals)?
+    s.note("stopped")
+    s.write_log()
+    let _ = try std.sys.Poll.close(mut s.poll)
+}
+
+fn Server.write_log(mut s: Server) needs { std.sys.Stdio, std.sys.Clock } {
+    if s.log.is_empty() { return }
+    let at = std.time.format_rfc3339(std.sys.Clock.wall())
+    for line in s.log { let _ = try std.sys.Stdio.write_out("$at $line\n") }
+    s.log.clear()
+}
+
+fn Server.run(mut s: Server, listener: std.os.Fd, signals: std.sys.SignalWatcher) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(256)
+    let racing: bool = false
+    let due: u64 = 0
+    let swept: u64 = 0
+    loop {
+        s.write_log()
+        let start = std.sys.Clock.now()
+        let wait = if racing { due.saturating_sub(start) } else { 250_000_000 }
+        let _ = std.sys.Poll.wait(mut s.poll, mut events, .Some(wait))?
+        s.now = std.sys.Clock.now() / 1_000_000
+        for e in events {
+            if e.token.raw == LISTENER {
+                s.accept(listener)
+                continue
+            }
+            if e.token.raw == SIGNALS {
+                if std.sys.Signals.try_recv(signals)? is .Some(_) { s.stop(); return }
+                continue
+            }
+            let i = e.token.raw & 0xFFFF_FFFF
+            let turn = (e.token.raw >> 32).to_u32()
+            if !s.is_open(i, turn) { continue }
+            if e.error { s.drop(i); continue }
+            if e.writable && s.conns[i].waiting() {
+                if !s.flush(i) || !s.is_open(i, turn) { continue }
+                // The answer is out: what was asked behind it comes next.
+                if s.conns[i].kind is .Http { s.requests(i) }
+                if !s.is_open(i, turn) { continue }
+            }
+            if e.readable || e.hangup { s.readable(i) }
+        }
+
+        let now = std.sys.Clock.now()
+        let was = racing
+        racing = s.any_race()
+        if racing && !was { due = now }
+        if racing { due = s.ticks(due) }
+        if s.now >= swept + 1000 {
+            swept = s.now
+            if s.deaf {
+                std.sys.Poll.register_fd(mut s.poll, listener.borrow(), std.sys.Token { raw: LISTENER }, std.sys.Interest.of(.Readable))?
+                s.deaf = false
+            }
+            s.sweep()
+            s.empty_seats()
+            s.guests.forget(s.now)
+        }
+    }
+}
+
+/// Runs every tick that is due and answers when the next one is.
+fn Server.ticks(mut s: Server, first: u64) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    let due = first
+    let done: u64 = 0
+    loop {
+        let start = std.sys.Clock.now()
+        if start < due { return due }
+        if done == CATCH_UP {
+            let lost = (start - due) / TICK_NS + 1
+            s.meter.skipped += lost
+            return due + lost * TICK_NS
+        }
+        s.now = start / 1_000_000
+        for r in 0..s.rooms.len() { if s.rooms[r].racing() { s.tick_room(r) } }
+        s.meter.add(due, start, std.sys.Clock.now())
+        due += TICK_NS
+        done += 1
+    }
+}
+
+fn Meter.add(mut m: Meter, due: u64, start: u64, end: u64) {
+    let took = (end - start) / 1000
+    let late = (start - due) / 1000
+    m.ticks += 1
+    m.sum += took
+    m.count += 1
+    m.top = std.num.max<u64>(m.top, took)
+    m.top_late = std.num.max<u64>(m.top_late, late)
+    if end > m.from + 10_000_000_000 {
+        m.average = m.sum / m.count
+        m.worst = m.top
+        m.late = m.top_late
+        m.sum = 0
+        m.count = 0
+        m.top = 0
+        m.top_late = 0
+        m.from = end
+    }
+}
+
+/// Tells every phone that the server goes away, so they can say so and try again.
+fn Server.stop(mut s: Server) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    for i in 0..s.conns.len() {
+        // The rooms end here, so nobody has to hear who left.
+        s.conns[i].room = .None
+        if s.conns[i].kind is .Socket { s.goodbye(i, 1012) } else { s.drop(i) }
+    }
+}

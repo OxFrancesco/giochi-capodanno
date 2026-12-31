@@ -1,0 +1,13 @@
+/// The one message that goes out all the time, written without allocating. `net_tests.blood` holds it to `rules.ToServer.encode`.
+namespace client
+
+pub fn push_drive(mut out: std.bytes.Bytes, seq: u32, last: [rules.Controls]) {
+    out.push_byte(6)
+    out.push_u32_le(seq)
+    out.push_byte(last.len().to_u8())
+    for c in last {
+        out.push_byte(c.steer.to_u8())
+        out.push_byte(c.gas.to_u8())
+        out.push_byte((if c.drift { 1 } else { 0 }) | (if c.item { 2 } else { 0 }) | (if c.back { 4 } else { 0 }))
+    }
+}

@@ -1,0 +1,152 @@
+/// Props placed by rule, never on or over a road.
+namespace rules
+
+priv const MAX_PROPS: u64 = 1600
+
+/// A number from 0 to 1 that depends only on the seed and three whole numbers.
+fn chance_of(n: noise.Noise, a: i32, b: i32, d: i32) -> f32 { n.signed(a, b, d, 77) * 0.5 + 0.5 }
+
+/// Metres from a place to the edge of the nearest road, up to about 40. Negative on the road.
+pub fn Course.clearance(c: Course, x: f32, z: f32) -> f32 {
+    let u = limit((x + c.it.size * 0.5) / c.land_step, 0.0, (c.land_n - 1).to_f32())
+    let v = limit((z + c.it.size * 0.5) / c.land_step, 0.0, (c.land_n - 1).to_f32())
+    let i = std.num.min(u.to_u64(), c.land_n - 2)
+    let j = std.num.min(v.to_u64(), c.land_n - 2)
+    let k = j * c.land_n + i
+    let fx = u - i.to_f32()
+    let fz = v - j.to_f32()
+    mix(mix(c.clear[k], c.clear[k + 1], fx), mix(c.clear[k + c.land_n], c.clear[k + c.land_n + 1], fx), fz)
+}
+
+fn Course.place_props(mut c: Course) {
+    let field = noise.Noise { seed: c.it.seed ^ 0x5ca7_7e12 }
+    for r in 0..c.it.scatter.len() {
+        let rule = c.it.scatter[r]
+        match rule.how {
+            .Field => c.place_field(rule, field, r.to_i32())
+            .Rows => c.place_rows(rule, field, r.to_i32())
+            .Over => c.place_over(rule)
+        }
+    }
+}
+
+/// One try in every square of a grid, somewhere inside the square.
+fn Course.place_field(mut c: Course, r: Scatter, n: noise.Noise, id: i32) {
+    let side = c.it.size * 0.5 - 12.0
+    let from_x = if r.radius > 0.0 { std.f32.max(r.x - r.radius, -side) } else { -side }
+    let to_x = if r.radius > 0.0 { std.f32.min(r.x + r.radius, side) } else { side }
+    let from_z = if r.radius > 0.0 { std.f32.max(r.z - r.radius, -side) } else { -side }
+    let to_z = if r.radius > 0.0 { std.f32.min(r.z + r.radius, side) } else { side }
+    let i: i32 = 0
+    while from_x + i.to_f32() * r.every < to_x {
+        let j: i32 = 0
+        while from_z + j.to_f32() * r.every < to_z {
+            let a = i
+            let b = j
+            j += 1
+            if chance_of(n, a, b, id * 8) > r.chance { continue }
+            let loose: f32 = if r.square { 0.15 } else { 0.9 }
+            let x = from_x + (a.to_f32() + 0.5 + (chance_of(n, a, b, id * 8 + 1) - 0.5) * loose) * r.every
+            let z = from_z + (b.to_f32() + 0.5 + (chance_of(n, a, b, id * 8 + 2) - 0.5) * loose) * r.every
+            if r.radius > 0.0 && (x - r.x) * (x - r.x) + (z - r.z) * (z - r.z) > r.radius * r.radius { continue }
+            let turn = chance_of(n, a, b, id * 8 + 3) * TURN
+            c.put(r, x, z, if r.square { std.f32.floor(turn / TURN * 4.0) * TURN * 0.25 } else { turn }, chance_of(n, a, b, id * 8 + 4))
+        }
+        i += 1
+    }
+}
+
+fn Course.place_rows(mut c: Course, r: Scatter, n: noise.Noise, id: i32) {
+    let to = if r.to_s > r.from_s { r.to_s } else { c.length() }
+    let s = r.from_s
+    let i: i32 = 0
+    while s < to {
+        let me = c.spot(s)
+        for side in [-1.0f32, 1.0] {
+            let which: i32 = if side < 0.0 { 5 } else { 6 }
+            if chance_of(n, i, which, id * 8) > r.chance { continue }
+            if me.bridge != r.on_bridge || me.surface is .Void { continue }
+            let size = chance_of(n, i, which, id * 8 + 1)
+            let deep = chance_of(n, i, which, id * 8 + 2) * std.f32.min(r.far - r.near, 6.0)
+            let half = r.wide * 0.5 * mix(r.small, r.large, size)
+            let x = side * (me.half + r.near + half + (if r.far < 400.0 { deep } else { 0.0 }))
+            let at = me.at.add(me.right.scale(x))
+            let yaw = yaw_of(me.right.scale(-side))
+            if r.on_bridge {
+                // It stands on the edge of the bridge, outside the wall.
+                if c.near_other(me, at, half) { continue }
+                c.it.props.push(Prop { model: r.model, at, yaw, scale: mix(r.small, r.large, size) })
+            } else { c.put(r, at.x, at.z, yaw, size) }
+        }
+        s += r.every
+        i += 1
+    }
+}
+/// Is there another road close to a thing on a bridge, above, below or beside it?
+fn Course.near_other(c: Course, me: Spot, at: math.Vec3, half: f32) -> bool {
+    for o in c.all {
+        if flat_gap(o.at, me.at) > 60.0 { continue }
+        if flat_gap(o.at, at) < o.half + half { return true }
+    }
+    false
+}
+
+/// Arches over the road.
+fn Course.place_over(mut c: Course, r: Scatter) {
+    let to = if r.to_s > r.from_s { r.to_s } else { c.length() }
+    let s = r.from_s
+    while s < to {
+        let me = c.spot(s)
+        s += r.every
+        let scale = (me.half + 1.5) / 10.0 * r.small
+        if c.it.props.len() < MAX_PROPS { c.it.props.push(Prop { model: r.model, at: me.at, yaw: yaw_of(me.ahead), scale }) }
+    }
+}
+
+/// Puts one down, if there is room for it.
+fn Course.put(mut c: Course, r: Scatter, x: f32, z: f32, yaw: f32, size: f32) {
+    if c.it.props.len() >= MAX_PROPS { return }
+    let scale = mix(r.small, r.large, size)
+    // Corners stick out further than half the width.
+    let half = r.wide * scale * (if r.square { 0.7 } else { 0.5 })
+    let side = c.it.size * 0.5 - 8.0
+    if x.abs() > side || z.abs() > side { return }
+    let clear = c.clearance(x, z)
+    if clear < half + r.near - 0.2 || clear > half + r.far && r.far < 60.0 { return }
+    let h = c.slope(x, z)
+    if h.0 < r.low || h.0 > r.high || h.1 * h.1 + h.2 * h.2 > r.steep * r.steep { return }
+    // Not into another solid thing.
+    for o in c.it.solids { if flat_gap(o.at, math.Vec3.new(x, 0.0, z)) < o.radius + half * 0.9 { return } }
+    // The lowest corner decides, so nothing floats.
+    let y = h.0
+    for d in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { y = std.f32.min(y, c.land(x + d.0 * half * 0.7, z + d.1 * half * 0.7) + 0.6) }
+    let at = math.Vec3.new(x, if r.float { c.it.sea } else { y }, z)
+    c.it.props.push(Prop { model: r.model, at, yaw, scale })
+    if r.solid > 0.0 { c.it.solids.push(Solid { at, radius: r.solid * scale, height: r.tall * scale }) }
+}
+
+/// Which solid things are close to each cell.
+fn Course.index_solids(mut c: Course) {
+    let n = c.cell_n * c.cell_n
+    let counts: Vec<u32> = Vec.filled(n + 1, 0)
+    for o in c.it.solids {
+        let r = o.radius + 2.0
+        for z in c.cell(o.at.z - r)..c.cell(o.at.z + r) + 1 { for x in c.cell(o.at.x - r)..c.cell(o.at.x + r) + 1 { counts[z * c.cell_n + x + 1] += 1 } }
+    }
+    for k in 0..n { counts[k + 1] += counts[k] }
+    let next = counts.clone()
+    let items: Vec<u32> = Vec.filled(counts[n].to_u64(), 0)
+    for i in 0..c.it.solids.len() {
+        let o = c.it.solids[i]
+        let r = o.radius + 2.0
+        for z in c.cell(o.at.z - r)..c.cell(o.at.z + r) + 1 {
+            for x in c.cell(o.at.x - r)..c.cell(o.at.x + r) + 1 {
+                let k = z * c.cell_n + x
+                items[next[k].to_u64()] = i.to_u32()
+                next[k] += 1
+            }
+        }
+    }
+    c.solid_at = counts
+    c.solid_items = items
+}

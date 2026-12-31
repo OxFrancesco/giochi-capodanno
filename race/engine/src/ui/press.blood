@@ -1,0 +1,53 @@
+/// Buttons: what is pressed, and how far each one is pushed in.
+namespace engine
+
+/// One button as it was drawn last. `id` is any number that is only used once per screen.
+@derive(Copy)
+priv struct Pressed { id: u32, at: Rect, push: Spring, seen: bool }
+
+/// Knows every button on the screen. Keep one for the whole game.
+pub struct Presses { priv all: Vec<Pressed>, priv dt: f32 }
+
+/// What a button did this frame, and how to draw it.
+@derive(Copy)
+pub struct Press {
+    /// Tapped: do the thing.
+    pub hit: bool
+    /// A finger is on it right now.
+    pub down: bool
+    /// 0 to 1, moves softly. For a darker colour or a glow.
+    pub push: f32
+    /// Where to draw it: the box you gave, a little smaller while pressed.
+    pub at: Rect
+}
+
+pub fn Presses.new() -> Presses { Presses { all: Vec.with_capacity(32), dt: 0.0 } }
+
+/// Call at the start of every frame. Buttons that were not drawn in the last one are forgotten.
+pub fn Presses.frame(mut p: Presses, dt: f32) {
+    p.dt = dt
+    p.all.retain { b => b.seen }
+    for b in mut p.all { b.seen = false }
+}
+
+/// One button. A finger only presses it if it also went down on it, and moving off lets go without a tap.
+pub fn Presses.button(mut p: Presses, mut i: Input, id: u32, r: Rect) -> Press {
+    let room = r.inset(-6.0)
+    i.hold(room)
+    let down = false
+    for f in i.fingers() { if room.has(f.x, f.y) && room.has(f.from_x, f.from_y) { down = true } }
+    let hit = false
+    for t in i.taps() { if t is .At { x, y, .. } && room.has(x, y) { hit = true } }
+    let at = p.all.len()
+    for n in 0..p.all.len() { if p.all[n].id == id { at = n } }
+    if at == p.all.len() { p.all.push(Pressed { id, at: r, push: Spring.quick(0.0), seen: true }) }
+    let b = p.all[at]
+    b.at = r
+    b.seen = true
+    b.push.to = if down { 1.0 } else { 0.0 }
+    // A tap that came and went between two frames still shows.
+    if hit && b.push.at < 0.6 { b.push.at = 0.6 }
+    let push = b.push.step(p.dt)
+    p.all[at] = b
+    Press { hit, down, push, at: r.scaled(1.0 - 0.03 * push) }
+}

@@ -1,0 +1,93 @@
+/// Turns outlines into one picture of distance fields.
+namespace fonts.atlas
+
+/// Texels from "surely outside" to "surely inside".
+pub const FIELD: f32 = 14.0
+pub const PAD: f32 = 7.0
+pub const WIDE: u64 = 1024
+
+/// A glyph with its own little picture, before it has a place.
+pub struct Cell { pub font: u64, pub code: u32, pub w: u64, pub h: u64, pub px: Vec<u8>, pub x: u64 = 0, pub y: u64 = 0, pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32, pub advance: f32 }
+
+/// The characters of the game: ASCII, the letters of Italian and its neighbours, and a few signs.
+pub fn characters() -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in 32u32..127u32 { out.push(c) }
+    let more: str = "àèéìíòóùúÀÈÉÌÍÒÓÙÚäöüßÄÖÜñÑçÇâêîôûëïœæøåØÅ¡¿«»“”‘’…·•×°€£→←↑↓–"
+    for letter in more.chars() {
+        let code: u32 = letter
+        out.push(code)
+    }
+    out.sort()
+    out
+}
+
+/// Distance to the outline in texels, positive inside.
+priv fn distance(edges: Vec<fonts.ttf.Edge>, x: f32, y: f32) -> f32 {
+    let best: f32 = 1.0e12
+    let winding: i32 = 0
+    for e in edges {
+        let dx = e.x1 - e.x0
+        let dy = e.y1 - e.y0
+        let long = dx * dx + dy * dy
+        let t = if long > 0.0 { std.f32.clamp(((x - e.x0) * dx + (y - e.y0) * dy) / long, 0.0, 1.0) } else { 0.0 }
+        let ax = x - e.x0 - dx * t
+        let ay = y - e.y0 - dy * t
+        best = std.f32.min(best, ax * ax + ay * ay)
+        if (e.y0 <= y) != (e.y1 <= y) && e.x0 + dx * (y - e.y0) / dy > x { winding += if dy > 0.0 { 1 } else { -1 } }
+    }
+    if winding != 0 { best.sqrt() } else { -best.sqrt() }
+}
+
+/// `size` is how many texels one em takes.
+pub fn cell(face: fonts.ttf.Face, font: u64, code: u32, size: f32) -> Option<Cell> fails { fonts.ttf.Damaged } {
+    let g = face.glyph(code)?
+    if g == 0 { return .None }
+    let k = size / face.em
+    let edges = face.outline(g)?
+    let advance = face.advance(g)? / face.em
+    if edges.is_empty() { return .Some(Cell { font, code, w: 0, h: 0, px: [], x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, advance }) }
+    let (left, right, low, high): (f32, f32, f32, f32) = (1.0e9, -1.0e9, 1.0e9, -1.0e9)
+    for e in mut edges {
+        e = fonts.ttf.Edge { x0: e.x0 * k, y0: e.y0 * k, x1: e.x1 * k, y1: e.y1 * k }
+        left = std.f32.min(left, std.f32.min(e.x0, e.x1))
+        right = std.f32.max(right, std.f32.max(e.x0, e.x1))
+        low = std.f32.min(low, std.f32.min(e.y0, e.y1))
+        high = std.f32.max(high, std.f32.max(e.y0, e.y1))
+    }
+    let x0 = std.f32.floor(left - PAD)
+    let y1 = std.f32.ceil(high + PAD)
+    let w = std.f32.ceil(right + PAD - x0)
+    let h = std.f32.ceil(y1 - low + PAD)
+    if !(w < 512.0 && h < 512.0) { fail fonts.ttf.Damaged { what: "a glyph is far too big" } }
+    let px: Vec<u8> = Vec.with_capacity(w.to_u64() * h.to_u64())
+    for y in 0..h.to_u64() {
+        for x in 0..w.to_u64() {
+            let d = distance(edges, x0 + x.to_f32() + 0.5, y1 - y.to_f32() - 0.5)
+            px.push((srgb(std.f32.clamp(0.5 + d / FIELD, 0.0, 1.0)) * 255.0 + 0.5).to_u8())
+        }
+    }
+    .Some(Cell { font, code, w: w.to_u64(), h: h.to_u64(), px, x0: x0 / size, y0: -y1 / size, x1: (x0 + w) / size, y1: (h - y1) / size, advance })
+}
+
+/// Picture files are read as sRGB, so the distance goes in the other way around and comes out straight.
+priv fn srgb(x: f32) -> f32 { if x <= 0.0031308 { x * 12.92 } else { 1.055 * std.f32.pow(x, 1.0 / 2.4) - 0.055 } }
+
+/// Gives every cell a place, tallest first in rows, and answers how high the picture gets.
+pub fn arrange(mut cells: Vec<Cell>) -> u64 {
+    cells.sort_by { a, b => b.h.cmp(a.h) }
+    let (x, y, row): (u64, u64, u64) = (0, 0, 0)
+    for c in mut cells {
+        if c.w == 0 { continue }
+        if x + c.w > WIDE {
+            x = 0
+            y += row
+            row = 0
+        }
+        c.x = x
+        c.y = y
+        x += c.w
+        row = std.num.max(row, c.h)
+    }
+    (y + row + 3) / 4 * 4
+}

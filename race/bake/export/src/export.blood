@@ -1,0 +1,64 @@
+/// `export FOLDER` writes one `<name>.course` for each course. All little-endian:
+///
+///     "CRS1", f32 size sea, u32 void seed, f32 mood[14] (sun_dir sun ambient fog fog_far exposure)
+///     u32 n, then n x n points over the land, north row first: f32 height, f32 metres to the nearest road, then u8 surface for each, padded to 4
+///     u32 roads, each: u32 count, then per spot f32 at[3] ahead[3] right[3] up[3] half, u32 surface bridge wall
+///     u32 pools, each f32 x z radius y.   u32 patches, each f32 x z radius, u32 surface
+///     u32 props, each u32 model, f32 at[3] yaw scale.   u32 boosts, each f32 s x half_wide long.   u32 ramps, the same
+namespace export
+
+const POINTS: u64 = 1025
+
+fn number(s: rules.Surface) -> u32 {
+    match s { .Road => 0, .Dirt => 1, .Grass => 2, .Sand => 3, .Snow => 4, .Ice => 5, .Boost => 6, .Ramp => 7, .Water => 8, .Void => 9 }
+}
+fn put(mut b: std.bytes.Bytes, x: f32) { b.push_u32_le(x.to_bits()) }
+fn put3(mut b: std.bytes.Bytes, p: math.Vec3) { put(mut b, p.x); put(mut b, p.y); put(mut b, p.z) }
+fn put_road(mut b: std.bytes.Bytes, spots: [rules.Spot]) {
+    b.push_u32_le(spots.len().to_u32())
+    for s in spots {
+        put3(mut b, s.at); put3(mut b, s.ahead); put3(mut b, s.right); put3(mut b, s.up); put(mut b, s.half)
+        b.push_u32_le(number(s.surface)); b.push_u32_le(if s.bridge { 1 } else { 0 })
+        b.push_u32_le(match s.wall { .None => 0, .Left => 1, .Right => 2, .Both => 3 })
+    }
+}
+fn put_strips(mut b: std.bytes.Bytes, strips: [rules.Strip]) {
+    b.push_u32_le(strips.len().to_u32())
+    for s in strips { put(mut b, s.s); put(mut b, s.x); put(mut b, s.half_wide); put(mut b, s.long) }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let dir = std.os.args()[0]
+        std.sys.Fs.make_dir_all(dir)?
+        // The files of the packs, in the order of the courses.
+        let names: [str; 4] = ["lagoon", "volcano", "glacier", "skyline"]; let k: u64 = 0
+        for p in move rules.plans() {
+            let c = rules.Course.build(move p)
+            let q = c.plan()
+            let b = std.bytes.Bytes.with_capacity(POINTS * POINTS * 9 + 1000000)
+            b.push_str("CRS1"); put(mut b, q.size); put(mut b, q.sea); b.push_u32_le(if q.void { 1 } else { 0 }); b.push_u32_le(q.seed)
+            let m = q.mood
+            put3(mut b, m.sun_dir.normalize_or_zero()); put3(mut b, m.sun); put3(mut b, m.ambient); put3(mut b, m.fog); put(mut b, m.fog_far); put(mut b, m.exposure)
+            b.push_u32_le(POINTS.to_u32())
+            let step = q.size / (POINTS - 1).to_f32(); let side = q.size * 0.5
+            for j in 0..POINTS { for i in 0..POINTS { put(mut b, c.land(i.to_f32() * step - side, j.to_f32() * step - side)) } }
+            for j in 0..POINTS { for i in 0..POINTS { put(mut b, c.clearance(i.to_f32() * step - side, j.to_f32() * step - side)) } }
+            for j in 0..POINTS { for i in 0..POINTS { b.push_byte(number(c.land_surface(i.to_f32() * step - side, j.to_f32() * step - side)).to_u8()) } }
+            while b.len() % 4 != 0 { b.push_byte(0) }
+            b.push_u32_le((1 + q.branches.len()).to_u32())
+            put_road(mut b, c.spots())
+            for i in 0..q.branches.len() { put_road(mut b, c.branch_spots(i)) }
+            b.push_u32_le(q.pools.len().to_u32())
+            for x in q.pools { put(mut b, x.x); put(mut b, x.z); put(mut b, x.radius); put(mut b, x.y) }
+            b.push_u32_le(q.patches.len().to_u32())
+            for x in q.patches { put(mut b, x.x); put(mut b, x.z); put(mut b, x.radius); b.push_u32_le(number(x.surface)) }
+            b.push_u32_le(q.props.len().to_u32())
+            for x in q.props { b.push_u32_le(x.model.to_u32()); put3(mut b, x.at); put(mut b, x.yaw); put(mut b, x.scale) }
+            put_strips(mut b, q.boosts); put_strips(mut b, q.ramps)
+            let low = "$dir/${names[k]}.course"; k += 1
+            std.sys.Stdio.eprintln("$low: ${c.length().to_u64()} m of road, ${q.props.len()} props")
+            std.sys.Fs.write(low, std.bytes.Bytes.into_vec(move b))?
+        }
+    }
+}

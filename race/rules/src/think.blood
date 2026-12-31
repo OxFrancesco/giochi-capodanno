@@ -1,0 +1,229 @@
+/// The computer drivers. They press the same buttons as a person and know only what is on the road.
+/// They remember nothing: every choice comes from the world as it is and from its seed, so the same race can be played again.
+namespace rules
+
+/// For easy, medium and hard.
+priv const SPEED: [f32; 3] = [0.86, 0.94, 1.0]
+/// How many metres they wander from the best way.
+priv const WOBBLE: [f32; 3] = [5.0, 2.6, 1.0]
+priv const DRIFTS: [f32; 3] = [0.0, 0.5, 0.95]
+priv const TRICKS: [f32; 3] = [0.1, 0.5, 0.95]
+priv const SHORTCUTS: [f32; 3] = [0.12, 0.35, 0.6]
+/// How often they go for boxes, boosts and ramps.
+priv const GREEDY: [f32; 3] = [0.45, 0.75, 0.95]
+/// How often they see something on the road in time.
+priv const WATCHES: [f32; 3] = [0.35, 0.7, 0.92]
+/// Seconds until they use an item, about.
+priv const WAITS: [f32; 3] = [3.5, 2.0, 0.7]
+
+/// What a computer driver with this level, 0 to 2, does in the coming tick.
+pub fn think(c: Course, w: World, i: u8, level: u8) -> Controls {
+    let me = i.to_u64()
+    let l = std.num.min(level, 2).to_u64()
+    let k = w.karts[me]
+    if k.respawn > 0.0 { return Controls { gas: 127 } }
+    let v = std.f32.sqrt(k.vel.x * k.vel.x + k.vel.z * k.vel.z)
+    let dice = noise.Noise { seed: w.root }
+    let who = i.to_i32()
+    let lap = k.lap.to_i32() + 2
+    // Choices last for a piece of road, not for a tick.
+    let piece = lap * 1000 + (k.s / 55.0).to_i32()
+
+    // ---------- where to go ----------
+    let look = 7.0 + v * 0.36
+    let there = k.s + look
+    let road = c.choose_road(k, look, { r => chance_of(dice, who, lap, 900 + r.to_i32()) < SHORTCUTS[l] })
+    let to = if road > 0 { c.on_branch(road, there) } else {
+        let half = c.spot(there).half
+        let x = c.line(there) + (chance_of(dice, who, piece, 1) - 0.5) * 2.0 * WOBBLE[l]
+        if chance_of(dice, who, piece, 2) < GREEDY[l] { x = c.want_strip(w, k, there, x) }
+        if chance_of(dice, who, piece, 3) < WATCHES[l] { x = w.avoid(c, me, x, half) }
+        x = w.make_room(me, x)
+        if c.hole_ahead(k.s - 60.0, 130.0) { x = c.line(there) }
+        // Too close to the edge: further in.
+        let g = c.ground(k.at)
+        let over = g.x.abs() - (half - 2.2)
+        if over > 0.0 && g.road == 0 { x -= limit(over * 2.0, 0.0, half) * (if g.x > 0.0 { 1.0f32 } else { -1.0 }) }
+        x = limit(x, 1.9 - half, half - 1.9)
+        let spot = c.spot(there)
+        spot.at.add(spot.right.scale(x))
+    }
+
+    // ---------- the wheel ----------
+    let way = if v > 6.0 { wrap_half(yaw_of(k.vel) - k.yaw, TURN) } else { 0.0 }
+    let off = wrap_half(yaw_of(to.sub(k.at)) - k.yaw - way * 0.45, TURN)
+    let far = std.f32.max(flat_gap(to, k.at), 4.0)
+    let most = std.f32.max(most_turn(v), 0.4)
+    let rate = if off.abs() > 1.4 { (if off > 0.0 { 9.0f32 } else { -9.0 }) } else { 2.2 * std.f32.max(v, 6.0) * std.f32.sin(off) / far }
+    let steer = limit(-rate / most, -1.0, 1.0)
+
+    // ---------- drifting through long bends ----------
+    let near_bend = c.bend(k.s + 8.0)
+    let bend = (near_bend + c.bend(k.s + 16.0) + c.bend(k.s + 26.0) + c.bend(k.s + 36.0)) * 0.25
+    let drift = false
+    if road == 0 && k.grounded && !c.hole_ahead(k.s, 60.0) {
+        if k.drift_side != 0 {
+            let side = k.drift_side.to_f32()
+            // Bends to the left are positive, and a drift to the left is -1.
+            // The widest a drift can go is still a bend: when even that is too tight, it lets go.
+            let charged = charge_level(k.drift_charge)
+            let holds = steer * side > (if charged > 0 { 0.32 } else { 0.16 }) && (-bend * side > 0.004 || -near_bend * side > 0.012)
+            drift = holds && charged < 3 && off.abs() < 0.9
+            if drift { steer = side * limit((steer * side - 0.86) / (if steer * side > 0.86 { 0.62 } else { 0.66 }), -1.0, 1.0) }
+        } else if v > 17.0 && bend.abs() > 0.013 && near_bend * bend > 0.0 && chance_of(dice, who, piece, 4) < DRIFTS[l] && steer * (if bend > 0.0 { -1.0f32 } else { 1.0 }) > 0.25 {
+            drift = true
+        }
+    }
+    if !k.grounded && k.vel.y > 3.5 { drift = chance_of(dice, who, piece, 5) < TRICKS[l] }
+
+    // ---------- the pedal ----------
+    let gas = SPEED[l]
+    let sharp = std.f32.max(std.f32.max(near_bend.abs(), c.bend(k.s + v * 0.5).abs()), c.bend(k.s + v * 0.9).abs())
+    let can = most * (if k.drift_side != 0 { 1.35 } else { 1.0 }) / std.f32.max(sharp, 0.001)
+    if road == 0 && v > can * 0.94 + 1.0 { gas = if v > can + 7.0 { -0.5 } else { 0.0 } }
+    if off.abs() > 1.2 && v > 12.0 { gas = 0.0 }
+    // Far in front of everyone they take it easy.
+    if w.order.len() > 1 && w.order[0] == i && w.racers[me].far - w.racers[w.order[1].to_u64()].far > 70.0 { gas *= 0.96 }
+    if w.racers[me].back > 0.0 {
+        // The nose is in something: back out, turning the other way.
+        return Controls { gas: -127, steer: (steer * -127.0).to_i8() }
+    }
+    let item = !w.racers[me].held && w.should_use(c, me, l, dice, bend)
+    Controls { steer: (steer * 127.0).to_i8(), gas: (gas * 127.0).to_i8(), drift, item, back: k.item is .Cork && w.place(i) == 1 }
+}
+
+/// The road to follow: 0 for the main one, or a shortcut that this driver takes in this lap.
+fn Course.choose_road(c: Course, k: Kart, look: f32, takes: u64 -> bool) -> u64 {
+    for r in 1..c.roads.len() {
+        let road = c.roads[r]
+        let ahead = wrap_half(k.s + look - road.from_s, c.length())
+        if ahead < 0.0 || ahead > road.span + look * 0.3 || !takes(r) { continue }
+        // Already past the fork on the other road, or thrown off this one: too late.
+        let here = wrap_half(k.s - road.from_s, c.length())
+        if here > 4.0 && flat_gap(c.on_branch(r, k.s), k.at) > 14.0 { continue }
+        return r
+    }
+    0
+}
+/// A place on a branch, by metres along the lap. After its end it goes on along the main road.
+fn Course.on_branch(c: Course, r: u64, s: f32) -> math.Vec3 {
+    let road = c.roads[r]
+    let part = wrap_half(s - road.from_s, c.length()) / road.span
+    if part < 0.0 || part >= 1.0 { return c.spot(s).at }
+    let x = part * (road.count - 1).to_f32()
+    let i = x.to_u64()
+    c.all[road.first + i].at.lerp(c.all[road.first + std.num.min(i + 1, road.count - 1)].at, x - i.to_f32())
+}
+
+/// Is there a hole in the main road between `s` and `far` metres on?
+fn Course.hole_ahead(c: Course, s: f32, far: f32) -> bool {
+    for h in c.holes {
+        let d = std.f32.rem_euclid(h - s, c.length())
+        if d < far { return true }
+    }
+    false
+}
+
+/// Something worth driving over just ahead: the ramp before a hole, a box, a boost or another ramp.
+fn Course.want_strip(c: Course, w: World, k: Kart, there: f32, x: f32) -> f32 {
+    let lap = c.length()
+    let best = x
+    let close: f32 = 45.0
+    for p in c.it.boosts {
+        let d = std.f32.rem_euclid(p.s + 2.0 - there, lap)
+        if d < close {
+            close = d
+            best = p.x
+        }
+    }
+    for p in c.it.ramps {
+        let d = std.f32.rem_euclid(p.s + 2.0 - there, lap)
+        if d < close {
+            close = d
+            best = p.x
+        }
+    }
+    if k.item is .None {
+        let least: f32 = 1.0e9
+        for b in 0..c.box_ways.len() {
+            if w.boxes & (1u64 << b) == 0 { continue }
+            let d = std.f32.rem_euclid(c.box_ways[b].0 - there + 6.0, lap) - 6.0
+            if d > close { continue }
+            let cost = (c.box_ways[b].1 - x).abs() + d.abs() * 0.2
+            if cost < least {
+                least = cost
+                best = c.box_ways[b].1
+            }
+        }
+    }
+    best
+}
+
+/// Around what lies on the road, and to the side when a storm comes from behind.
+fn World.avoid(w: World, c: Course, me: u64, x: f32, half: f32) -> f32 {
+    let k = w.karts[me]
+    let ahead = heading(k.yaw)
+    for i in 0..w.flying.len() {
+        let f = w.flying[i]
+        if f.item is .Storm && w.flights[i].by.to_u64() != me {
+            let d = wrap_half(k.s - w.flights[i].s, c.length())
+            if d > -5.0 && d < 75.0 { return if x < 0.0 { 1.9 - half } else { half - 1.9 } }
+        }
+        if !(f.item is .Spill) { continue }
+        let dx = f.at.x - k.at.x
+        let dz = f.at.z - k.at.z
+        let front = dx * ahead.x + dz * ahead.z
+        if front < 1.0 || front > 34.0 { continue }
+        let g = c.probe(f.at.add(math.Vec3.new(0.0, 0.3, 0.0)))
+        if (g.x - x).abs() >= 2.6 { continue }
+        let left = g.x > half - 4.2 || g.x >= 4.2 - half && g.x > x
+        return if left { g.x - 3.0 } else { g.x + 3.0 }
+    }
+    x
+}
+
+/// Past a slower kart instead of into it.
+fn World.make_room(w: World, me: u64, x: f32) -> f32 {
+    let k = w.karts[me]
+    let ahead = heading(k.yaw)
+    for j in 0..w.karts.len() {
+        if j == me { continue }
+        let o = w.karts[j]
+        let dx = o.at.x - k.at.x
+        let dz = o.at.z - k.at.z
+        let front = dx * ahead.x + dz * ahead.z
+        if front < 0.5 || front > 11.0 || (o.at.y - k.at.y).abs() > 3.0 { continue }
+        let right = dz * ahead.x - dx * ahead.z
+        if right.abs() > 2.1 { continue }
+        let slower = (k.vel.x - o.vel.x) * ahead.x + (k.vel.z - o.vel.z) * ahead.z
+        if slower < 0.5 && front > 4.0 { continue }
+        return x + (if right > 0.0 || right == 0.0 && j > me { -2.4f32 } else { 2.4 })
+    }
+    x
+}
+
+/// Easy drivers throw things away. Hard ones wait for the right moment, but not for ever.
+fn World.should_use(w: World, c: Course, me: u64, l: u64, dice: noise.Noise, bend: f32) -> bool {
+    let k = w.karts[me]
+    if k.item is .None || w.tick < w.racers[me].ready || k.spin > 0.0 || w.done[me] != 0 { return false }
+    let waited = (w.tick - w.racers[me].ready).to_f32() * DT
+    if waited < WAITS[l] * (0.4 + chance_of(dice, me.to_i32(), k.lap.to_i32(), (k.s / 200.0).to_i32())) { return false }
+    if l == 0 || waited > 8.0 { return true }
+    let place = w.place(me.to_u8()).to_u64()
+    match k.item {
+        .Fizz | .TripleFizz => k.boost <= 0.2 && bend.abs() < 0.013 && k.grounded
+        .Spill => place < w.order.len() && w.racers[me].far - w.racers[w.order[place].to_u64()].far < 24.0
+        .Cork => {
+            if place == 1 { return w.order.len() > 1 && w.racers[me].far - w.racers[w.order[1].to_u64()].far < 25.0 }
+            let o = w.karts[w.order[place - 2].to_u64()]
+            let off = wrap_half(yaw_of(o.at.sub(k.at)) - k.yaw, TURN)
+            flat_gap(o.at, k.at) < 45.0 && off.abs() < 0.1
+        }
+        .Seeker => place > 1 && w.racers[w.order[place - 2].to_u64()].far - w.racers[me].far < 130.0
+        .Bubble => {
+            for i in 0..w.flights.len() { if w.flights[i].target.to_u64() == me && flat_gap(w.flying[i].at, k.at) < 40.0 { return true } }
+            l == 1 || place == 1 && waited > 4.0
+        }
+        _ => true
+    }
+}

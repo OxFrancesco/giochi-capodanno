@@ -1,0 +1,288 @@
+/// Reads the outlines of a TrueType font. Every offset is checked, so a damaged file fails and never reads outside itself.
+namespace fonts.ttf
+
+@derive(Eq, Show)
+pub struct Damaged { pub what: str }
+
+/// A straight piece of an outline, in font units with y up.
+@derive(Copy)
+pub struct Edge { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32 }
+
+@derive(Copy)
+priv struct Table { from: u64, size: u64 }
+
+pub struct Face {
+    priv b: Vec<u8>
+    priv glyf: Table
+    priv loca: Table
+    priv hmtx: Table
+    priv cmap: u64
+    priv cmap_kind: u16
+    priv long: bool
+    priv glyphs: u64
+    priv metrics: u64
+    /// Units per em.
+    pub em: f32
+    pub up: f32
+    pub down: f32
+    pub gap: f32
+}
+
+priv fn u16_at(b: [u8], at: u64) -> u16 fails { Damaged } {
+    if at + 2 > b.len() { fail Damaged { what: "ends too early" } }
+    (b[at].to_u16() << 8) | b[at + 1].to_u16()
+}
+priv fn i16_at(b: [u8], at: u64) -> i32 fails { Damaged } {
+    let v = u16_at(b, at)?.to_i32()
+    if v >= 32768 { v - 65536 } else { v }
+}
+priv fn u32_at(b: [u8], at: u64) -> u32 fails { Damaged } { (u16_at(b, at)?.to_u32() << 16) | u16_at(b, at + 2)?.to_u32() }
+
+priv fn table(b: [u8], name: str) -> Table fails { Damaged } {
+    let n = u16_at(b, 4)?.to_u64()
+    let want: [u8] = name
+    for i in 0..n {
+        let at = 12 + i * 16
+        if at + 16 > b.len() { fail Damaged { what: "table list" } }
+        if b[at] == want[0] && b[at + 1] == want[1] && b[at + 2] == want[2] && b[at + 3] == want[3] {
+            let t = Table { from: u32_at(b, at + 8)?.to_u64(), size: u32_at(b, at + 12)?.to_u64() }
+            if t.from + t.size > b.len() { fail Damaged { what: "table outside the file" } }
+            return t
+        }
+    }
+    fail Damaged { what: "a table is missing" }
+}
+
+pub fn Face.read(move b: Vec<u8>) -> Face fails { Damaged } {
+    let kind = u32_at(b, 0)?
+    if kind != 0x0001_0000 && kind != 0x7472_7565 { fail Damaged { what: "not a TrueType font" } }
+    let head = table(b, "head")?
+    let maxp = table(b, "maxp")?
+    let hhea = table(b, "hhea")?
+    let em = u16_at(b, head.from + 18)?
+    if em < 16 || em > 16384 { fail Damaged { what: "units per em" } }
+    let cmap = table(b, "cmap")?
+    let best: u64 = 0
+    let kind_of: u16 = 0
+    for i in 0..u16_at(b, cmap.from + 2)?.to_u64() {
+        let at = cmap.from + u32_at(b, cmap.from + 8 + i * 8)?.to_u64()
+        let k = u16_at(b, at)?
+        if (k == 4 || k == 12) && k > kind_of {
+            best = at
+            kind_of = k
+        }
+    }
+    if kind_of == 0 { fail Damaged { what: "no usable character map" } }
+    let glyf = table(b, "glyf")?
+    let loca = table(b, "loca")?
+    let hmtx = table(b, "hmtx")?
+    let metrics = u16_at(b, hhea.from + 34)?.to_u64()
+    if metrics == 0 { fail Damaged { what: "no widths" } }
+    let up = i16_at(b, hhea.from + 4)?
+    let down = i16_at(b, hhea.from + 6)?
+    let gap = i16_at(b, hhea.from + 8)?
+    let long = u16_at(b, head.from + 50)? != 0
+    let glyphs = u16_at(b, maxp.from + 4)?.to_u64()
+    Face {
+        b, glyf, loca, hmtx, cmap: best, cmap_kind: kind_of, long, glyphs, metrics
+        em: em.to_f32(), up: up.to_f32(), down: down.to_f32(), gap: gap.to_f32()
+    }
+}
+
+/// The glyph of a character, 0 when the font has none.
+pub fn Face.glyph(f: Face, code: u32) -> u64 fails { Damaged } {
+    let b = f.b.view_of()
+    let at = f.cmap
+    if f.cmap_kind == 12 {
+        for i in 0..u32_at(b, at + 12)?.to_u64() {
+            let g = at + 16 + i * 12
+            let first = u32_at(b, g)?
+            if code < first { return 0 }
+            if code <= u32_at(b, g + 4)? { return u32_at(b, g + 8)?.to_u64() + (code - first).to_u64() }
+        }
+        return 0
+    }
+    if code > 0xffff { return 0 }
+    let twice = u16_at(b, at + 6)?.to_u64()
+    for i in 0..twice / 2 {
+        if u16_at(b, at + 14 + i * 2)?.to_u32() < code { continue }
+        let first = u16_at(b, at + 16 + twice + i * 2)?.to_u32()
+        if code < first { return 0 }
+        let delta = u16_at(b, at + 16 + twice * 2 + i * 2)?.to_u32()
+        let slot = at + 16 + twice * 3 + i * 2
+        let jump = u16_at(b, slot)?.to_u64()
+        if jump == 0 { return ((code + delta) & 0xffff).to_u64() }
+        let g = u16_at(b, slot + jump + (code - first).to_u64() * 2)?.to_u32()
+        return if g == 0 { 0 } else { ((g + delta) & 0xffff).to_u64() }
+    }
+    0
+}
+
+pub fn Face.advance(f: Face, glyph: u64) -> f32 fails { Damaged } {
+    u16_at(f.b.view_of(), f.hmtx.from + std.num.min(glyph, f.metrics - 1) * 4)?.to_f32()
+}
+
+/// The outline of a glyph as straight edges. Curves become `CUTS` of them.
+pub fn Face.outline(f: Face, glyph: u64) -> Vec<Edge> fails { Damaged } {
+    let out: Vec<Edge> = []
+    let budget: u64 = 64
+    f.add(glyph, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, mut budget, mut out)?
+    out
+}
+
+priv const CUTS: u64 = 10
+
+/// `m` maps a point: x' = m0 x + m2 y + m4, y' = m1 x + m3 y + m5. `budget` stops a font whose glyphs contain each other.
+priv fn Face.add(f: Face, glyph: u64, m: [f32; 6], deep: u64, mut budget: u64, mut out: Vec<Edge>) fails { Damaged } {
+    if deep > 6 || budget == 0 { fail Damaged { what: "glyphs inside glyphs" } }
+    budget -= 1
+    if glyph >= f.glyphs { fail Damaged { what: "glyph number" } }
+    let b = f.b.view_of()
+    let from: u64 = if f.long { u32_at(b, f.loca.from + glyph * 4)?.to_u64() } else { u16_at(b, f.loca.from + glyph * 2)?.to_u64() * 2 }
+    let to: u64 = if f.long { u32_at(b, f.loca.from + glyph * 4 + 4)?.to_u64() } else { u16_at(b, f.loca.from + glyph * 2 + 2)?.to_u64() * 2 }
+    if from == to { return }
+    if from > to || to > f.glyf.size { fail Damaged { what: "glyph place" } }
+    let g: [u8] = b[f.glyf.from + from..f.glyf.from + to]
+    let contours = i16_at(g, 0)?
+    if contours < 0 {
+        let at: u64 = 10
+        loop {
+            let flags = u16_at(g, at)?
+            let part = u16_at(g, at + 2)?.to_u64()
+            at += 4
+            let dx: f32 = 0.0
+            let dy: f32 = 0.0
+            if flags & 1 != 0 {
+                dx = i16_at(g, at)?.to_f32()
+                dy = i16_at(g, at + 2)?.to_f32()
+                at += 4
+            } else {
+                let both = u16_at(g, at)?
+                dx = small(both >> 8)
+                dy = small(both & 255)
+                at += 2
+            }
+            if flags & 2 == 0 {
+                dx = 0.0
+                dy = 0.0
+            }
+            let (xx, xy, yx, yy): (f32, f32, f32, f32) = (1.0, 0.0, 0.0, 1.0)
+            if flags & 8 != 0 {
+                xx = i16_at(g, at)?.to_f32() / 16384.0
+                yy = xx
+                at += 2
+            } else if flags & 0x40 != 0 {
+                xx = i16_at(g, at)?.to_f32() / 16384.0
+                yy = i16_at(g, at + 2)?.to_f32() / 16384.0
+                at += 4
+            } else if flags & 0x80 != 0 {
+                xx = i16_at(g, at)?.to_f32() / 16384.0
+                xy = i16_at(g, at + 2)?.to_f32() / 16384.0
+                yx = i16_at(g, at + 4)?.to_f32() / 16384.0
+                yy = i16_at(g, at + 6)?.to_f32() / 16384.0
+                at += 8
+            }
+            let k: [f32; 6] = [
+                m[0] * xx + m[2] * xy, m[1] * xx + m[3] * xy, m[0] * yx + m[2] * yy, m[1] * yx + m[3] * yy,
+                m[0] * dx + m[2] * dy + m[4], m[1] * dx + m[3] * dy + m[5],
+            ]
+            f.add(part, k, deep + 1, mut budget, mut out)?
+            if flags & 0x20 == 0 { break }
+        }
+        return
+    }
+    let n = contours.to_u64()
+    if n == 0 { return }
+    let ends: Vec<u64> = []
+    for i in 0..n {
+        let e = u16_at(g, 10 + i * 2)?.to_u64()
+        if i > 0 && e <= ends[i - 1] { fail Damaged { what: "contour ends" } }
+        ends.push(e)
+    }
+    let count = ends[n - 1] + 1
+    let at = 12 + n * 2 + u16_at(g, 10 + n * 2)?.to_u64()
+    let flags: Vec<u8> = Vec.with_capacity(count)
+    while flags.len() < count {
+        if at >= g.len() { fail Damaged { what: "point flags" } }
+        let x = g[at]
+        at += 1
+        flags.push(x)
+        if x & 8 != 0 {
+            if at >= g.len() { fail Damaged { what: "point flags" } }
+            for _ in 0..g[at].to_u64() { if flags.len() < count { flags.push(x) } }
+            at += 1
+        }
+    }
+    let xs = coordinates(g, mut at, flags, 2, 16)?
+    let ys = coordinates(g, mut at, flags, 4, 32)?
+    let first: u64 = 0
+    for end in ends {
+        let size = end + 1 - first
+        if size >= 2 {
+            let on: Vec<bool> = Vec.with_capacity(size * 2)
+            let px: Vec<f32> = Vec.with_capacity(size * 2)
+            let py: Vec<f32> = Vec.with_capacity(size * 2)
+            // Twice around, so that nothing below has to wrap.
+            for i in 0..size * 2 {
+                let p = first + i % size
+                on.push(flags[p] & 1 != 0)
+                px.push(m[0] * xs[p] + m[2] * ys[p] + m[4])
+                py.push(m[1] * xs[p] + m[3] * ys[p] + m[5])
+            }
+            // Start on the outline: at the first point on it, or half way between two that are not.
+            let start: u64 = 0
+            while start < size && !on[start] { start += 1 }
+            let none = start == size
+            if none { start = 0 }
+            let (x, y) = if none { ((px[0] + px[size - 1]) * 0.5, (py[0] + py[size - 1]) * 0.5) } else { (px[start], py[start]) }
+            let i = if none { start } else { start + 1 }
+            let last = start + size
+            while i <= last {
+                if !none && on[i] {
+                    out.push(Edge { x0: x, y0: y, x1: px[i], y1: py[i] })
+                    x = px[i]
+                    y = py[i]
+                    i += 1
+                    continue
+                }
+                if none && i == last { break }
+                let (cx, cy) = (px[i], py[i])
+                let (nx, ny) = if !none && on[i + 1] { (px[i + 1], py[i + 1]) } else { ((cx + px[i + 1]) * 0.5, (cy + py[i + 1]) * 0.5) }
+                for k in 1..=CUTS {
+                    let t = k.to_f32() / CUTS.to_f32()
+                    let s = 1.0 - t
+                    let ex = s * s * x + 2.0 * s * t * cx + t * t * nx
+                    let ey = s * s * y + 2.0 * s * t * cy + t * t * ny
+                    let t0 = (k - 1).to_f32() / CUTS.to_f32()
+                    let s0 = 1.0 - t0
+                    out.push(Edge { x0: s0 * s0 * x + 2.0 * s0 * t0 * cx + t0 * t0 * nx, y0: s0 * s0 * y + 2.0 * s0 * t0 * cy + t0 * t0 * ny, x1: ex, y1: ey })
+                }
+                x = nx
+                y = ny
+                i += if !none && on[i + 1] { 2 } else { 1 }
+            }
+        }
+        first = end + 1
+    }
+}
+
+priv fn small(v: u16) -> f32 { if v >= 128 { v.to_f32() - 256.0 } else { v.to_f32() } }
+
+/// One axis of all points. `short` and `same` are the two flag bits that say how each step is stored.
+priv fn coordinates(g: [u8], mut at: u64, flags: Vec<u8>, short: u8, same: u8) -> Vec<f32> fails { Damaged } {
+    let out: Vec<f32> = Vec.with_capacity(flags.len())
+    let v: i32 = 0
+    for f in flags {
+        if f & short != 0 {
+            if at >= g.len() { fail Damaged { what: "points" } }
+            let d = g[at].to_i32()
+            v += if f & same != 0 { d } else { -d }
+            at += 1
+        } else if f & same == 0 {
+            v += i16_at(g, at)?
+            at += 2
+        }
+        out.push(v.to_f32())
+    }
+    out
+}

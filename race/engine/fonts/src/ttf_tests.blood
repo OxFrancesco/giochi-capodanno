@@ -1,0 +1,87 @@
+namespace fonts.ttf
+
+/// A font with one glyph for "A": a square from 100 to 900, and a second glyph that contains the first one and itself.
+priv fn tiny() -> Vec<u8> {
+    let tables: Vec<(str, Vec<u8>)> = []
+    let head = Vec.filled<u8>(54, 0)
+    head[18] = 3
+    head[19] = 232
+    tables.push(("head", head))
+    tables.push(("maxp", [0, 1, 0, 0, 0, 2]))
+    let hhea = Vec.filled<u8>(36, 0)
+    hhea[4] = 3
+    hhea[35] = 1
+    tables.push(("hhea", hhea))
+    tables.push(("hmtx", [3, 232, 0, 0]))
+    // One map of kind 12: "A" is glyph 0 + 1.
+    tables.push(("cmap", [
+        0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12,
+        0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 65, 0, 0, 0, 65, 0, 0, 0, 1,
+    ]))
+    let square: Vec<u8> = [0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 1, 1, 1, 1, 0, 100, 3, 32, 0, 0, 252, 224, 0, 100, 0, 0, 3, 32, 0, 0]
+    let both: Vec<u8> = [255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x23, 0, 0, 0, 50, 0, 0, 0, 3, 0, 1, 0, 0, 0, 0]
+    tables.push(("loca", [0, 0, 0, 17, 0, 30]))
+    for x in both { square.push(x) }
+    tables.push(("glyf", square))
+    build(tables)
+}
+
+priv fn build(tables: Vec<(str, Vec<u8>)>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for x in [0u8, 1, 0, 0, 0, tables.len().to_u8(), 0, 0, 0, 0, 0, 0] { b.push_byte(x) }
+    let at = 12 + tables.len() * 16
+    for t in tables {
+        b.push_str(t.0)
+        b.push_u32_be(0)
+        b.push_u32_be(at.to_u32())
+        b.push_u32_be(t.1.len().to_u32())
+        at += t.1.len()
+    }
+    for t in tables { b.push_bytes(t.1) }
+    std.bytes.Bytes.into_vec(move b)
+}
+
+/// Reads everything a font has. Any answer is fine as long as it comes back.
+priv fn all(move b: Vec<u8>) -> u64 {
+    let f = Face.read(move b) catch { _ => return 0 }
+    let n: u64 = 0
+    for code in [65u32, 66, 0x20ac, 0x1_0000] {
+        let g = f.glyph(code) ?? 0
+        n += (try { f.outline(g)?.len() } catch { _ => 0 })
+        if (f.advance(g) ?? 0.0) > 0.0 { n += 1 }
+    }
+    n
+}
+
+test "a square comes out as four edges" {
+    let f = Face.read(tiny())?
+    assert f.em == 1000.0 && f.glyph(65)? == 1 && f.glyph(66)? == 0
+    let e = f.outline(0)?
+    assert e.len() == 4
+    let area: f32 = 0.0
+    for x in e { area += (x.x0 * x.y1 - x.x1 * x.y0) * 0.5 }
+    assert area.abs() == 640000.0
+}
+
+test "a glyph that contains itself is refused, not followed for ever" {
+    let f = Face.read(tiny())?
+    let ok = (try f.outline(1)).is_ok()
+    assert !ok
+}
+
+test "damaged fonts never trap" (seed: u64) {
+    let good = tiny()
+    let s = (seed + 1) * 2654435761
+    for _ in 0..3000 {
+        let b = good.clone()
+        for _ in 0..3 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let at = (s >> 33) % b.len()
+            b[at] = ((s >> 20) & 255).to_u8()
+        }
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        if s >> 62 == 0 { b.truncate((s >> 33) % b.len()) }
+        let _ = all(move b)
+    }
+}

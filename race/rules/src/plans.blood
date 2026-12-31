@@ -1,0 +1,18 @@
+/// The list of courses. Each one is a function in `courses/` that only describes; `Course.build` does the work.
+namespace rules
+
+pub fn plans() -> Vec<Plan> { [lagoon(), volcano(), glacier(), skyline()] }
+
+/// A knot at x, y, z.
+priv fn at(x: f32, y: f32, z: f32) -> Knot { Knot { at: math.Vec3.new(x, y, z) } }
+fn Knot.wide(k: Knot, half: f32) -> Knot { Knot { half, ..k } }
+fn Knot.on(k: Knot, surface: Surface) -> Knot { Knot { surface, ..k } }
+fn Knot.lean(k: Knot, bank: f32) -> Knot { Knot { bank, ..k } }
+fn Knot.walls(k: Knot, wall: Wall) -> Knot { Knot { wall, ..k } }
+/// In the air, with a wall on both sides.
+fn Knot.over(k: Knot) -> Knot { Knot { bridge: true, wall: .Both, ..k } }
+fn Knot.open_bridge(k: Knot) -> Knot { Knot { bridge: true, wall: .None, ..k } }
+/// A single landmark. Its solid part is round.
+priv fn one(model: u16, x: f32, z: f32, wide: f32, solid: f32, tall: f32) -> Scatter {
+    Scatter { model, every: 8.0, near: 1.0, wide, solid, tall, square: true, x, z: z, radius: 4.0, steep: 2.0 }
+}

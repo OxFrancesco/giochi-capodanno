@@ -1,0 +1,55 @@
+/// Motion that starts from where things are and can turn around at any moment.
+namespace engine
+
+/// A value on its way to `to`. Exact for any length of frame.
+@derive(Copy)
+pub struct Spring {
+    pub at: f32
+    pub speed: f32 = 0.0
+    pub to: f32
+    /// Seconds to get most of the way.
+    pub response: f32 = 0.3
+    /// 1 stops without going past, 0.8 bounces a little.
+    pub damping: f32 = 1.0
+}
+
+pub fn Spring.new(at: f32) -> Spring { Spring { at, to: at } }
+/// Quick, for presses.
+pub fn Spring.quick(at: f32) -> Spring { Spring { at, to: at, response: 0.16 } }
+/// A little bounce, for things that land: a place that changed, an item that arrived.
+pub fn Spring.bouncy(at: f32) -> Spring { Spring { at, to: at, response: 0.35, damping: 0.7 } }
+
+/// Moves by `dt` seconds and answers where it is.
+pub fn Spring.step(mut s: Spring, dt: f32) -> f32 {
+    if !(dt > 0.0) { return s.at }
+    let t = std.f32.min(dt, 0.25)
+    let w = std.f32.TAU / std.f32.max(s.response, 0.01)
+    let z = std.f32.clamp(s.damping, 0.05, 1.0)
+    let x = s.at - s.to
+    let e = (-(z * w * t)).exp()
+    if z > 0.999 {
+        let b = s.speed + w * x
+        s.at = s.to + (x + b * t) * e
+        s.speed = (s.speed - w * b * t) * e
+    } else {
+        let wd = w * (1.0 - z * z).sqrt()
+        let b = (s.speed + z * w * x) / wd
+        let (sn, cs) = std.f32.sin_cos(wd * t)
+        s.at = s.to + (x * cs + b * sn) * e
+        s.speed = ((b * wd - z * w * x) * cs - (x * wd + z * w * b) * sn) * e
+    }
+    if !std.f32.is_finite(s.at) || !std.f32.is_finite(s.speed) || ((s.at - s.to).abs() < 0.0002 && s.speed.abs() < 0.002) {
+        s.at = s.to
+        s.speed = 0.0
+    }
+    s.at
+}
+
+/// Jumps there and stops.
+pub fn Spring.snap(mut s: Spring, at: f32) {
+    s.at = at
+    s.to = at
+    s.speed = 0.0
+}
+
+pub fn Spring.still(s: Spring) -> bool { s.at == s.to && s.speed == 0.0 }

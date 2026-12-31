@@ -1,0 +1,82 @@
+/// Where things go on the screen. Everything is in CSS pixels, from the top left.
+namespace engine
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f32 = 0.0, pub y: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0 }
+
+pub fn Rect.new(x: f32, y: f32, w: f32, h: f32) -> Rect { Rect { x, y, w, h } }
+pub fn Rect.right(r: Rect) -> f32 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f32 { r.y + r.h }
+pub fn Rect.mid_x(r: Rect) -> f32 { r.x + r.w * 0.5 }
+pub fn Rect.mid_y(r: Rect) -> f32 { r.y + r.h * 0.5 }
+pub fn Rect.has(r: Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h }
+
+/// Smaller by `by` on every side. Negative grows it.
+pub fn Rect.inset(r: Rect, by: f32) -> Rect {
+    let w = std.f32.max(r.w - by * 2.0, 0.0)
+    let h = std.f32.max(r.h - by * 2.0, 0.0)
+    Rect { x: r.mid_x() - w * 0.5, y: r.mid_y() - h * 0.5, w, h }
+}
+
+pub fn Rect.moved(r: Rect, x: f32, y: f32) -> Rect { Rect { x: r.x + x, y: r.y + y, w: r.w, h: r.h } }
+
+/// Bigger or smaller around the middle. For presses and pops.
+pub fn Rect.scaled(r: Rect, by: f32) -> Rect {
+    Rect { x: r.mid_x() - r.w * by * 0.5, y: r.mid_y() - r.h * by * 0.5, w: r.w * by, h: r.h * by }
+}
+
+/// A box of `w` by `h` inside `r`. `ax` 0 is left, 0.5 the middle, 1 right, and `ay` the same from the top.
+pub fn Rect.place(r: Rect, ax: f32, ay: f32, w: f32, h: f32) -> Rect {
+    Rect { x: r.x + (r.w - w) * ax, y: r.y + (r.h - h) * ay, w, h }
+}
+
+/// Box number `i` of `n` equal ones side by side.
+pub fn Rect.column(r: Rect, i: u64, n: u64, gap: f32) -> Rect {
+    let w = (r.w - gap * (n.to_f32() - 1.0)) / n.to_f32()
+    Rect { x: r.x + i.to_f32() * (w + gap), y: r.y, w, h: r.h }
+}
+
+/// Box number `i` of a stack, each `h` high.
+pub fn Rect.row(r: Rect, i: u64, h: f32, gap: f32) -> Rect {
+    Rect { x: r.x, y: r.y + i.to_f32() * (h + gap), w: r.w, h }
+}
+
+/// Takes `h` off the top and gives it back. What is left stays in `r`.
+pub fn Rect.cut_top(mut r: Rect, h: f32) -> Rect {
+    let top = Rect { x: r.x, y: r.y, w: r.w, h }
+    r.y += h
+    r.h = std.f32.max(r.h - h, 0.0)
+    top
+}
+
+pub fn Rect.cut_bottom(mut r: Rect, h: f32) -> Rect {
+    r.h = std.f32.max(r.h - h, 0.0)
+    Rect { x: r.x, y: r.y + r.h, w: r.w, h }
+}
+
+pub fn Rect.cut_left(mut r: Rect, w: f32) -> Rect {
+    let left = Rect { x: r.x, y: r.y, w, h: r.h }
+    r.x += w
+    r.w = std.f32.max(r.w - w, 0.0)
+    left
+}
+
+pub fn Rect.cut_right(mut r: Rect, w: f32) -> Rect {
+    r.w = std.f32.max(r.w - w, 0.0)
+    Rect { x: r.x + r.w, y: r.y, w, h: r.h }
+}
+
+/// The page, and the part of it that no notch, corner or home bar covers.
+@derive(Copy)
+pub struct Page { pub w: f32, pub h: f32, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0, pub left: f32 = 0.0 }
+
+pub fn Page.all(p: Page) -> Rect { Rect { x: 0.0, y: 0.0, w: p.w, h: p.h } }
+
+/// The safe part, with at least `margin` on every side.
+pub fn Page.safe(p: Page, margin: f32) -> Rect {
+    let l = std.f32.max(p.left, margin)
+    let t = std.f32.max(p.top, margin)
+    Rect { x: l, y: t, w: p.w - l - std.f32.max(p.right, margin), h: p.h - t - std.f32.max(p.bottom, margin) }
+}
+
+pub fn Page.upright(p: Page) -> bool { p.h > p.w }

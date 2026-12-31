@@ -1,0 +1,91 @@
+/// How each kart moves on the screen beyond where it is: wheels, lean, squash, and a driver who feels it. Only looks.
+namespace client
+
+@derive(Copy)
+pub struct Body {
+    pub steer: f32 = 0.0
+    pub lean: Spring = Spring {}
+    pub pitch: Spring = Spring {}
+    pub tall: Spring = Spring { x: 1.0 }
+    pub hop: Spring = Spring {}
+    pub roll: f32 = 0.0
+    pub spun: f32 = 0.0
+    pub glow: f32 = 0.0
+    /// Particles that are due, as fractions left over from the last frame.
+    pub due: f32 = 0.0
+    pub grounded: bool = true
+    pub fall: f32 = 0.0
+    pub speed: f32 = 0.0
+    pub hurt: f32 = 0.0
+}
+
+/// Colours of the eight drivers, also on the map and in the lists. sRGB.
+const PAINT: [u32; 8] = [0xe8654f, 0x79a8f2, 0x5fc488, 0xe6b062, 0xb98cf0, 0xf28cbd, 0x4fc3d0, 0xd9d4c7]
+
+pub fn driver_of(look: u8) -> u8 { look & 7 }
+pub fn kart_of(look: u8) -> u8 { (look >> 3) & 7 }
+pub fn look_of(driver: u8, kart: u8) -> u8 { (driver & 7) | ((kart & 7) << 3) }
+pub fn paint(look: u8) -> math.Vec4 { engine.hex(PAINT[driver_of(look).to_u64()], 1.0) }
+
+/// The same colour for the 3D world, where colours are linear.
+pub fn paint_linear(look: u8) -> math.Vec4 {
+    let c = paint(look)
+    math.Vec4.new(linear(c.x), linear(c.y), linear(c.z), 1.0)
+}
+
+priv fn linear(x: f32) -> f32 { std.f32.pow(x, 2.2) }
+
+pub fn Body.step(mut b: Body, k: rules.Kart, steer: f32, dt: f32) {
+    let go = ahead(k.yaw)
+    let speed = k.vel.dot(go)
+    b.steer = ease(b.steer, steer * 0.5, 14.0, dt)
+    b.roll = std.f32.rem_euclid(b.roll + speed * dt / 0.32, 2.0 * PI)
+    // The body goes to the outside of the turn, and further while drifting.
+    let out = std.f32.clamp(k.yaw_rate * 0.05, -0.12, 0.12) + k.drift_side.to_f32() * -0.07
+    b.lean.bounce(out, 13.0, 0.5, dt)
+    let pushed = std.f32.clamp((speed - b.speed) / std.f32.max(dt, 0.001), -40.0, 40.0)
+    b.speed = speed
+    let nose = pushed * 0.0022 + (if k.boost > 0.0 { 0.07 } else { 0.0 }) + (if k.grounded { 0.0 } else { std.f32.clamp(k.vel.y * 0.012, -0.2, 0.2) })
+    b.pitch.bounce(nose, 14.0, 0.55, dt)
+    if k.grounded && !b.grounded { b.tall.v -= std.f32.clamp(-b.fall * 0.55, 1.2, 6.0) }
+    if !k.grounded && b.grounded { b.tall.v += 1.6 }
+    if !k.grounded { b.fall = k.vel.y }
+    b.grounded = k.grounded
+    b.tall.bounce(if k.grounded { 1.0 } else { 1.05 }, 19.0, 0.38, dt)
+    b.tall.x = std.f32.clamp(b.tall.x, 0.6, 1.3)
+    b.hop.bounce(0.0, 16.0, 0.6, dt)
+    if k.spin > 0.0 {
+        b.spun += dt * 12.0
+    } else {
+        // The rest of the last turn, so the kart ends the way it faces.
+        let left = std.f32.rem_euclid(-b.spun, 2.0 * PI)
+        b.spun = if left < 0.02 { 0.0 } else { b.spun + std.f32.min(dt * 12.0, left) }
+        if b.spun > 200.0 { b.spun = std.f32.rem_euclid(b.spun, 2.0 * PI) }
+    }
+    b.glow = ease(b.glow, if k.boost > 0.0 { 1.0 } else { 0.0 }, 8.0, dt)
+    b.hurt = std.f32.max(b.hurt - dt, 0.0)
+}
+
+/// The driver jumps in the seat: a hit landed, an item came, a rival passed.
+pub fn Body.cheer(mut b: Body, much: f32) { b.hop.v += much }
+
+pub fn Body.pose(b: Body, k: rules.Kart, look: u8) -> engine.KartPose {
+    let at = k.at
+    at.y += std.f32.max(b.hop.x, 0.0)
+    engine.KartPose {
+        at
+        yaw: k.yaw + b.spun
+        up: k.up
+        kart: kart_of(look)
+        driver: driver_of(look)
+        color: paint_linear(look)
+        // The pose turns wheels to the left, the driver's hands say right.
+        steer: -b.steer
+        lean: b.lean.x
+        pitch: b.pitch.x
+        roll: b.roll
+        tall: b.tall.x
+        glow: b.glow
+        fade: if k.respawn > 0.0 { clamp01(k.respawn * 1.5) * 0.8 } else { 0.0 }
+    }
+}

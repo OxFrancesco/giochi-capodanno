@@ -1,1 +1,232 @@
+/// The types that the client, the interface and the renderer share. Units are metres, seconds and radians; colours are linear.
 namespace engine
+
+// ---- meshes ----
+
+/// 40 bytes, the same in the pack files, in Blood and on the graphics card.
+@repr(C) @derive(Copy)
+pub struct Vertex {
+    pub pos: math.Vec3
+    pub normal: math.Vec3
+    pub uv: math.Vec2
+    /// Linear RGBA, one byte each, red in the lowest byte. Multiplies the material's colour.
+    pub color: u32 = 0xffff_ffff
+    /// What this vertex is made of, so one mesh can hold paint, rubber and chrome. Bytes from the lowest: roughness, metal,
+    /// emission (255 is ten times the colour), and how much of the instance's tint it takes. 0 for all four means "as the material says, fully tinted".
+    pub mat: u32 = 0
+}
+
+pub struct MeshData {
+    pub verts: Vec<Vertex>
+    pub index: Vec<u32>
+}
+
+pub fn MeshData.new() -> MeshData { MeshData { verts: [], index: [] } }
+
+/// `Vertex.mat` from its parts, each 0 to 1.
+pub fn stuff(rough: f32, metal: f32, glow: f32, tinted: f32) -> u32 {
+    byte_of(std.f32.max(rough, 0.004)) | (byte_of(metal) << 8) | (byte_of(glow) << 16) | (byte_of(tinted) << 24)
+}
+
+/// Linear colour to `Vertex.color` and `Quad.color`.
+pub fn rgba(r: f32, g: f32, b: f32, a: f32) -> u32 {
+    byte_of(r) | (byte_of(g) << 8) | (byte_of(b) << 16) | (byte_of(a) << 24)
+}
+
+priv fn byte_of(x: f32) -> u32 { (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u32() }
+
+// ---- what the renderer hands out ----
+
+@derive(Copy, Eq)
+pub struct MeshId { pub n: u32 = 0 }
+@repr(C) @derive(Copy, Eq)
+pub struct TextureId { pub n: u32 = 0 }
+@derive(Copy, Eq)
+pub struct MaterialId { pub n: u32 = 0 }
+
+/// 0 is "none" for each of them: no mesh, white, and the plain material.
+pub const NO_TEXTURE: TextureId = TextureId { n: 0 }
+
+@derive(Copy, Eq)
+pub enum Pixels {
+    Srgb, Linear, Shared9e5
+    /// PNG, JPEG or WebP for the browser to decode: colours, or numbers such as normals.
+    File, LinearFile
+}
+
+pub struct TextureData {
+    pub width: u32
+    pub height: u32
+    pub pixels: Pixels = .Srgb
+    /// How many levels `data` holds, largest first. 1 makes the rest here.
+    pub mips: u32 = 1
+    pub repeat: bool = true
+    pub data: Vec<u8>
+}
+
+/// How a surface is drawn. The numbers are bits 8 to 15 of `Material.flags`, also in the packs.
+@derive(Copy, Eq)
+pub enum Look { Solid, Road, Boost, ItemBox, Glass, Leaves, Shield, Contact }
+
+pub const FLAG_TWO_SIDED: u32 = 1
+/// Sorted back to front and blended, by `color.w` and the texture's alpha.
+pub const FLAG_BLEND: u32 = 2
+/// Holes where the texture's alpha is under a half.
+pub const FLAG_CUT: u32 = 4
+pub const FLAG_NO_SHADOW: u32 = 8
+
+@derive(Copy)
+pub struct Material {
+    pub base: TextureId = TextureId { n: 0 }
+    pub normal: TextureId = TextureId { n: 0 }
+    /// Occlusion, roughness and metal in red, green and blue.
+    pub orm: TextureId = TextureId { n: 0 }
+    pub color: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+    pub roughness: f32 = 0.7
+    pub metal: f32 = 0.0
+    pub emission: f32 = 0.0
+    pub flags: u32 = 0
+    pub look: Look = .Solid
+}
+
+// ---- one frame ----
+
+/// Where one copy of a mesh stands. 80 bytes. The rows are the top three of a 4x4 matrix.
+@repr(C) @derive(Copy)
+pub struct Instance {
+    pub row0: math.Vec4
+    pub row1: math.Vec4
+    pub row2: math.Vec4
+    /// Multiplies the colour where the vertex takes tint.
+    pub tint: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+    /// x glow, y fade (0 there, 1 gone), z flash to white, w free for the look.
+    pub extra: math.Vec4 = math.Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
+}
+
+pub fn Instance.of(t: math.Transform) -> Instance {
+    Instance {
+        row0: math.Vec4.new(t.x_axis.x, t.y_axis.x, t.z_axis.x, t.translation.x)
+        row1: math.Vec4.new(t.x_axis.y, t.y_axis.y, t.z_axis.y, t.translation.y)
+        row2: math.Vec4.new(t.x_axis.z, t.y_axis.z, t.z_axis.z, t.translation.z)
+    }
+}
+
+/// Upright, turned about +Y, the same size in every direction.
+pub fn Instance.at(p: math.Vec3, yaw: f32, scale: f32) -> Instance {
+    let (s, c) = std.f32.sin_cos(yaw)
+    Instance {
+        row0: math.Vec4.new(c * scale, 0.0, s * scale, p.x)
+        row1: math.Vec4.new(0.0, scale, 0.0, p.y)
+        row2: math.Vec4.new(-s * scale, 0.0, c * scale, p.z)
+    }
+}
+
+/// Instances `first` to `first + count` of `Frame.instances`, all with one mesh and one material.
+@derive(Copy)
+pub struct Draw { pub mesh: MeshId, pub material: MaterialId, pub first: u32, pub count: u32 }
+
+@derive(Copy)
+pub struct Camera {
+    pub at: math.Vec3
+    pub look: math.Vec3
+    pub up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// Top to bottom, in radians. On a tall phone the renderer widens it, so the road still fits.
+    pub fov: f32 = 1.05
+}
+
+/// The same fields as `rules.Mood`.
+@derive(Copy)
+pub struct Light {
+    /// Towards the sun.
+    pub sun_dir: math.Vec3
+    pub sun: math.Vec3
+    pub ambient: math.Vec3
+    pub fog: math.Vec3
+    pub fog_far: f32
+    pub exposure: f32 = 1.0
+}
+
+/// 56 bytes. `Sparks` makes them; the client can add its own.
+@repr(C) @derive(Copy)
+pub struct Particle {
+    pub at: math.Vec3
+    pub size: f32
+    /// Not multiplied by alpha. Above 1 glows.
+    pub color: math.Vec4
+    /// Drawn stretched along this, in metres.
+    pub stretch: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub spin: f32 = 0.0
+    /// 0 a soft puff, 1 a hard spark, 2 a flame, 3 a drop, 4 confetti, 5 a ring, 6 a star.
+    pub shape: f32 = 0.0
+    /// 0 covers what is behind it, 1 only adds light.
+    pub add: f32 = 0.0
+}
+
+/// One rectangle of the interface, in points from the top left corner. Drawn in order, after everything else.
+@repr(C) @derive(Copy)
+pub struct Quad {
+    /// x, y, width, height.
+    pub rect: math.Vec4
+    /// Left, top, right, bottom in the texture.
+    pub uv: math.Vec4 = math.Vec4 { x: 0.0, y: 0.0, z: 1.0, w: 1.0 }
+    /// sRGB as on a web page, 0 to 1, not multiplied by alpha. `color` is the top and `color_low` the bottom.
+    pub color: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+    pub color_low: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+    pub border_color: math.Vec4 = math.Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
+    /// Left, top, right, bottom. Nothing is drawn outside.
+    pub clip: math.Vec4 = math.Vec4 { x: -1.0e9, y: -1.0e9, z: 1.0e9, w: 1.0e9 }
+    /// Of the corners.
+    pub radius: f32 = 0.0
+    /// About the middle, clockwise.
+    pub rotate: f32 = 0.0
+    /// Width of the border, inside the edge.
+    pub border: f32 = 0.0
+    /// Blurs the edge over this many points, for shadows.
+    pub soft: f32 = 0.0
+    /// Above 0 the texture is a distance field in its red channel, and this is how many texels its range covers. Then `border` is an outline.
+    pub field: f32 = 0.0
+    pub texture: TextureId = TextureId { n: 0 }
+}
+
+/// Everything about one picture. Keep one and call `clear` each time: it keeps its memory, so a warm frame allocates nothing.
+pub struct Frame {
+    pub camera: Camera
+    pub light: Light
+    /// 0 makes a sky from `light`.
+    pub sky: TextureId = TextureId { n: 0 }
+    pub draws: Vec<Draw>
+    pub instances: Vec<Instance>
+    pub particles: Vec<Particle>
+    pub quads: Vec<Quad>
+    /// Seconds, growing. Moves water, strips and boxes.
+    pub time: f32 = 0.0
+    /// 0 to 1: streaks at the edges and a little blur.
+    pub speed: f32 = 0.0
+    /// Draws this colour over the world, by its w. For flashes and fades; the interface stays on top.
+    pub wash: math.Vec4 = math.Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 0.0 }
+    /// The size of the page in points. 0 means pixels.
+    pub points: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+}
+
+pub fn Frame.new(camera: Camera, light: Light) -> Frame {
+    Frame { camera, light, draws: [], instances: [], particles: [], quads: [] }
+}
+
+pub fn Frame.clear(mut f: Frame) {
+    f.draws.clear()
+    f.instances.clear()
+    f.particles.clear()
+    f.quads.clear()
+}
+
+/// Draws one more copy. Copies with the same mesh and material one after the other cost one draw call.
+pub fn Frame.add(mut f: Frame, mesh: MeshId, material: MaterialId, one: Instance) {
+    let n = f.draws.len()
+    let at = f.instances.len().to_u32()
+    f.instances.push(one)
+    if n > 0 && f.draws[n - 1].mesh == mesh && f.draws[n - 1].material == material && f.draws[n - 1].first + f.draws[n - 1].count == at {
+        f.draws[n - 1].count += 1
+        return
+    }
+    f.draws.push(Draw { mesh, material, first: at, count: 1 })
+}

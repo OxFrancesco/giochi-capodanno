@@ -1,0 +1,84 @@
+/// Sparks, flames, dust and splashes from what the karts are doing.
+namespace client
+
+const WHITE: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+
+/// The colour of a drift that reached `level`, for the particles, which make it glow.
+pub fn charge_color(level: u8) -> math.Vec4 {
+    match level {
+        0 => math.Vec4.new(0.9, 0.9, 0.9, 0.5)
+        1 => math.Vec4.new(0.12, 1.0, 0.8, 1.0)
+        2 => math.Vec4.new(1.0, 0.55, 0.06, 1.0)
+        _ => math.Vec4.new(1.0, 0.1, 0.85, 1.0)
+    }
+}
+
+/// Dust of the ground a kart drives on. `None` on hard ground.
+priv fn dust_of(s: rules.Surface) -> Option<math.Vec4> {
+    match s {
+        .Dirt => .Some(math.Vec4.new(0.36, 0.23, 0.13, 0.5))
+        .Grass => .Some(math.Vec4.new(0.26, 0.30, 0.12, 0.4))
+        .Sand => .Some(math.Vec4.new(0.78, 0.60, 0.36, 0.5))
+        .Snow => .Some(math.Vec4.new(0.92, 0.95, 1.0, 0.6))
+        .Ice => .Some(math.Vec4.new(0.75, 0.9, 1.0, 0.3))
+        _ => .None
+    }
+}
+
+/// What trails behind a kart this frame.
+pub fn trail(mut s: engine.Sparks, mut b: Body, k: rules.Kart, level: u8, under: rules.Surface, dt: f32) {
+    if k.respawn > 0.0 { return }
+    b.due += dt * 60.0
+    if b.due < 1.0 { return }
+    b.due = std.f32.min(b.due - 1.0, 1.0)
+    let go = ahead(k.yaw)
+    let right = math.Vec3.new(-go.z, 0.0, go.x)
+    let speed = k.vel.length()
+    let axle = k.at.sub(go.scale(0.75)).add(k.up.scale(0.08))
+    if k.grounded && k.drift_side != 0 && speed > 6.0 {
+        for n in 0..2u64 {
+            let wheel = axle.add(right.scale(if n == 0 { -0.6 } else { 0.6 }))
+            if level > 0 {
+                // Almost as fast as the kart, or they fly into the camera.
+                s.burst(.Sparks, wheel, k.vel.scale(0.8), if level > 2 { 2 } else { 1 }, charge_color(level))
+            } else {
+                s.burst(.Smoke, wheel, k.vel.scale(0.15), 1, charge_color(0))
+            }
+        }
+    } else if k.grounded && speed > 9.0 {
+        if dust_of(under) is .Some(c) {
+            s.burst(.Dust, axle, k.vel.scale(0.2).add(math.Vec3.new(0.0, 0.8, 0.0)), 1, c)
+        }
+    }
+    if k.boost > 0.0 {
+        let pipe = k.at.sub(go.scale(1.15)).add(k.up.scale(0.45))
+        s.burst(.Flame, pipe.sub(right.scale(0.28)), k.vel.scale(0.55), 1, WHITE)
+        s.burst(.Flame, pipe.add(right.scale(0.28)), k.vel.scale(0.55), 1, WHITE)
+    }
+    if k.spin > 0.0 { s.burst(.Smoke, k.at.add(k.up.scale(0.5)), k.vel.scale(0.2), 1, math.Vec4.new(0.7, 0.7, 0.72, 0.5)) }
+}
+
+/// One thing that happened to a kart, as something to see.
+pub fn show(mut s: engine.Sparks, k: rules.Kart, h: rules.Happening) {
+    let mid = k.at.add(k.up.scale(0.5))
+    let go = ahead(k.yaw)
+    let up = math.Vec3.new(0.0, 3.0, 0.0)
+    match h {
+        .Landed => s.burst(.Dust, k.at, k.vel.scale(0.25), 8, math.Vec4.new(0.6, 0.55, 0.5, 0.5))
+        .Charged { level } => s.burst(.Star, k.at.sub(go.scale(0.7)), k.vel.scale(0.7).add(up), 6, charge_color(level))
+        .Burst { level } => s.burst(.Ring, mid, k.vel, 1, charge_color(level))
+        .Pad => s.burst(.Ring, mid, k.vel, 1, WHITE)
+        .Wall => s.burst(.Sparks, mid.add(go.scale(0.9)), k.vel.scale(0.6).add(up), 10, WHITE)
+        .Bumped { .. } => s.burst(.Sparks, mid, k.vel.scale(0.8).add(up), 7, WHITE)
+        .Box => s.burst(.Confetti, mid, k.vel.scale(0.8).add(up), 14, WHITE)
+        .Used { item } => if item is .Bubble | .Storm { s.burst(.Ring, mid, k.vel, 1, WHITE) }
+        .Hit { .. } => {
+            s.burst(.Star, mid, k.vel.scale(0.2).add(up), 14, WHITE)
+            s.burst(.Smoke, mid, up, 6, math.Vec4.new(0.6, 0.6, 0.62, 0.6))
+        }
+        .Splash => s.burst(.Splash, k.at, math.Vec3.new(k.vel.x * 0.2, 7.0, k.vel.z * 0.2), 40, WHITE)
+        .Respawned => s.burst(.Star, mid, up, 10, WHITE)
+        .Finished { .. } => s.burst(.Confetti, mid.add(math.Vec3.new(0.0, 3.0, 0.0)), k.vel.scale(0.5).add(up), 60, WHITE)
+        _ => ()
+    }
+}

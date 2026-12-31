@@ -1,0 +1,100 @@
+/// Trees and bushes. Trunks are solid; what is green moves in the wind (`Finish.Leaves`).
+namespace bloodshot.race
+
+fn bark(hex: u32) -> Stuff { Stuff { rough: 0.9, ..matt(hex) } }
+
+fn palm(mut m: Model) {
+    let top = v(1.0, 8.0, 0.35)
+    m.add(pipe([v(0.0, -1.0, 0.0), v(0.10, 1.6, 0.02), v(0.42, 4.6, 0.15), top], 0.27, 0.15, 7, 4), bark(0x9a7a56)); m.repaint { p, _n, s => s.shade(if std.f32.fract(p.y * 1.9 + 5.0) < 0.3 { 0.7 } else { 1.05 }) }
+    for i in 0..4u64 { let a = TAU * i.to_f32() / 4.0; m.add(orb(top.add(v(cos(a) * 0.22, -0.25, sin(a) * 0.22)), v(0.17, 0.19, 0.17), 6, 4), matt(0x6b4a24)) }
+    m.next_part(.Leaves)
+    let g = bloodshot.Mesh3D {}
+    for i in 0..12u64 {
+        let a = TAU * i.to_f32() / 12.0 + 0.2 * dice(i + 5); let long = 2.9 + 0.7 * dice(i + 40); let rise = if i % 3 == 0 { 0.95 } else if i % 3 == 1 { 0.45 } else { 0.05 }
+        let d = v(cos(a), 0.0, sin(a)); let w = v(-sin(a), 0.0, cos(a)); let n: u64 = 7
+        let spot_ = top; let q0 = spot_
+        for k in 0..n {
+            let t0 = k.to_f32() / n.to_f32(); let t1 = (k + 1).to_f32() / n.to_f32()
+            let p0 = q0.add(d.mul(long * t0)).add(v(0.0, long * (rise * t0 - (0.62 + rise * 0.75) * t0 * t0), 0.0)); let p1 = q0.add(d.mul(long * t1)).add(v(0.0, long * (rise * t1 - (0.62 + rise * 0.75) * t1 * t1), 0.0))
+            let wide = 0.78 * (sin(PI * (0.12 + 0.86 * t0))); let on = p1.sub(p0)
+            for s in [1.0f32, -1.0] {
+                // two leaflets on each side for every piece of the rib
+                for j in 0..2u64 { let r = p0.add(on.mul(j.to_f32() * 0.5)); let r2 = p0.add(on.mul(j.to_f32() * 0.5 + 0.42)); let tip = r.add(w.mul(s * wide)).add(on.mul(0.85)).add(v(0.0, -0.30 * wide, 0.0)); if s > 0.0 { spike(mut g, r, tip, r2) } else { spike(mut g, r2, tip, r) } }
+            }
+        }
+    }
+    for i in 0..g.normals.len() { if g.normals[i].y < 0.0 { g.normals[i] = g.normals[i].mul(-1.0) }; g.normals[i] = g.normals[i].add(v(0.0, 0.6, 0.0)).unit() }
+    m.add(move g, matt(0x5f9a34)); m.repaint { p, _n, s => { let far = p.sub(top).length() / 3.4; Stuff { color: hue(0x2f6b28).lerp(hue(0x8fb544), unit01(far * 0.9)), ..s } } }
+}
+fn umbrella_pine(mut m: Model) {
+    m.add(pipe([v(0.0, -1.0, 0.0), v(0.12, 2.4, 0.05), v(-0.10, 5.2, 0.0), v(0.05, 7.8, 0.0)], 0.42, 0.22, 7, 3), bark(0x8f5a3c))
+    for i in 0..5u64 { let a = TAU * i.to_f32() / 5.0 + 0.3; m.add(pipe([v(0.0, 6.1, 0.0), v(cos(a) * 1.1, 7.2, sin(a) * 1.1), v(cos(a) * 2.7, 8.3, sin(a) * 2.7)], 0.16, 0.06, 5, 2), bark(0x8f5a3c)) }
+    m.next_part(.Leaves)
+    let balls: Vec<(bloodshot.V3, bloodshot.V3)> = [(v(0.0, 9.6, 0.0), v(2.6, 1.15, 2.6))]; for i in 0..5u64 { let a = TAU * i.to_f32() / 5.0 + 0.3; balls.push((v(cos(a) * 2.55, 8.95 + 0.3 * dice(i), sin(a) * 2.55), v(1.85, 0.85, 1.85))) }
+    crown(mut m, balls.view_of(), 9, 5, 70, 0.85, 0x2c5a26, 0x7fa544, 3)
+}
+fn cypress(mut m: Model) {
+    m.add(bar(v(0.0, -1.0, 0.0), v(0.0, 1.0, 0.0), 0.16, 0.13, 5), bark(0x6d4a32)); m.next_part(.Leaves)
+    crown(mut m, [(v(0.0, 2.6, 0.0), v(1.02, 2.2, 1.02)), (v(0.06, 5.2, 0.03), v(0.90, 2.9, 0.90)), (v(0.0, 7.6, 0.0), v(0.52, 2.4, 0.52))], 9, 6, 60, 0.75, 0x1f4526, 0x5b8440, 8)
+}
+fn bush(mut m: Model) {
+    m.finish = [.Leaves]
+    crown(mut m, [(v(0.0, 0.55, 0.0), v(0.95, 0.75, 0.90)), (v(0.55, 0.40, 0.25), v(0.62, 0.55, 0.62)), (v(-0.52, 0.42, -0.2), v(0.60, 0.58, 0.60)), (v(0.05, 0.95, 0.05), v(0.55, 0.52, 0.55))], 8, 5, 44, 0.42, 0x2c5c24, 0x86b04a, 21)
+    let last = m.solids.len() - 1; let berry = bloodshot.Mesh3D {}
+    for i in 0..9u64 { let a = dice(i * 3 + 70) * TAU; let y = 0.35 + 0.95 * dice(i * 3 + 71); let r: f32 = 0.98 * (1.35 - y).sqrt(); berry.push_mesh(bloodshot.Mesh3D.octahedron(0.085), at(cos(a) * r, y, sin(a) * r)) }
+    let _ = last; m.add(move berry, Stuff { color: hue(0xf26a8d), rough: 0.6, tint: 0.0 })
+}
+fn jungle_tree(mut m: Model) {
+    m.add(pipe([v(0.0, -1.0, 0.0), v(0.18, 3.0, 0.1), v(-0.12, 6.4, 0.0), v(0.1, 9.4, 0.1)], 0.62, 0.34, 8, 3), bark(0x7a5f48))
+    for i in 0..5u64 { let a = TAU * i.to_f32() / 5.0 + 0.4; let d = v(cos(a), 0.0, sin(a)); m.add_at(plate([(0.25, -1.0), (1.9, -1.0), (1.15, 0.15), (0.45, 2.6), (0.25, 3.0)], 0.16, 0.0), bloodshot.Transform3D { x: d, y: v(0.0, 1.0, 0.0), z: d.cross(v(0.0, 1.0, 0.0)) }, bark(0x846a52))
+        m.add(pipe([v(0.0, 7.4, 0.0), d.mul(1.5).add(v(0.0, 8.8, 0.0)), d.mul(3.0).add(v(0.0, 10.2, 0.0))], 0.22, 0.08, 5, 2), bark(0x7a5f48)) }
+    // creepers
+    for i in 0..4u64 { let a = 1.1 + i.to_f32() * 1.6; m.add(pipe([v(cos(a) * 2.6, 9.6, sin(a) * 2.6), v(cos(a) * 2.7, 7.6, sin(a) * 2.7), v(cos(a) * 2.5, 5.2 + dice(i), sin(a) * 2.5)], 0.05, 0.03, 3, 2), matt(0x5c7a34)) }
+    m.next_part(.Leaves)
+    let balls: Vec<(bloodshot.V3, bloodshot.V3)> = [(v(0.0, 12.0, 0.0), v(2.7, 1.6, 2.7))]; for i in 0..5u64 { let a = TAU * i.to_f32() / 5.0 + 0.4; balls.push((v(cos(a) * 3.0, 10.5 + 0.7 * dice(i + 9), sin(a) * 3.0), v(2.05, 1.25, 2.05))) }
+    crown(mut m, balls.view_of(), 9, 5, 84, 1.05, 0x1f5a2c, 0x74b03c, 5)
+}
+fn fern(mut m: Model) {
+    m.finish = [.Leaves]
+    let g = bloodshot.Mesh3D {}
+    for i in 0..13u64 { let a = TAU * i.to_f32() / 13.0 + 0.3 * dice(i); let d = v(cos(a), 0.0, sin(a)); let w = v(-sin(a), 0.0, cos(a)); let long = 1.15 + 0.3 * dice(i + 3); let rise = 1.9 + 0.8 * dice(i + 8); let n: u64 = 8
+        for k in 0..n { let t0 = k.to_f32() / n.to_f32(); let t1 = (k + 1).to_f32() / n.to_f32(); let p0 = d.mul(long * t0).add(v(0.0, 0.05 + rise * 1.25 * t0 - rise * 1.05 * t0 * t0, 0.0)); let p1 = d.mul(long * t1).add(v(0.0, 0.05 + rise * 1.25 * t1 - rise * 1.05 * t1 * t1, 0.0)); let wide = 0.36 * (1.0 - t0 * 0.85) * least(t0 * 5.0 + 0.35, 1.0)
+            let on = p1.sub(p0); spike(mut g, p0, p0.add(w.mul(wide)).add(on.mul(0.7)).add(v(0.0, -0.05, 0.0)), p1); spike(mut g, p1, p0.sub(w.mul(wide)).add(on.mul(0.7)).add(v(0.0, -0.05, 0.0)), p0) } }
+    for i in 0..g.normals.len() { if g.normals[i].y < 0.0 { g.normals[i] = g.normals[i].mul(-1.0) } }
+    m.add(move g, matt(0x4c9a38)); m.repaint { p, _n, s => Stuff { color: hue(0x1f5a28).lerp(hue(0x93c94e), unit01((p.x * p.x + p.z * p.z).sqrt() * 0.75)), ..s } }
+}
+/// A fir in steps, each a skirt of branches. `snow` lies on top of each.
+fn fir(mut m: Model, high: f32, wide: f32, steps: u64, seed: u64) {
+    m.add(bar(v(0.0, -1.0, 0.0), v(0.0, high * 0.3, 0.0), wide * 0.055, wide * 0.045, 5), bark(0x5b4230)); m.next_part(.Leaves)
+    let green = bloodshot.Mesh3D {}; let snow = bloodshot.Mesh3D {}; let n: u64 = 9
+    for k in 0..steps {
+        let t = k.to_f32() / steps.to_f32(); let y0 = high * (0.13 + 0.80 * t); let r = wide * 0.5 * (1.0 - t * 0.86); let y1 = y0 + high * (0.34 - 0.13 * t)
+        let turn = dice(seed + k) * 3.0
+        for i in 0..n {
+            let a = TAU * i.to_f32() / n.to_f32() + turn; let b = TAU * (i + 1).to_f32() / n.to_f32() + turn; let c = (a + b) * 0.5
+            let q = r * (0.90 + 0.22 * dice(seed * 13 + k * 17 + i)); let q2 = r * 0.66
+            let top = v(0.0, least(y1, high), 0.0); let tip = v(cos(c) * q, y0 - r * 0.20, sin(c) * q); let u = v(cos(a) * q2, y0 + r * 0.14, sin(a) * q2); let w = v(cos(b) * q2, y0 + r * 0.14, sin(b) * q2)
+            spike(mut green, top, tip, u); spike(mut green, top, w, tip); spike(mut green, tip, w, u)
+            if dice(seed * 5 + k * 3 + i) < 0.80 { let up = v(0.0, high * 0.012, 0.0); let s0 = top.lerp(tip, 0.30).add(up); let s1 = top.lerp(tip, 0.93).add(up.mul(1.6)); let s2 = top.lerp(u, 0.80).add(up.mul(1.3)); let s3 = top.lerp(w, 0.80).add(up.mul(1.3)); spike(mut snow, s0, s1, s2); spike(mut snow, s0, s3, s1) }
+        }
+    }
+    for i in 0..green.normals.len() { let p = green.positions[i]; green.normals[i] = green.normals[i].add(v(p.x, wide * 0.2, p.z).unit().mul(0.8)).unit() }
+    for i in 0..snow.normals.len() { snow.normals[i] = snow.normals[i].add(v(0.0, 0.8, 0.0)).unit() }
+    m.add(move green, matt(0x24503a)); m.repaint { p, _n, s => { let r = (p.x * p.x + p.z * p.z).sqrt(); Stuff { color: hue(0x12302a).lerp(hue(0x3f7a56), unit01(r / (wide * 0.5) * 1.1)), ..s } } }
+    m.next_part(.Sheet); m.add(move snow, Stuff { color: hue(0xf3f8ff), rough: 0.7 })
+}
+fn burnt_tree(mut m: Model) {
+    let coal = bark(0x241d1c)
+    m.add(pipe([v(0.0, -1.0, 0.0), v(0.15, 1.8, 0.05), v(-0.12, 3.9, 0.1), v(0.2, 6.0, 0.0), v(0.1, 7.9, 0.1)], 0.36, 0.05, 6, 2), coal)
+    for i in 0..7u64 { let y = 2.4 + i.to_f32() * 0.72; let a = i.to_f32() * 2.4; let l = 1.9 - i.to_f32() * 0.17; let d = v(cos(a), 0.0, sin(a)); let p = v(0.0, y, 0.05); let q = p.add(d.mul(l * 0.55)).add(v(0.0, l * 0.30, 0.0)); let e = p.add(d.mul(l)).add(v(0.0, l * 0.85, 0.0))
+        m.add(pipe([p, q, e], 0.12, 0.03, 4, 2), coal); m.add(pipe([q, q.add(d.mul(l * 0.35)).add(v(d.z * 0.4, 0.05, -d.x * 0.4))], 0.05, 0.02, 3, 1), coal); m.add_at(bloodshot.Mesh3D.octahedron(0.075), bloodshot.Transform3D.at(e), lamp(0xff6a1a, 0.7)) }
+}
+fn street_tree(mut m: Model) {
+    m.add(crate(v(1.7, 0.75, 1.7), 0.06, 1, at(0.0, 0.32, 0.0)), Stuff { color: hue(0x3a3f4c), rough: 0.6 }); m.add(walls(1.6, 1.6, -1.0, 0.1, 1, 0.0), matt(0x3a3f4c)); m.add(block(v(-0.74, 0.6, -0.74), v(0.74, 0.72, 0.74)), matt(0x2f241c))
+    m.add(pipe([v(0.0, 0.6, 0.0), v(0.05, 1.8, 0.0), v(0.0, 3.2, 0.0)], 0.13, 0.08, 6, 2), bark(0x5b463a)); m.next_part(.Leaves)
+    let balls: [(bloodshot.V3, bloodshot.V3); 4] = [(v(0.0, 4.4, 0.0), v(1.45, 1.35, 1.45)), (v(0.8, 3.7, 0.3), v(0.95, 0.85, 0.95)), (v(-0.75, 3.8, -0.35), v(0.95, 0.85, 0.95)), (v(0.0, 3.5, 0.85), v(0.85, 0.75, 0.85))]
+    crown(mut m, balls, 8, 5, 50, 0.6, 0x1d4a34, 0x5f9a56, 33)
+    m.part = 0; let bulbs = bloodshot.Mesh3D {}
+    for i in 0..22u64 { let t = i.to_f32() / 21.0; let a = t * TAU * 2.6; let y = 3.0 + t * 2.5; let r = 1.55 * sin(PI * (0.22 + 0.70 * t)) + 0.18; bulbs.push_mesh(bloodshot.Mesh3D.octahedron(0.06), at(cos(a) * r, y, sin(a) * r)) }
+    m.add(move bulbs, lamp(0xffd890, 0.7))
+}

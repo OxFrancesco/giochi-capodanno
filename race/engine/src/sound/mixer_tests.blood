@@ -1,0 +1,62 @@
+namespace engine
+
+test "every command comes out as it went in" {
+    for i in 0..CUES { assert sound.cue_number(CUE_LIST[i]) == i.to_u8() }
+    for i in 0..5 { assert sound.song_number(SONG_LIST[i]) == i.to_u8() }
+    for i in 0..256 {
+        assert sound.unit(sound.from_unit(i.to_u8())) == i.to_u8()
+        assert sound.ratio(sound.from_ratio(i.to_u8())) == i.to_u8() || i > 254
+        if i > 0 { assert sound.signed(sound.from_signed(i.to_u8())) == i.to_u8() }
+    }
+    assert sound.from_ratio(sound.ratio(1.0)) == 1.0 && sound.from_signed(sound.signed(0.0)) == 0.0
+    assert sound.unit(std.f32.NAN) == 0 && sound.ratio(std.f32.INFINITY) == 255
+    let c = Commands.new()
+    c.kart(2, Hum { speed: 1.25, gas: 1.0, charge: 2.5, air: true, motor: 5, heard: Heard { gain: 0.2, pan: 1.0, pitch: 0.5 } })
+    c.cue(.Won)
+    c.song(.Glacier)
+    c.volume(0.0, 1.0)
+    let m = Mixer.new(48000.0)
+    assert m.command(c.view())
+    let h = m.motors[2].want
+    assert h.speed == 1.25 && h.gas == 1.0 && h.charge == 2.5 && h.air && h.motor == 5 && h.heard.gain == 0.2 && h.heard.pan == 1.0 && h.heard.pitch == 0.5
+    assert m.next_song == 3 && m.music_to == 0.0 && m.waiting.len() > 10
+}
+
+test "whatever arrives, the sound stays a number between -1 and 1" (seed: u64) {
+    let m = Mixer.new(if seed % 2 == 0 { 48000.0 } else { 44100.0 })
+    let s = (seed.to_u32() + 3) * 91711
+    let out: [f32; 256] = [0.0; 256]
+    let loud: f32 = 0.0
+    for turn in 0..1500 {
+        let b: Vec<u8> = []
+        let n = ((sound.hiss(mut s) + 1.0) * 20.0).to_u64()
+        for k in 0..n { b.push(if k == 0 { ((sound.hiss(mut s) + 1.0) * 5.4).to_u8() } else { ((sound.hiss(mut s) + 1.0) * 127.9).to_u8() }) }
+        // Half are real commands with random numbers, so all the voices and motors get used.
+        if turn % 2 == 0 { b = [2, (turn % 4).to_u8(), 7, 255, 255, 255, 255, 255, 255, 255, ((sound.hiss(mut s) + 1.0) * 127.0).to_u8(), 255, 1, (turn % 41).to_u8(), 255, 0, 255] }
+        let _ = m.command(b)
+        m.render(mut out)
+        for x in out {
+            assert x >= -1.0 && x <= 1.0
+            loud = std.f32.max(loud, x.abs())
+        }
+    }
+    assert loud > 0.1
+}
+
+test "a warm mixer allocates nothing" {
+    let m = Mixer.new(48000.0)
+    let c = Commands.new()
+    let out: [f32; 256] = [0.0; 256]
+    c.song(.Volcano)
+    for k in 0..4 { c.kart(k.to_u8(), Hum { speed: 1.0, gas: 1.0, boost: 1.0, skid: 1.0, charge: 2.0 }) }
+    let _ = m.command(c.view())
+    for _ in 0..50 { m.render(mut out) }
+    c.clear()
+    c.cue(.Finish)
+    c.cue(.LastLap)
+    c.hurry(true)
+    let before = std.perf.heap_allocs()
+    let _ = m.command(c.view())
+    for _ in 0..2000 { m.render(mut out) }
+    assert std.perf.heap_allocs() == before
+}

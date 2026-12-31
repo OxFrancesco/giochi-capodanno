@@ -1,0 +1,8 @@
+namespace engine
+
+test "what crosses to WebGL has the size the shaders expect" {
+    assert std.mem.size_of<Vertex>() == 40
+    assert std.mem.size_of<Instance>() == 80
+    assert std.mem.size_of<Particle>() == 56
+    assert std.mem.size_of<Quad>() == 120
+}

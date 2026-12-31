@@ -1,0 +1,247 @@
+/// One made-up island with a road, twelve karts that follow it, and every effect. The page picks the view with `demo_set`.
+namespace demo
+
+priv struct Show {
+    r: engine.Renderer
+    f: engine.Frame
+    sparks: engine.Sparks
+    spots: Vec<engine.RoadSpot>
+    length: f32
+    last: f64
+    clock: f32
+    view: u32
+    /// Above 0: time moves by this much each frame, so pictures repeat exactly.
+    steady: f32
+    allocs: u64
+}
+
+priv const N: noise.Noise = noise.Noise { seed: 9 }
+
+/// The middle of the road at `t`, 0 to 1 around the island.
+priv fn track(t: f32) -> math.Vec3 {
+    let a = t * 6.2831855
+    let r = 235.0 + 62.0 * std.f32.sin(a * 2.0 + 0.6) + 34.0 * std.f32.sin(a * 5.0) + 20.0 * std.f32.cos(a * 3.0)
+    let y = 9.0 + 6.5 * std.f32.sin(a * 2.0 + 1.0) + 4.5 * std.f32.sin(a * 3.0 + 4.0)
+    math.Vec3.new(std.f32.sin(a) * r, y, std.f32.cos(a) * r * 0.86)
+}
+
+priv fn road_spots() -> Vec<engine.RoadSpot> {
+    let out: Vec<engine.RoadSpot> = []
+    let n: u64 = 900
+    for i in 0..n {
+        let t = i.to_f32() / n.to_f32()
+        let at = track(t)
+        let ahead = track(t + 0.0006).sub(track(t - 0.0006)).normalize_or_zero()
+        let right = ahead.cross(math.Vec3.Y).normalize_or_zero()
+        // lean into bends
+        let later = track(t + 0.006).sub(track(t + 0.0048)).normalize_or_zero()
+        let bend = std.f32.clamp(ahead.cross(later).y * 0.7, -0.14, 0.14)
+        right = right.add(math.Vec3.Y.scale(bend)).normalize_or_zero()
+        let bridge = t > 0.60 && t < 0.66
+        out.push(engine.RoadSpot { at, ahead, right, up: right.cross(ahead).normalize_or_zero(), half: 7.0, bridge, wall_left: bridge || t > 0.30 && t < 0.36, wall_right: bridge })
+    }
+    out
+}
+
+/// Hills in the middle, a beach around them, and level ground beside the road.
+priv fn height(spots: [engine.RoadSpot], x: f32, z: f32) -> f32 {
+    let d = (x * x + z * z * 1.3).sqrt()
+    let shape = 1.0 - std.f32.smoothstep(290.0, 420.0, d + 34.0 * N.perlin2(x * 0.008, z * 0.008).value)
+    let hills = 26.0 * N.perlin2(x * 0.0085, z * 0.0085).value + 9.0 * N.perlin2(x * 0.022 + 5.0, z * 0.022).value + 2.2 * N.perlin2(x * 0.07, z * 0.07).value
+    let peak = 78.0 * std.f32.exp(-((x - 20.0) * (x - 20.0) + (z + 30.0) * (z + 30.0)) / 9000.0)
+    let y = -9.0 + shape * 19.0 + (hills + peak) * shape
+    // the nearest road: the angle gives a good guess
+    let a = std.f32.rem_euclid(std.f32.atan2(x, z / 0.86) / 6.2831855, 1.0)
+    let n = spots.len()
+    let guess = (a * n.to_f32()).to_u64()
+    let best: f32 = 1.0e9
+    let road: f32 = 0.0
+    for k in 0..15 {
+        let s = spots[(guess + n + k * 4 - 28) % n]
+        let q = (s.at.x - x) * (s.at.x - x) + (s.at.z - z) * (s.at.z - z)
+        if q < best {
+            best = q
+            road = if s.bridge { -99.0 } else { s.at.y }
+        }
+    }
+    if road < -90.0 { return std.f32.min(y, -1.5) }
+    let w = std.f32.smoothstep(9.0, 34.0, best.sqrt())
+    (road - 0.04) * (1.0 - w) + y * w
+}
+
+@export("demo_open")
+pub fn demo_open(w: f32, h: f32, dpr: f32) -> u64 needs { engine.Host } {
+    let light = engine.Light {
+        sun_dir: math.Vec3.new(0.46, 0.52, 0.55), sun: math.Vec3.new(9.4, 8.0, 6.0), ambient: math.Vec3.new(0.42, 0.66, 1.10)
+        fog: math.Vec3.new(0.80, 0.90, 1.02), fog_far: 900.0
+    }
+    let began = engine.Host.host_now()
+    let r = engine.Renderer.new((w * dpr).to_u32(), (h * dpr).to_u32(), .High)
+    let made = engine.Host.host_now()
+    let spots = road_spots()
+    r.road(spots, true)
+    r.land(engine.LandPlan { size: 1100.0, sea: 0.0 }) { x, z => height(spots, x, z) }
+    let landed = engine.Host.host_now()
+    r.strip(spots, 60.0, -2.5, 2.2, 7.0)
+    r.strip(spots, 420.0, 2.5, 2.2, 7.0)
+    r.ramp(spots, 760.0, 0.0, 3.2, 8.0, 1.8)
+    let length: f32 = 0.0
+    for i in 0..spots.len() { length += spots[i].at.distance(spots[(i + 1) % spots.len()].at) }
+    plant(mut r, spots)
+    engine.Host.host_log("renderer ${(made - began).to_u32()} ms, course ${(landed - made).to_u32()} ms, lap ${length.to_u32()} m")
+    let camera = engine.Camera { at: math.Vec3.new(0.0, 20.0, 0.0), look: math.Vec3.ZERO }
+    std.hot.box_new(Show { r: move r, f: engine.Frame.new(camera, light), sparks: engine.Sparks.new(1200), spots: move spots, length, last: 0.0, clock: 0.0, view: 0, steady: 0.0, allocs: 0 })
+}
+
+priv fn plant(mut r: engine.Renderer, spots: [engine.RoadSpot]) {
+    for i in 0..1500 {
+        let u = N.signed(i.to_i32(), 1, 0, 0) * 400.0
+        let v = N.signed(i.to_i32(), 2, 0, 0) * 360.0
+        let y = height(spots, u, v)
+        if y < 1.0 { continue }
+        let near: f32 = 1.0e9
+        for k in 0..spots.len() / 3 { near = std.f32.min(near, (spots[k * 3].at.x - u) * (spots[k * 3].at.x - u) + (spots[k * 3].at.z - v) * (spots[k * 3].at.z - v)) }
+        near = near.sqrt()
+        if near < 12.0 { continue }
+        let q = N.signed(i.to_i32(), 3, 0, 0) * 0.5 + 0.5
+        let steep = (height(spots, u + 2.0, v) - y).abs() + (height(spots, u, v + 2.0) - y).abs()
+        let model: u32 = if steep > 1.9 { 116 } else if y < 4.0 { if q < 0.6 { 100 } else { 103 } } else if q < 0.45 { 101 } else if q < 0.62 { 102 } else if q < 0.93 || near < 22.0 { 103 } else { 105 }
+        r.place(model, engine.Instance.at(math.Vec3.new(u, y - 0.15, v), q * 40.0, 0.75 + q * 0.5))
+    }
+    for i in 0..45 {
+        let s = spots[i * 20]
+        if i % 2 == 0 { r.place(110, engine.Instance.at(s.at.add(s.right.scale(9.4)), 0.0, 1.0)) }
+        if i % 9 == 4 { r.place(118, engine.Instance.at(s.at, std.f32.atan2(-s.ahead.x, -s.ahead.z), 1.0)) }
+    }
+}
+
+/// `view` 0 behind a kart, 1 from the front, 2 from above, 3 the shore, 4 beside the karts, 5 along the road.
+@export("demo_set")
+pub fn demo_set(handle: u64, view: u32, quality: u32, clock: f32, steady: f32) needs { engine.Host } {
+    std.hot.with_box_mut(handle) { mut s: Show =>
+        s.view = view
+        s.clock = clock
+        s.steady = steady
+        s.r.fix_scale(steady > 0.0)
+        s.r.quality(if quality == 0 { .Low } else if quality == 1 { .Medium } else { .High })
+    }
+}
+
+@export("demo_resize")
+pub fn demo_resize(handle: u64, w: f32, h: f32, dpr: f32) needs { engine.Host } {
+    std.hot.with_box_mut(handle) { mut s: Show => s.r.resize((w * dpr).to_u32(), (h * dpr).to_u32()) }
+}
+
+@export("demo_stats")
+pub fn demo_stats(handle: u64, mut out: [f32]) needs { engine.Host } {
+    std.hot.with_box_mut(handle) { mut s: Show =>
+        let t = s.r.stats
+        let all: [f32; 8] = [t.draws.to_f32(), t.triangles.to_f32(), t.frame_ms, t.cpu_ms, t.scale, s.allocs.to_f32(), if s.r.ready() { 1.0 } else { 0.0 }, s.clock]
+        for i in 0..std.num.min(out.len(), 8) { out[i] = all[i] }
+    }
+}
+
+priv fn along(spots: [engine.RoadSpot], length: f32, s: f32) -> engine.RoadSpot {
+    let u = std.f32.rem_euclid(s / length, 1.0) * spots.len().to_f32()
+    let i = u.to_u64() % spots.len()
+    let k = u - std.f32.floor(u)
+    let a = spots[i]
+    let b = spots[(i + 1) % spots.len()]
+    engine.RoadSpot { at: a.at.lerp(b.at, k), ahead: a.ahead.lerp(b.ahead, k).normalize_or_zero(), right: a.right.lerp(b.right, k).normalize_or_zero(), up: a.up.lerp(b.up, k).normalize_or_zero(), ..a }
+}
+
+@export("demo_frame")
+pub fn demo_frame(handle: u64, ms: f64) needs { engine.Host } {
+    std.hot.with_box_mut(handle) { mut s: Show =>
+        let before = std.perf.heap_allocs()
+        let dt = std.f32.clamp(((ms - s.last) * 0.001).to_f32(), 0.001, 0.05)
+        s.last = ms
+        if s.steady > 0.0 { dt = s.steady }
+        s.clock += dt
+        s.picture(dt)
+        s.allocs = std.perf.heap_allocs() - before
+    }
+}
+
+priv fn Show.picture(mut s: Show, dt: f32) needs { engine.Host } {
+    let colors: [math.Vec4; 6] = [
+        math.Vec4.new(0.90, 0.04, 0.03, 1.0), math.Vec4.new(0.02, 0.20, 0.90, 1.0), math.Vec4.new(0.98, 0.52, 0.01, 1.0)
+        math.Vec4.new(0.02, 0.50, 0.16, 1.0), math.Vec4.new(0.60, 0.05, 0.62, 1.0), math.Vec4.new(0.01, 0.55, 0.62, 1.0)
+    ]
+    let t = s.clock
+    s.f.clear()
+    s.f.time = t
+    let lead = t * 27.0
+    for i in 0..12u32 {
+        let k = i.to_f32()
+        let way = lead - k * 5.2 + 24.0 + std.f32.sin(t * 0.4 + k * 2.0) * 2.0
+        let p = along(s.spots, s.length, way)
+        let x = std.f32.sin(t * 0.55 + k * 1.9) * 4.2 + (if i % 2 == 0 { -1.0 } else { 1.0 }) * 0.8
+        let drift = i % 4 == 1
+        let boost = i % 5 == 2
+        let slide: f32 = if drift { 0.42 } else { 0.0 }
+        let at = p.at.add(p.right.scale(x))
+        let yaw = std.f32.atan2(-p.ahead.x, -p.ahead.z) + slide - std.f32.cos(t * 0.55 + k * 1.9) * 0.09
+        let pose = engine.KartPose {
+            at, yaw, up: p.up, kart: (i % 8).to_u8(), driver: (i * 3 % 8).to_u8(), color: colors[(i % 6).to_u64()]
+            steer: -slide * 0.8 + std.f32.cos(t * 0.55 + k * 1.9) * -0.1, lean: slide * 0.16, pitch: if boost { 0.05 } else { 0.0 }, roll: way / 0.34, glow: 0.0
+        }
+        s.r.kart(mut s.f, pose)
+        if i == 3 { s.r.model(mut s.f, engine.SHIELD_MODEL, engine.Instance.at(at, yaw, 1.0)) }
+        let back = math.Vec3.new(std.f32.sin(yaw), 0.0, std.f32.cos(yaw))
+        let vel = p.ahead.scale(27.0)
+        let side = back.cross(math.Vec3.Y)
+        if drift {
+            for n in 0..2 {
+                let w = at.add(back.scale(0.8)).add(side.scale(if n == 0 { -0.6 } else { 0.6 })).add(math.Vec3.new(0.0, 0.08, 0.0))
+                s.sparks.burst(.Sparks, w, vel.scale(0.5), 2, math.Vec4.new(1.0, 0.75, 0.3, 1.0))
+                s.sparks.burst(.Smoke, w, vel.scale(0.15), 1, math.Vec4.new(0.9, 0.9, 0.92, 0.5))
+            }
+        }
+        if boost {
+            s.sparks.burst(.Flame, at.add(back.scale(1.25)).add(side.scale(0.3)).add(math.Vec3.new(0.0, 0.5, 0.0)), vel.scale(0.8), 2, math.Vec4.ONE)
+            s.sparks.burst(.Flame, at.add(back.scale(1.25)).sub(side.scale(0.3)).add(math.Vec3.new(0.0, 0.5, 0.0)), vel.scale(0.8), 2, math.Vec4.ONE)
+        }
+        if i == 7 { s.sparks.burst(.Dust, at.add(back.scale(0.9)), vel.scale(0.2), 1, math.Vec4.new(0.5, 0.38, 0.24, 0.6)) }
+    }
+    for row in 0..9 {
+        for i in 0..5 {
+            let p = along(s.spots, s.length, 110.0 + row.to_f32() * 160.0)
+            let at = p.at.add(p.right.scale(i.to_f32() * 2.6 - 5.2)).add(math.Vec3.new(0.0, 1.0 + 0.1 * std.f32.sin(t * 2.0 + i.to_f32()), 0.0))
+            s.r.model(mut s.f, 30, engine.Instance.at(at, t * 1.2 + i.to_f32(), 1.0))
+        }
+    }
+    s.sparks.step(dt)
+    s.sparks.fill(mut s.f)
+    let me = along(s.spots, s.length, lead - 2.0)
+    let front = along(s.spots, s.length, lead + 8.0)
+    s.f.speed = 0.0
+    match s.view {
+        0 => {
+            let from = along(s.spots, s.length, lead - 8.6)
+            s.f.camera = engine.Camera { at: from.at.add(math.Vec3.new(0.0, 2.7, 0.0)), look: front.at.add(math.Vec3.new(0.0, 0.9, 0.0)), fov: 1.12 }
+            s.f.speed = 0.35
+        }
+        1 => { s.f.camera = engine.Camera { at: along(s.spots, s.length, lead + 34.0).at.add(math.Vec3.new(0.0, 1.5, 0.0)), look: along(s.spots, s.length, lead + 20.0).at.add(math.Vec3.new(0.0, 0.7, 0.0)), fov: 0.75 } }
+        2 => { s.f.camera = engine.Camera { at: math.Vec3.new(330.0, 190.0, 380.0), look: math.Vec3.new(0.0, 0.0, 0.0), fov: 0.9 } }
+        3 => { s.f.camera = engine.Camera { at: math.Vec3.new(20.0, 5.0, 405.0), look: math.Vec3.new(-150.0, 6.0, 210.0), fov: 1.0 } }
+        4 => {
+            let p = along(s.spots, s.length, lead + 19.0)
+            s.f.camera = engine.Camera { at: p.at.add(p.right.scale(6.4)).add(math.Vec3.new(0.0, 1.35, 0.0)), look: along(s.spots, s.length, lead + 22.0).at.sub(p.right.scale(1.0)).add(math.Vec3.new(0.0, 0.7, 0.0)), fov: 0.8 }
+        }
+        // the start line and a strip, the shore from close by, into the sun, the bridge, the ramp
+        6 => { s.f.camera = engine.Camera { at: along(s.spots, s.length, s.length - 9.0).at.add(math.Vec3.new(0.0, 3.4, 0.0)), look: along(s.spots, s.length, 60.0).at, fov: 1.0 } }
+        7 => {
+            for k in 0..3 { s.sparks.burst(.Splash, math.Vec3.new(-16.0, 0.0, 330.0), math.Vec3.new(0.0, 7.0, 0.0), 1 + k.to_u32(), math.Vec4.ONE) }
+            s.f.camera = engine.Camera { at: math.Vec3.new(-10.0, 3.0, 345.0), look: math.Vec3.new(-40.0, 0.0, 300.0), fov: 1.0 }
+        }
+        8 => {
+            let p = along(s.spots, s.length, lead - 8.0).at.add(math.Vec3.new(0.0, 2.2, 0.0))
+            s.f.camera = engine.Camera { at: p, look: p.add(math.Vec3.new(0.46, 0.22, 0.55)), fov: 1.1 }
+        }
+        9 => { s.f.camera = engine.Camera { at: along(s.spots, s.length, s.length * 0.575).at.add(math.Vec3.new(-10.0, 9.0, 0.0)), look: along(s.spots, s.length, s.length * 0.64).at, fov: 1.0 } }
+        10 => { s.f.camera = engine.Camera { at: along(s.spots, s.length, 742.0).at.add(math.Vec3.new(0.0, 2.6, 0.0)), look: along(s.spots, s.length, 775.0).at, fov: 1.0 } }
+        _ => { s.f.camera = engine.Camera { at: me.at.add(math.Vec3.new(0.0, 7.0, 0.0)), look: along(s.spots, s.length, lead + 60.0).at, fov: 1.0 } }
+    }
+    s.r.draw(mut s.f)
+}

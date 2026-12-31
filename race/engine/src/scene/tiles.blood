@@ -1,0 +1,139 @@
+/// Small textures that repeat without a seam, made once at the start. The shaders build grass, tar, clouds and water from them.
+namespace engine
+
+priv const TILE: u32 = 256
+
+@overflow(wrap) @inline
+priv fn mix_bits(x: u32, y: u32, seed: u32) -> u32 {
+    let h: u32 = x * 0x9E37_79B1 ^ y * 0x85EB_CA77 ^ seed * 0xC2B2_AE3D
+    h = (h ^ (h >> 15)) * 0x2C1B_3C6D
+    h = (h ^ (h >> 12)) * 0x297A_2D39
+    h ^ (h >> 15)
+}
+
+@inline
+priv fn chance(x: u32, y: u32, seed: u32) -> f32 { (mix_bits(x, y, seed) >> 8).to_f32() * 5.9604645e-8 }
+
+/// Gradient noise that repeats every `cells`, about -0.7 to 0.7. `u` and `v` run from 0 to 1.
+priv fn ripple(u: f32, v: f32, cells: u32, seed: u32) -> f32 {
+    let x = u * cells.to_f32()
+    let y = v * cells.to_f32()
+    let ix = x.to_u32()
+    let iy = y.to_u32()
+    let fx = x - ix.to_f32()
+    let fy = y - iy.to_f32()
+    let sx = fx * fx * fx * (fx * (fx * 6.0 - 15.0) + 10.0)
+    let sy = fy * fy * fy * (fy * (fy * 6.0 - 15.0) + 10.0)
+    let a = lean(ix % cells, iy % cells, seed, fx, fy)
+    let b = lean((ix + 1) % cells, iy % cells, seed, fx - 1.0, fy)
+    let c = lean(ix % cells, (iy + 1) % cells, seed, fx, fy - 1.0)
+    let d = lean((ix + 1) % cells, (iy + 1) % cells, seed, fx - 1.0, fy - 1.0)
+    let top = a + (b - a) * sx
+    top + (c + (d - c) * sx - top) * sy
+}
+
+@inline
+priv fn lean(x: u32, y: u32, seed: u32, dx: f32, dy: f32) -> f32 {
+    let h = mix_bits(x, y, seed)
+    let gx = (h & 0xFFFF).to_f32() * 3.0518044e-5 - 1.0
+    let gy = (h >> 16).to_f32() * 3.0518044e-5 - 1.0
+    gx * dx + gy * dy
+}
+
+priv fn layers(u: f32, v: f32, cells: u32, count: u32, seed: u32) -> f32 {
+    let sum: f32 = 0.0
+    let size: f32 = 1.0
+    let c = cells
+    for i in 0..count {
+        sum += ripple(u, v, c, seed + i) * size
+        size *= 0.55
+        c *= 2
+    }
+    sum
+}
+
+/// Distance to the nearest and second nearest of scattered points, in cells.
+priv fn scattered(u: f32, v: f32, cells: u32, seed: u32) -> (f32, f32) {
+    let x = u * cells.to_f32()
+    let y = v * cells.to_f32()
+    let ix = x.to_u32()
+    let iy = y.to_u32()
+    let one: f32 = 9.0
+    let two: f32 = 9.0
+    for j in 0..3 {
+        for i in 0..3 {
+            let cx = ix + cells + i.to_u32() - 1
+            let cy = iy + cells + j.to_u32() - 1
+            let px = cx.to_f32() - cells.to_f32() + chance(cx % cells, cy % cells, seed) - x
+            let py = cy.to_f32() - cells.to_f32() + chance(cx % cells, cy % cells, seed + 1) - y
+            let d = px * px + py * py
+            if d < one {
+                two = one
+                one = d
+            } else if d < two { two = d }
+        }
+    }
+    (one.sqrt(), two.sqrt())
+}
+
+@inline
+priv fn to_byte(x: f32) -> u8 { (std.f32.clamp(x, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+
+/// r and g: two rolling noises around a half. b: fine grain. a: rounded clumps.
+priv fn noise_tile() -> TextureData {
+    let data: Vec<u8> = Vec.with_capacity<u8>((TILE * TILE * 4).to_u64())
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let u = x.to_f32() / TILE.to_f32()
+            let v = y.to_f32() / TILE.to_f32()
+            data.push(to_byte(0.5 + layers(u, v, 4, 6, 11) * 0.72))
+            data.push(to_byte(0.5 + layers(u, v, 6, 5, 47) * 0.72))
+            data.push(to_byte(0.5 + layers(u, v, 32, 2, 83) * 0.55 + (chance(x, y, 5) - 0.5) * 0.34))
+            let (a, _) = scattered(u, v, 14, 23)
+            data.push(to_byte(1.0 - a * 0.95 + layers(u, v, 16, 2, 91) * 0.35))
+        }
+    }
+    TextureData { width: TILE, height: TILE, pixels: .Linear, data }
+}
+
+/// r and g: how the water leans, b: its height, a: lace of foam.
+priv fn wave_tile() -> TextureData {
+    let n = TILE.to_u64()
+    let tall: Vec<f32> = Vec.with_capacity<f32>(n * n)
+    for y in 0..TILE {
+        for x in 0..TILE {
+            let u = x.to_f32() / TILE.to_f32()
+            let v = y.to_f32() / TILE.to_f32()
+            let sum: f32 = 0.0
+            for i in 0..14 {
+                let k = i.to_u32()
+                // whole numbers of waves, so the tile repeats
+                let a = std.f32.floor(chance(k, 1, 9) * 9.0) + 1.0
+                let b = std.f32.floor(chance(k, 2, 9) * 13.0) - 6.0
+                let bent = layers(u, v, 4, 2, 7) * 1.2
+                let w = std.f32.sin((a * u + b * v + chance(k, 3, 9)) * 6.2831855 + bent * 2.0)
+                let peak = 1.0 - w.abs()
+                sum += (peak * peak - 0.35) / (1.5 + (a * a + b * b).sqrt() * 0.55)
+            }
+            tall.push(sum * 0.42 + layers(u, v, 16, 3, 61) * 0.16)
+        }
+    }
+    let data: Vec<u8> = Vec.with_capacity<u8>(n * n * 4)
+    for y in 0..n {
+        for x in 0..n {
+            let dx = tall[y * n + (x + 1) % n] - tall[y * n + (x + n - 1) % n]
+            let dy = tall[((y + 1) % n) * n + x] - tall[((y + n - 1) % n) * n + x]
+            data.push(to_byte(0.5 - dx * 3.4))
+            data.push(to_byte(0.5 - dy * 3.4))
+            data.push(to_byte(0.5 + tall[y * n + x] * 0.55))
+            let u = x.to_f32() / TILE.to_f32()
+            let v = y.to_f32() / TILE.to_f32()
+            let bend = layers(u, v, 6, 3, 71) * 0.06
+            let (a, b) = scattered(std.f32.rem_euclid(u + bend, 1.0), std.f32.rem_euclid(v - bend, 1.0), 9, 37)
+            let (c, d) = scattered(u, v, 21, 53)
+            let lace = std.f32.max(1.0 - (b - a) * 3.0, (1.0 - (d - c) * 3.0) * 0.7)
+            data.push(to_byte(lace * 0.75 + layers(u, v, 12, 2, 3) * 0.4 + 0.1))
+        }
+    }
+    TextureData { width: TILE, height: TILE, pixels: .Linear, data }
+}

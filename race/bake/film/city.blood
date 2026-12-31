@@ -1,0 +1,91 @@
+/// Skyline: towers of glass, neon without a single letter, and what stands on the pavement.
+namespace bloodshot.race
+
+const STEEL: u32 = 0x232838
+fn lit_color(n: u64) -> u32 { let c: [u32; 5] = [0xffd49a, 0xffe9c4, 0x9fd0ff, 0xffb0d8, 0xb8a4ff]; c[n % 5] }
+/// Rows of windows on all four sides. Neighbours with the same light share one pane, which saves most of the triangles.
+fn lights(mut m: Model, w: f32, d: f32, y0: f32, floors: u64, tall: f32, columns: u64, share: f32, seed: u64) {
+    for k in 0..4u64 { let long = if k % 2 == 0 { w } else { d }; let cell = long * 0.92 / columns.to_f32()
+        for f in 0..floors { let i: u64 = 0
+            while i < columns {
+                let on = dice(seed + k * 999 + f * 37 + i * 3) < share; let run: u64 = 1
+                while i + run < columns && run < 4 && (dice(seed + k * 999 + f * 37 + (i + run) * 3) < share) == on { run += 1 }
+                if on { let x = (i.to_f32() + run.to_f32() * 0.5) * cell - long * 0.46; m.add_at(sheet_quad(cell * run.to_f32() - 0.35, tall * 0.62), side(k, w, d, x, y0 + f.to_f32() * tall + tall * 0.2).compose(at(0.0, 0.0, 0.06)), lamp(lit_color((dice(seed + k * 7 + f * 11 + i) * 9.0).to_u64()), 0.09 + 0.12 * dice(seed + f * 13 + i * 5 + k))) }
+                i += run
+            } } }
+}
+fn sheet_quad(w: f32, h: f32) -> bloodshot.Mesh3D { let m = bloodshot.Mesh3D {}; face(mut m, v(-w * 0.5, 0.0, 0.0), v(w * 0.5, 0.0, 0.0), v(w * 0.5, h, 0.0), v(-w * 0.5, h, 0.0)); m }
+fn glass_wall(hex: u32) -> Stuff { Stuff { color: hue(hex), rough: 0.12, metal: 0.55 } }
+/// A frame of light around a roof.
+fn neon_edge(mut m: Model, w: f32, d: f32, y: f32, r: f32, hex: u32) {
+    let a = v(w * 0.5, y, d * 0.5); let b = v(-w * 0.5, y, d * 0.5); let c = v(-w * 0.5, y, -d * 0.5); let e = v(w * 0.5, y, -d * 0.5); let s = Stuff { color: hue(hex), rough: 0.5, glow: 0.55, tint: 0.0 }
+    for q in [(a, b), (b, c), (c, e), (e, a)] { m.add(bar(q.0, q.1, r, r, 4), s) }
+}
+fn tower(mut m: Model) {
+    m.add(walls(22.0, 22.0, -1.0, 6.0, 2, 0.0), Stuff { color: hue(0x2b3040), rough: 0.4 }); m.add(walls(20.4, 20.4, 6.0, 54.0, 6, 0.0), glass_wall(0x2a3c5c)); m.add(walls(15.4, 15.4, 54.0, 68.0, 2, 0.0), glass_wall(0x33456a))
+    m.add(block(v(-11.1, 5.7, -11.1), v(11.1, 6.3, 11.1)), matt(STEEL)); m.add(block(v(-10.5, 53.6, -10.5), v(10.5, 54.4, 10.5)), matt(STEEL)); m.add(block(v(-8.0, 67.6, -8.0), v(8.0, 68.4, 8.0)), matt(STEEL)); m.add(block(v(-3.0, 68.0, -3.0), v(2.0, 70.4, 3.0)), matt(STEEL))
+    lights(mut m, 20.4, 20.4, 7.0, 14, 3.25, 7, 0.34, 11); lights(mut m, 15.4, 15.4, 55.0, 4, 3.1, 5, 0.34, 57)
+    for k in 0..4u64 { for x in [-10.2f32, -3.4, 3.4, 10.2] { m.add_at(sheet_quad(0.5, 47.6), side(k, 20.4, 20.4, x, 6.2).compose(at(0.0, 0.0, 0.10)), Stuff { color: hue(0x4a566e), rough: 0.3, metal: 0.6 }) }; m.add_at(sheet_quad(18.0, 3.4), side(k, 22.0, 22.0, 0.0, 0.8).compose(at(0.0, 0.0, 0.06)), lamp(if k % 2 == 0 { 0xffc890 } else { 0x9fd8ff }, 0.10)) }
+    neon_edge(mut m, 20.9, 20.9, 54.6, 0.22, 0xff3fa4); neon_edge(mut m, 15.9, 15.9, 68.6, 0.22, 0x37d8ff)
+}
+fn slim_tower(mut m: Model) {
+    m.add(walls(16.0, 16.0, -1.0, 8.0, 2, 0.0), Stuff { color: hue(0x2b3040), rough: 0.4 }); m.add(walls(13.6, 13.6, 8.0, 74.0, 7, 0.10), glass_wall(0x21405a)); m.add(walls(10.0, 10.0, 74.0, 90.0, 2, 0.12), glass_wall(0x2c5478))
+    m.add(block(v(-8.1, 7.6, -8.1), v(8.1, 8.3, 8.1)), matt(STEEL)); m.add(block(v(-6.4, 73.5, -6.4), v(6.4, 74.4, 6.4)), matt(STEEL)); m.add(hip(9.0, 9.0, 90.0, 7.0, 2), glass_wall(0x3a6a94)); m.add(bar(v(0.0, 96.0, 0.0), v(0.0, 110.0, 0.0), 0.30, 0.08, 6), metal(0xaab4c4, 0.3)); m.add(orb(v(0.0, 110.0, 0.0), v(0.38, 0.38, 0.38), 6, 4), lamp(0xff3030, 1.0))
+    lights(mut m, 13.4, 13.4, 9.5, 18, 3.5, 5, 0.33, 91); lights(mut m, 9.9, 9.9, 75.2, 4, 3.4, 4, 0.40, 23)
+    // a line of light climbs each corner
+    for x in [-1.0f32, 1.0] { for z in [-1.0f32, 1.0] { m.add(bar(v(x * 6.85, 8.3, z * 6.85), v(x * 6.15, 73.5, z * 6.15), 0.17, 0.17, 4), Stuff { color: hue(0x37d8ff), rough: 0.5, glow: 0.45 }) } }
+    neon_edge(mut m, 12.8, 12.8, 74.6, 0.2, 0xffa52e); neon_edge(mut m, 9.2, 9.2, 90.1, 0.2, 0xff3fa4); for k in 0..4u64 { m.add_at(sheet_quad(12.0, 4.6), side(k, 16.0, 16.0, 0.0, 1.0).compose(at(0.0, 0.0, 0.06)), lamp(0xffd2a0, 0.10)) }
+}
+fn low_block(mut m: Model) {
+    m.add(walls(26.0, 20.0, -1.0, 4.6, 2, 0.0), matt(0x34303e)); m.add(walls(25.2, 19.2, 4.6, 22.0, 5, 0.0), Stuff { color: hue(0x8a6f78), rough: 0.85, tint: 0.0 }); m.add(block(v(-13.2, 4.4, -10.2), v(13.2, 4.95, 10.2)), matt(STEEL)); m.add(block(v(-13.0, 21.6, -10.0), v(13.0, 22.5, 10.0)), matt(0x4a4250))
+    lights(mut m, 25.2, 19.2, 5.6, 5, 3.2, 8, 0.42, 301)
+    // shops with awnings and signs that say nothing
+    let hues: [u32; 6] = [0xff3fa4, 0x37d8ff, 0xffa52e, 0x6dff8a, 0xb56bff, 0xff5a4a]
+    for k in 0..4u64 { let n: u64 = if k % 2 == 0 { 4 } else { 3 }; let long: f32 = if k % 2 == 0 { 26.0 } else { 20.0 }; for i in 0..n { let x = ((i.to_f32() + 0.5) / n.to_f32() - 0.5) * long; let p = side(k, 26.0, 20.0, x, 0.0); let c = hues[(k * 2 + i) % 6]
+        m.add_at(sheet_quad(long / n.to_f32() - 1.1, 3.0), p.compose(at(0.0, 0.25, 0.06)), lamp(lit_color(k + i), 0.14)); m.add_at(crate(v(long / n.to_f32() - 0.9, 0.16, 1.3), 0.0, 0, bloodshot.Transform3D {}), p.compose(at(0.0, 3.5, 0.65)), Stuff { color: hue(c), rough: 0.6 })
+        glyph(mut m, p.compose(at(0.0, 5.9, 0.35)), (k * 3 + i) % 5, 0.95, c) } }
+    for q in [(-7.0f32, 3.0f32, 5.0f32, 3.0f32, 4.0f32), (5.0, -3.0, 3.0, 2.0, 3.0), (8.5, 4.5, 2.4, 1.6, 2.4)] { m.add(block(v(q.0 - q.2 * 0.5, 22.4, q.1 - q.4 * 0.5), v(q.0 + q.2 * 0.5, 22.4 + q.3, q.1 + q.4 * 0.5)), matt(0x3a3744)) }
+    m.add(turned([(1.5, 24.2), (1.6, 27.0), (0.2, 28.0), (0.0, 28.0)], 10, 30.0), matt(0x5a4a44)); for i in 0..4u64 { let a = TAU * (i.to_f32() + 0.5) / 4.0; m.add(bar(v(cos(a) * 1.2, 22.4, 7.0 * 0.0 + sin(a) * 1.2), v(cos(a) * 1.2, 24.3, sin(a) * 1.2), 0.1, 0.1, 4), matt(0x5a4a44)) }
+}
+/// A small neon drawing: a glass, a fruit, a star, bubbles, a zigzag.
+fn glyph(mut m: Model, p: bloodshot.Transform3D, kind: u64, k: f32, hex: u32) {
+    let s = Stuff { color: hue(hex), rough: 0.5, glow: 0.7 }; let r = 0.075 * k; let line = Vec.new<bloodshot.V3>()
+    match kind {
+        0 => { for q in [(-0.8f32, 0.9f32), (0.0, 0.0), (0.8, 0.9), (-0.8, 0.9)] { line.push(v(q.0 * k, q.1 * k, 0.0)) }; m.add_at(bar(v(0.0, 0.0, 0.0), v(0.0, -0.75 * k, 0.0), r, r, 4), p, s); m.add_at(bar(v(-0.45 * k, -0.75 * k, 0.0), v(0.45 * k, -0.75 * k, 0.0), r, r, 4), p, s) }
+        1 => { m.add_at(bloodshot.mesh_torus(0.72 * k, r, 16, 4), p.compose(bloodshot.Transform3D.align_y(v(0.0, 0.1 * k, 0.0), v(0.0, 0.0, 1.0))), s); for i in 0..3u64 { let a = PI * i.to_f32() / 3.0; line.clear(); let d = v(cos(a), sin(a), 0.0).mul(0.6 * k); m.add_at(bar(d.add(v(0.0, 0.1 * k, 0.0)), d.mul(-1.0).add(v(0.0, 0.1 * k, 0.0)), r * 0.7, r * 0.7, 4), p, s) } }
+        2 => { for q in star(0.95 * k, 0.42 * k) { line.push(v(q.0, q.1, 0.0)) }; let first = line[0]; line.push(first) }
+        3 => { for q in [(-0.5f32, -0.3f32, 0.42f32), (0.4, 0.0, 0.30), (0.0, 0.62, 0.22)] { m.add_at(bloodshot.mesh_torus(q.2 * k, r * 0.9, 12, 4), p.compose(bloodshot.Transform3D.align_y(v(q.0 * k, q.1 * k, 0.0), v(0.0, 0.0, 1.0))), s) } }
+        _ => { for i in 0..6u64 { line.push(v((i.to_f32() - 2.5) * 0.42 * k, (if i % 2 == 0 { -0.4 } else { 0.5 }) * k, 0.0)) } }
+    }
+    if line.len() > 1 { for i in 1..line.len() { m.add_at(bar(line[i - 1], line[i], r, r, 4), p, s) } }
+}
+fn neon_sign(mut m: Model) {
+    m.add(bar(v(0.0, -1.0, 0.0), v(0.0, 9.0, 0.0), 0.17, 0.13, 7), metal(0x6a7488, 0.4)); m.add(crate(v(4.2, 5.4, 0.42), 0.10, 1, at(0.0, 6.0, 0.0)), Stuff { color: hue(0x1b1a28), rough: 0.35 })
+    for z in [1.0f32, -1.0] { let p = if z > 0.0 { bloodshot.Transform3D { origin: v(0.0, 0.0, 0.30) } } else { bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0), origin: v(0.0, 0.0, -0.30) } }
+        glyph(mut m, p.compose(at(0.0, 6.6, 0.0)), 0, 1.55, 0xff3fa4); glyph(mut m, p.compose(at(0.95, 7.55, 0.0)), 1, 0.62, 0xffa52e); glyph(mut m, p.compose(at(0.0, 4.15, 0.0)), 4, 1.0, 0x37d8ff)
+        for q in [(-1.95f32, 3.5f32, -1.95f32, 8.5f32), (1.95, 3.5, 1.95, 8.5), (-1.95, 3.5, 1.95, 3.5), (-1.95, 8.5, 1.95, 8.5)] { m.add_at(bar(v(q.0, q.1, 0.0), v(q.2, q.3, 0.0), 0.06, 0.06, 4), p, lamp(0x8a5bff, 0.7)) } }
+}
+fn street_lamp(mut m: Model) {
+    let steel = metal(0x4a5468, 0.4)
+    m.add(turned([(0.24, -1.0), (0.24, 0.5), (0.12, 0.65), (0.09, 5.8)], 8, 30.0), steel); m.add(pipe([v(0.0, 5.7, 0.0), v(0.0, 7.2, -0.12), v(0.0, 7.85, -0.9), v(0.0, 7.95, -2.0)], 0.09, 0.06, 7, 4), steel)
+    m.add(crate(v(0.42, 0.13, 1.1), 0.05, 1, at(0.0, 7.93, -2.3)), steel); m.add(block(v(-0.16, 7.83, -2.75), v(0.16, 7.87, -1.85)), lamp(0xdfeaff, 1.0))
+}
+fn gantry(mut m: Model) {
+    let steel = metal(0x5a6478, 0.4)
+    for s in [-1.0f32, 1.0] { m.add(crate(v(0.55, 9.9, 0.7), 0.06, 1, at(s * 10.5, 3.95, 0.0)), steel); m.add(crate(v(1.1, 0.9, 1.3), 0.08, 1, at(s * 10.5, 0.1, 0.0)), Stuff { color: hue(0xf2b632), rough: 0.6 }) }
+    for z in [-0.4f32, 0.4] { for y in [8.35f32, 9.45] { m.add(bar(v(-10.6, y, z), v(10.6, y, z), 0.09, 0.09, 5), steel) } }
+    for i in 0..12u64 { let x = -10.4 + i.to_f32() * 1.73; m.add(bar(v(x, 8.35, -0.4), v(x + 0.87, 9.45, -0.4), 0.05, 0.05, 3), steel); m.add(bar(v(x + 0.87, 9.45, 0.4), v(x + 1.73, 8.35, 0.4), 0.05, 0.05, 3), steel) }
+    for i in 0..3u64 { let x = (i.to_f32() - 1.0) * 6.2; m.add(crate(v(4.4, 2.1, 0.26), 0.06, 1, at(x, 8.95, 0.62)), Stuff { color: hue(0x14142a), rough: 0.3 }); m.add(crate(v(4.4, 2.1, 0.26), 0.06, 1, at(x, 8.95, -0.62)), Stuff { color: hue(0x14142a), rough: 0.3 })
+        for back in 0..2u64 { let p = if back == 0 { bloodshot.Transform3D { origin: v(x, 8.95, 0.77) } } else { bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0), origin: v(x, 8.95, -0.77) } }
+            for j in 0..3u64 { let o = (j.to_f32() - 1.0) * 1.15; let s = lamp(if i == 1 { 0xffc22e } else { 0x37ff9a }, 0.75); for h in [-1.0f32, 1.0] { m.add_at(bar(v(o + h * 0.42, -0.42, 0.0), v(o, 0.30, 0.0), 0.085, 0.085, 4), p, s) } } } }
+}
+fn van(mut m: Model) {
+    let paint_ = Stuff { color: hue(0xf2efe8), rough: 0.25, tint: 1.0 }
+    // the outline from the side, cut out as wide as the van
+    m.add_at(plate([(-2.46, 0.42), (2.46, 0.42), (2.46, 2.20), (2.30, 2.38), (-0.80, 2.38), (-1.00, 2.30), (-1.72, 1.36), (-2.38, 1.16), (-2.46, 0.95)], 2.04, 0.10), bloodshot.Transform3D { x: v(0.0, 0.0, 1.0), y: v(0.0, 1.0, 0.0), z: v(-1.0, 0.0, 0.0) }, paint_)
+    let glass = Stuff { color: hue(0x1a2230), rough: 0.08 }
+    m.add(crate(v(1.72, 0.95, 0.05), 0.02, 1, at(0.0, 1.83, -1.37).rotated_about(v(1.0, 0.0, 0.0), 0.655)), glass); m.pair(block(v(0.98, 1.42, -1.05), v(1.032, 2.08, -0.25)), glass)
+    for x in [-0.92f32, 0.92] { for z in [-1.62f32, 1.55] { m.add_at(turned([(0.0, -0.14), (0.40, -0.14), (0.42, 0.0), (0.40, 0.14), (0.22, 0.15), (0.0, 0.13)], 12, 30.0), lying_x(v(x, 0.40, z)), Stuff { color: hue(0x17171c), rough: 0.7 }) } }
+    m.pair(orb(v(0.70, 0.92, -2.46), v(0.17, 0.13, 0.08), 8, 5), lamp(0xfff0cc, 0.6)); m.pair(block(v(0.80, 0.85, 2.46), v(0.97, 1.30, 2.53)), lamp(0xff2a1a, 0.4)); m.add(block(v(-1.0, 0.36, -2.52), v(1.0, 0.60, -2.35)), matt(0x2a2c33)); m.add(block(v(-1.0, 0.36, 2.40), v(1.0, 0.60, 2.56)), matt(0x2a2c33))
+    for s in [-1.0f32, 1.0] { let p = bloodshot.Transform3D { x: v(0.0, 0.0, -s), z: v(s, 0.0, 0.0), origin: v(s * 1.025, 1.35, 0.75) }; m.add_at(tile(round_line(0.55, 14).view_of(), 0.012, 0.01), p, satin(0xf07a18)); for i in 0..6u64 { wedge(mut m, p.compose(at(0.0, 0.0, 0.010)), 0.50, TAU * i.to_f32() / 6.0, PI / 6.0 * 0.8, 0xffd9a8) } }
+}

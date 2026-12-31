@@ -1,0 +1,122 @@
+/// What the camera and each shadow map see. Pure arithmetic.
+namespace engine
+
+/// Six planes that look inwards: left, right, bottom, top, near, far.
+@derive(Copy)
+pub struct Planes { pub p: [math.Vec4; 6] }
+
+pub fn Planes.of(m: math.Mat4) -> Planes {
+    let x = math.Vec4.new(m.x_axis.x, m.y_axis.x, m.z_axis.x, m.w_axis.x)
+    let y = math.Vec4.new(m.x_axis.y, m.y_axis.y, m.z_axis.y, m.w_axis.y)
+    let z = math.Vec4.new(m.x_axis.z, m.y_axis.z, m.z_axis.z, m.w_axis.z)
+    let w = math.Vec4.new(m.x_axis.w, m.y_axis.w, m.z_axis.w, m.w_axis.w)
+    Planes { p: [even(w.add(x)), even(w.sub(x)), even(w.add(y)), even(w.sub(y)), even(w.add(z)), even(w.sub(z))] }
+}
+
+/// Scales a plane so that its first three numbers have length 1, and the result is in metres.
+priv fn even(p: math.Vec4) -> math.Vec4 {
+    let l = p.truncate().length()
+    if l > 0.0 { p.scale(1.0 / l) } else { p }
+}
+
+/// Whether any of a ball can be inside.
+@inline
+pub fn Planes.ball(v: Planes, c: math.Vec3, r: f32) -> bool {
+    for i in 0..6 {
+        let q = v.p[i]
+        if q.x * c.x + q.y * c.y + q.z * c.z + q.w < -r { return false }
+    }
+    true
+}
+
+/// Whether any of a box can be inside.
+pub fn Planes.crate(v: Planes, lo: math.Vec3, hi: math.Vec3) -> bool {
+    for i in 0..6 {
+        let q = v.p[i]
+        let x = if q.x > 0.0 { hi.x } else { lo.x }
+        let y = if q.y > 0.0 { hi.y } else { lo.y }
+        let z = if q.z > 0.0 { hi.z } else { lo.z }
+        if q.x * x + q.y * y + q.z * z + q.w < 0.0 { return false }
+    }
+    true
+}
+
+pub const NEAR: f32 = 0.25
+pub const FAR: f32 = 5000.0
+
+@derive(Copy)
+pub struct Eye {
+    pub at: math.Vec3
+    pub ahead: math.Vec3
+    pub view_proj: math.Mat4
+    /// Clip space to directions.
+    pub back: math.Mat4
+    pub planes: Planes
+    /// Half of the view's width and height at one metre.
+    pub wide: f32
+    pub high: f32
+}
+
+/// A tall screen gets a taller view, so that at least about 58 degrees of road stay visible from side to side.
+pub fn Eye.of(c: Camera, shape: f32) -> Eye {
+    let high = std.f32.tan(std.f32.clamp(c.fov, 0.1, 2.6) * 0.5)
+    let wide = high * shape
+    let least = std.f32.min(0.42, high * 1.2)
+    if wide < least {
+        wide = least
+        high = least / shape
+    }
+    let ahead = c.look.sub(c.at).try_normalize() ?? math.Vec3.NEG_Z
+    let proj = math.Mat4.perspective_rh_no(2.0 * std.f32.atan2(high, 1.0), shape, NEAR, FAR)
+    let up = if ahead.cross(c.up).length_sq() < 1.0e-6 { math.Vec3.X } else { c.up }
+    let turn = math.Mat4.look_to_rh(math.Vec3.ZERO, ahead, up)
+    let view = math.Mat4.look_to_rh(c.at, ahead, up)
+    let view_proj = proj.mul(view)
+    Eye {
+        at: c.at
+        ahead
+        view_proj
+        back: proj.mul(turn).try_inverse() ?? math.Mat4.IDENTITY
+        planes: Planes.of(view_proj)
+        wide
+        high
+    }
+}
+
+/// One shadow map: a box around a slice of the view, looking along the sun.
+@derive(Copy)
+pub struct Cascade {
+    pub proj: math.Mat4
+    pub planes: Planes
+    /// Metres per texel.
+    pub texel: f32
+}
+
+/// Covers the view between `from` and `to` metres. The box is as big whichever way the camera turns and moves in whole texels,
+/// so that edges of shadows don't crawl.
+pub fn Cascade.of(e: Eye, sun: math.Vec3, from: f32, to: f32, size: u32) -> Cascade {
+    let k2 = e.wide * e.wide + e.high * e.high
+    let mid = std.f32.min(0.5 * (from + to) * (1.0 + k2), to)
+    let side = std.f32.max((to - mid) * (to - mid) + to * to * k2, (mid - from) * (mid - from) + from * from * k2)
+    let r = std.f32.ceil(side.sqrt() * 4.0) * 0.25
+    let texel = 2.0 * r / size.to_f32()
+    let right = sun.cross(if sun.y.abs() > 0.98 { math.Vec3.X } else { math.Vec3.Y }).normalize_or_zero()
+    let up = right.cross(sun)
+    let c = e.at.add(e.ahead.scale(mid))
+    let x = std.f32.floor(c.dot(right) / texel) * texel
+    let y = std.f32.floor(c.dot(up) / texel) * texel
+    let near = c.dot(sun) + r + SUN_ROOM
+    let deep = 2.0 * r + SUN_ROOM + 40.0
+    let s = 1.0 / r
+    let d = -2.0 / deep
+    let proj = math.Mat4 {
+        x_axis: math.Vec4.new(right.x * s, up.x * s, sun.x * d, 0.0)
+        y_axis: math.Vec4.new(right.y * s, up.y * s, sun.y * d, 0.0)
+        z_axis: math.Vec4.new(right.z * s, up.z * s, sun.z * d, 0.0)
+        w_axis: math.Vec4.new(-x * s, -y * s, -1.0 - near * d, 1.0)
+    }
+    Cascade { proj, planes: Planes.of(proj), texel }
+}
+
+/// How far towards the sun something may stand and still throw a shadow into the view.
+priv const SUN_ROOM: f32 = 160.0

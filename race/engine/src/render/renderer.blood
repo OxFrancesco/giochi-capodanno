@@ -1,0 +1,710 @@
+/// The renderer as the client sees it.
+///
+/// Once: `Renderer.new`, then `land`, `road`, `strip`, `ramp`, `place` for a course, and `load` for each pack that arrives (before or after).
+/// Each frame: `frame.clear()`, `r.kart`, `r.model`, `frame.add`, `sparks.fill(mut frame)`, quads, then `r.draw(mut frame)`.
+namespace engine
+
+@derive(Copy, Eq)
+pub enum Quality { Low, Medium, High }
+
+/// A piece of road, the same fields as `rules.Spot`.
+@derive(Copy)
+pub struct RoadSpot {
+    pub at: math.Vec3
+    pub ahead: math.Vec3
+    pub right: math.Vec3
+    pub up: math.Vec3
+    pub half: f32
+    pub look: RoadLook = .Asphalt
+    /// Stands on pillars. The land under it is left alone.
+    pub bridge: bool = false
+    /// A barrier along this side, where karts can't go.
+    pub wall_left: bool = false
+    pub wall_right: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum RoadLook { Asphalt, Dirt, Sand, Snow, Ice, Gap }
+
+/// Linear colours of the ground when there is no baked picture of it.
+@derive(Copy)
+pub struct Palette {
+    pub low: math.Vec3 = math.Vec3 { x: 0.115, y: 0.32, z: 0.035 }
+    pub high: math.Vec3 = math.Vec3 { x: 0.27, y: 0.40, z: 0.065 }
+    pub steep: math.Vec3 = math.Vec3 { x: 0.27, y: 0.21, z: 0.16 }
+    pub shore: math.Vec3 = math.Vec3 { x: 0.72, y: 0.56, z: 0.34 }
+    pub top: math.Vec3 = math.Vec3 { x: 0.85, y: 0.88, z: 0.92 }
+    /// Metres above the sea where `shore` ends and where `top` begins.
+    pub shore_to: f32 = 2.5
+    pub top_from: f32 = 1.0e6
+    pub water: math.Vec3 = math.Vec3 { x: 0.01, y: 0.16, z: 0.20 }
+}
+
+pub struct LandPlan {
+    /// Side of the square, centred on the origin.
+    pub size: f32
+    pub sea: f32
+    /// No water: a fall.
+    pub void: bool = false
+    pub palette: Palette = Palette {}
+    pub seed: u32 = 1
+}
+
+/// How one kart stands and moves, for `Renderer.kart`.
+@derive(Copy)
+pub struct KartPose {
+    /// The point on the ground under its middle.
+    pub at: math.Vec3
+    pub yaw: f32
+    pub up: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    /// 0 to 7 each.
+    pub kart: u8 = 0
+    pub driver: u8 = 0
+    pub color: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+    /// Radians: front wheels to the left, body leaning to the right, nose up, how far the wheels have rolled.
+    pub steer: f32 = 0.0
+    pub lean: f32 = 0.0
+    pub pitch: f32 = 0.0
+    pub roll: f32 = 0.0
+    /// 1 is the usual size. Squash with less.
+    pub tall: f32 = 1.0
+    pub glow: f32 = 0.0
+    /// 0 there, 1 gone.
+    pub fade: f32 = 0.0
+    /// The driver: turned to the left in radians, and 0 to 1 for how much they celebrate.
+    pub look: f32 = 0.0
+    pub cheer: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Stats {
+    pub draws: u32 = 0
+    pub triangles: u32 = 0
+    /// Averages over about half a second.
+    pub frame_ms: f32 = 0.0
+    pub cpu_ms: f32 = 0.0
+    /// The part of the screen's pixels that the world is drawn at, along each side.
+    pub scale: f32 = 1.0
+}
+
+
+/// A mesh on the graphics card. `next` is drawn instead of it past `from` metres.
+@derive(Copy)
+pub struct MeshState { array: u32, verts: u32, index: u32, count: u32, centre: math.Vec3, radius: f32, next: u32 = 0, from: f32 = 1.0e9, course: bool = false }
+
+@derive(Copy)
+pub struct TextureState { gl: u32, course: bool }
+
+/// A model and the meshes it is made of. `made` when it came from a pack.
+pub struct Model { id: u32, parts: Vec<PackPart>, made: bool, course: bool }
+
+/// Many copies of one mesh that never move, `first` to `first + count` of `still` and `balls`.
+@derive(Copy)
+pub struct Group { mesh: u32, material: u32, first: u32, count: u32 }
+
+@derive(Copy)
+priv struct Placed { model: u32, one: Instance }
+
+/// Picture of the land and of the sky from the course's pack.
+@derive(Copy)
+pub struct Baked { sky: u32 = 0, sky_fine: u32 = 0, land: u32 = 0, mask: u32 = 0, land_scale: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }, sky_scale: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 0.0 } }
+
+pub struct Renderer {
+    pub stats: Stats
+    w: u32
+    h: u32
+    level: Quality
+    shaders: Shaders
+    /// Shaders for another quality, while they compile. The old ones draw until then.
+    coming: Vec<Shaders>
+    lamps: u32
+    black: u32
+    hdr: u32
+    meshes: Vec<MeshState>
+    textures: Vec<TextureState>
+    materials: Vec<Material>
+    models: Vec<Model>
+    fonts: Vec<Font>
+    placed: Vec<Placed>
+    stale: bool
+    groups: Vec<Group>
+    still: Vec<Instance>
+    balls: Vec<math.Vec4>
+    ground: Ground
+    palette: Palette
+    sea: f32
+    void: bool
+    roads: Vec<RoadSpot>
+    road_ends: Vec<u64>
+    baked: Baked
+    light: Light
+    sky_done: bool
+    sky: u32
+    env: u32
+    irr: u32
+    noise: u32
+    waves: u32
+    shadows: u32
+    shadow_size: u32
+    shadow_targets: [u32; 3]
+    shadow_frame: u32
+    cascades: [Cascade; 3]
+    shot: Vec<f32>
+    shot_buffer: u32
+    scratch: u32
+    row_buffer: u32
+    float_buffer: u32
+    patch_array: u32
+    patch_index: u32
+    empty_array: u32
+    particle_array: u32
+    quad_array: u32
+    seen: Seen
+    patches: Vec<f32>
+    screen: Screen
+    pace: Pace
+    road_material: MaterialId
+    side_material: MaterialId
+    boost_material: MaterialId
+    contact_material: MaterialId
+    contact_mesh: MeshId
+}
+
+pub const NO_MESH: MeshId = MeshId { n: 0 }
+
+pub fn Renderer.new(w: u32, h: u32, quality: Quality) -> Renderer needs { Host } {
+    let float = Host.gl_extension("EXT_color_buffer_float")
+    let half = Host.gl_extension("EXT_color_buffer_half_float")
+    let _ = Host.gl_extension("OES_texture_float_linear")
+    let _ = Host.gl_extension("EXT_texture_filter_anisotropic")
+    let hdr = if float || half { GL_RGBA16F } else { GL_RGBA8 }
+    let light = Light { sun_dir: math.Vec3.Y, sun: math.Vec3.ONE, ambient: math.Vec3.ONE, fog: math.Vec3.ONE, fog_far: 1000.0 }
+    let nothing = Cascade { proj: math.Mat4.IDENTITY, planes: Planes.of(math.Mat4.IDENTITY), texel: 1.0 }
+    let r = Renderer {
+        stats: Stats {}
+        w: std.num.max(w, 1), h: std.num.max(h, 1), level: quality
+        shaders: Shaders.new(quality), coming: [], lamps: 0, black: 0, hdr
+        meshes: [], textures: [], materials: [], models: [], fonts: []
+        placed: [], stale: false, groups: [], still: [], balls: []
+        ground: Ground { on: false, cells: 512, size: 1000.0, bounds: [], height: 0, facts: 0, mask: 0, tall: [] }
+        palette: Palette {}, sea: -1000.0, void: true
+        roads: [], road_ends: []
+        baked: Baked {}, light, sky_done: false
+        sky: 0, env: 0, irr: 0, noise: 0, waves: 0
+        shadows: 0, shadow_size: 0, shadow_targets: [0, 0, 0], shadow_frame: 0, cascades: [nothing, nothing, nothing]
+        shot: Vec.filled<f32>(SHOT_FLOATS, 0.0)
+        shot_buffer: Host.gl_buffer(), scratch: Host.gl_framebuffer()
+        row_buffer: Host.gl_buffer(), float_buffer: Host.gl_buffer()
+        patch_array: 0, patch_index: 0, empty_array: Host.gl_vertex_array(), particle_array: 0, quad_array: 0
+        seen: Seen { rows: [], batches: [], far: [], picked: [] }
+        patches: []
+        screen: Screen {}
+        pace: Pace {}
+        road_material: MaterialId {}, side_material: MaterialId {}, boost_material: MaterialId {}, contact_material: MaterialId {}
+        contact_mesh: MeshId {}
+    }
+    Host.gl_bind_buffer(GL_UNIFORMS, r.shot_buffer)
+    Host.gl_put_floats(GL_UNIFORMS, r.shot, GL_DYNAMIC)
+    Host.gl_bind_slot(GL_UNIFORMS, 0, r.shot_buffer)
+    // number 0 of each kind: white, and the plain material
+    let _ = r.texture(TextureData { width: 1, height: 1, pixels: .Linear, data: [255, 255, 255, 255] })
+    r.meshes.push(MeshState { array: 0, verts: 0, index: 0, count: 0, centre: math.Vec3.ZERO, radius: 0.0 })
+    r.materials.push(Material {})
+    r.black = r.textures[r.texture(TextureData { width: 1, height: 1, pixels: .Linear, data: [0, 0, 0, 255] }).n.to_u64()].gl
+    r.noise = r.textures[r.texture(noise_tile()).n.to_u64()].gl
+    r.waves = r.textures[r.texture(wave_tile()).n.to_u64()].gl
+    r.make_arrays()
+    r.make_shadows()
+    r.make_cubes()
+    r.road_material = r.material(Material { look: .Road, flags: FLAG_NO_SHADOW })
+    r.side_material = r.material(Material { roughness: 0.8 })
+    r.boost_material = r.material(Material { look: .Boost, flags: FLAG_NO_SHADOW })
+    r.contact_material = r.material(Material { look: .Contact, color: math.Vec4.new(0.0, 0.0, 0.0, 0.72), flags: FLAG_BLEND | FLAG_NO_SHADOW })
+    let flat = MeshData.new()
+    flat.quad(math.Vec3.new(-1.0, 0.0, 1.35), math.Vec3.new(1.0, 0.0, 1.35), math.Vec3.new(1.0, 0.0, -1.35), math.Vec3.new(-1.0, 0.0, -1.35), Paint { color: 0xffff_ffff, mat: 0 })
+    r.contact_mesh = r.mesh(flat)
+    add_stand_ins(mut r)
+    r.screen.fit(r.w, r.h, r.hdr, quality)
+    r
+}
+
+/// In real pixels.
+pub fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { Host } {
+    if w == r.w && h == r.h || w == 0 || h == 0 { return }
+    r.w = w
+    r.h = h
+    r.screen.fit(w, h, r.hdr, r.level)
+}
+
+/// Compiles other shaders and changes over when they are ready, some frames later.
+pub fn Renderer.quality(mut r: Renderer, quality: Quality) needs { Host } {
+    for old in r.coming { old.drop() }
+    r.coming.clear()
+    if quality != r.level { r.coming.push(Shaders.new(quality)) }
+}
+
+/// Takes the new shaders into use once the browser has finished with them.
+pub fn Renderer.change_over(mut r: Renderer) needs { Host } {
+    if r.coming.len() == 0 || !r.coming[0].done() { return }
+    r.shaders.drop()
+    let ready = std.mem.take(mut r.coming)
+    r.shaders = ready.swap_remove(0) ?? Shaders.new(r.level)
+    r.level = r.shaders.quality
+    r.make_shadows()
+    r.pace.restart()
+    r.screen.fit(r.w, r.h, r.hdr, r.level)
+}
+
+/// False while the browser still compiles the shaders. `draw` shows only the interface's background colour until then.
+pub fn Renderer.ready(r: Renderer) -> bool needs { Host } { r.shaders.done() }
+
+// ---- what it keeps ----
+
+/// `data` has to lie inside its own numbers: every index below the count of corners.
+pub fn Renderer.mesh(mut r: Renderer, data: MeshData) -> MeshId needs { Host } {
+    let n = r.meshes.len().to_u32()
+    if data.verts.len() == 0 || data.index.len() == 0 {
+        r.meshes.push(MeshState { array: 0, verts: 0, index: 0, count: 0, centre: math.Vec3.ZERO, radius: 0.0 })
+        return MeshId { n }
+    }
+    let lo = data.verts[0].pos
+    let hi = lo
+    for v in data.verts {
+        lo = lo.min(v.pos)
+        hi = hi.max(v.pos)
+    }
+    let centre = lo.add(hi).scale(0.5)
+    let far: f32 = 0.0
+    for v in data.verts { far = std.f32.max(far, v.pos.distance_sq(centre)) }
+    let array = Host.gl_vertex_array()
+    let verts = Host.gl_buffer()
+    let index = Host.gl_buffer()
+    Host.gl_bind_vertex_array(array)
+    Host.gl_bind_buffer(GL_ARRAY, verts)
+    Host.gl_put_vertices(GL_ARRAY, data.verts, GL_STATIC)
+    Host.gl_bind_buffer(GL_INDEX, index)
+    Host.gl_put_index(GL_INDEX, data.index, GL_STATIC)
+    Host.gl_attrib(0, 3, GL_FLOAT, false, 40, 0, 0)
+    Host.gl_attrib(1, 3, GL_FLOAT, false, 40, 12, 0)
+    Host.gl_attrib(2, 2, GL_FLOAT, false, 40, 24, 0)
+    Host.gl_attrib(3, 4, GL_BYTE_U, true, 40, 32, 0)
+    Host.gl_attrib(4, 4, GL_BYTE_U, true, 40, 36, 0)
+    Host.gl_bind_buffer(GL_ARRAY, r.row_buffer)
+    for i in 0..5u32 { Host.gl_attrib(5 + i, 4, GL_FLOAT, false, 80, i * 16, 1) }
+    Host.gl_bind_vertex_array(0)
+    r.meshes.push(MeshState { array, verts, index, count: data.index.len().to_u32(), centre, radius: far.sqrt() })
+    MeshId { n }
+}
+
+/// Draws `far` instead of `near` past this many metres. Give `far` its own `farther` for a third level. `NO_MESH` draws nothing.
+pub fn Renderer.farther(mut r: Renderer, near: MeshId, far: MeshId, metres: f32) {
+    r.meshes[near.n.to_u64()].next = far.n
+    r.meshes[near.n.to_u64()].from = metres
+}
+
+pub fn Renderer.texture(mut r: Renderer, data: TextureData) -> TextureId needs { Host } {
+    let gl = Host.gl_texture()
+    Host.gl_bind_texture(0, GL_2D, gl)
+    let wrap = if data.repeat { GL_REPEAT } else { GL_CLAMP }
+    Host.gl_tex_set(GL_2D, GL_WRAP_S, wrap)
+    Host.gl_tex_set(GL_2D, GL_WRAP_T, wrap)
+    Host.gl_tex_set(GL_2D, GL_MAG, GL_LINEAR)
+    match data.pixels {
+        .File | .LinearFile => {
+            Host.gl_tex_set(GL_2D, GL_MIN, GL_TRILINEAR)
+            Host.gl_tex_file(gl, data.pixels == .File, data.data)
+        }
+        .Shared9e5 => {
+            Host.gl_tex_set(GL_2D, GL_MIN, GL_LINEAR)
+            Host.gl_tex_storage(GL_2D, 1, GL_RGB9E5, data.width, data.height)
+            Host.gl_tex_sub(GL_2D, 0, data.width, data.height, GL_RGB, GL_9995, data.data.view_of()[0..data.width.to_u64() * data.height.to_u64() * 4])
+        }
+        _ => {
+            let all = levels_of(data.width, data.height)
+            Host.gl_tex_set(GL_2D, GL_MIN, if all > 1 { GL_TRILINEAR } else { GL_LINEAR })
+            Host.gl_tex_storage(GL_2D, all, if data.pixels == .Srgb { GL_SRGB8 } else { GL_RGBA8 }, data.width, data.height)
+            let from: u64 = 0
+            let given = std.num.min(std.num.max(data.mips, 1), all)
+            for k in 0..given {
+                let w = std.num.max(data.width >> k, 1)
+                let h = std.num.max(data.height >> k, 1)
+                let size = w.to_u64() * h.to_u64() * 4
+                Host.gl_tex_sub(GL_2D, k, w, h, GL_RGBA, GL_BYTE_U, data.data.view_of()[from..from + size])
+                from += size
+            }
+            if given < all { Host.gl_mipmap(GL_2D) }
+            if r.level != .Low { Host.gl_tex_set(GL_2D, GL_ANISO, if r.level == .High { 8 } else { 4 }) }
+        }
+    }
+    r.textures.push(TextureState { gl, course: false })
+    TextureId { n: r.textures.len().to_u32() - 1 }
+}
+
+priv fn levels_of(w: u32, h: u32) -> u32 {
+    let n: u32 = 1
+    let side = std.num.max(w, h)
+    while side > 1 {
+        side /= 2
+        n += 1
+    }
+    n
+}
+
+pub fn Renderer.material(mut r: Renderer, m: Material) -> MaterialId {
+    r.materials.push(m)
+    MaterialId { n: r.materials.len().to_u32() - 1 }
+}
+
+/// The font of the common pack, once it arrived.
+pub fn Renderer.font(r: Renderer) -> Option<view Font> { r.fonts.get_view(0) }
+/// Every font of the common pack, in the order of the file.
+pub fn Renderer.font_at(r: Renderer, i: u64) -> Option<view Font> { r.fonts.get_view(i) }
+
+priv const NONE: u32 = 0xffff_ffff
+
+/// Past this many metres the low versions of karts and of scenery take over.
+priv const KART_FAR: f32 = 26.0
+priv const SCENERY_FAR: f32 = 85.0
+
+/// Reads a pack: its models replace the stand-ins with the same numbers, a course's sky and picture of the land are used from now on.
+pub fn Renderer.load(mut r: Renderer, pack: [u8]) needs { Host } fails { BadPack } {
+    let all = pack_entries(pack)?
+    // a course's pack has reserved textures, the common one has the karts
+    let course = true
+    for e in all { if e.kind == PACK_MODEL && e.id <= 31 || e.kind == PACK_FONT { course = false } }
+    let textures: Map<u32, u32> = Map.new()
+    let meshes: Map<u32, u32> = Map.new()
+    let materials: Map<u32, u32> = Map.new()
+    for e in all {
+        if e.kind == PACK_MATERIAL && course && (e.id == 2 || e.id == 4) {
+            let m = pack_material(pack, e)?
+            if e.id == 2 { r.baked.land_scale = m.color } else { r.baked.sky_scale = math.Vec4.new(m.color.x, m.color.y, m.color.z, 1.0) }
+        }
+    }
+    // normals and roughness are numbers, not colours. The font's distance field is stored as a colour would be, so it stays one
+    let numbers: Set<u32> = Set.new()
+    for e in all {
+        if e.kind == PACK_MATERIAL {
+            let m = pack_material(pack, e)?
+            let _ = numbers.insert(m.normal)
+            let _ = numbers.insert(m.orm)
+        }
+    }
+    for e in all {
+        if e.kind != PACK_TEXTURE { continue }
+        let p = pack_image(pack, e)?
+        let own = course && e.id <= 4
+        let pixels: Pixels = match p.format { 0 => .Srgb, 1 => .Linear, 2 => .Shared9e5, _ => if numbers.contains(e.id) { .LinearFile } else { .File } }
+        let id = r.texture(TextureData {
+            width: p.width, height: p.height, pixels, mips: p.mips, repeat: !own
+            data: pack[p.from.to_u64()..p.from.to_u64() + p.size.to_u64()].to_vec()
+        })
+        r.textures[id.n.to_u64()].course = course
+        textures.insert(e.id, id.n)
+        if own {
+            if e.id == 1 {
+                r.baked.sky = id.n
+                r.sky_done = false
+            } else if e.id == 2 { r.baked.land = id.n } else if e.id == 3 { r.baked.mask = id.n } else { r.baked.sky_fine = id.n }
+        }
+    }
+    for e in all {
+        if e.kind == PACK_MESH {
+            let id = r.mesh(pack_mesh(pack, e)?)
+            r.meshes[id.n.to_u64()].course = course
+            meshes.insert(e.id, id.n)
+        } else if e.kind == PACK_MATERIAL {
+            let p = pack_material(pack, e)?
+            let looks: [Look; 8] = [.Solid, .Road, .Boost, .ItemBox, .Glass, .Leaves, .Shield, .Contact]
+            let look = looks[((p.flags >> 8) & 7).to_u64()]
+            let id = r.material(Material {
+                base: TextureId { n: textures.lookup(p.base) ?? 0 }, normal: TextureId { n: textures.lookup(p.normal) ?? 0 }, orm: TextureId { n: textures.lookup(p.orm) ?? 0 }
+                color: p.color, roughness: p.roughness, metal: p.metal, emission: p.emission, flags: p.flags & 0xff, look
+            })
+            materials.insert(e.id, id.n)
+        }
+    }
+    for e in all {
+        if e.kind != PACK_MODEL { continue }
+        let parts = pack_model(pack, e)?
+        for i in 0..parts.len() { parts[i] = PackPart { mesh: meshes.lookup(parts[i].mesh) ?? 0, material: materials.lookup(parts[i].material) ?? 0 } }
+        r.put_model(e.id, move parts, true, course)
+    }
+    // low versions
+    for i in 0..r.models.len() {
+        if !r.models[i].made || r.models[i].id < 1000 { continue }
+        let near = r.find_model(r.models[i].id - 1000)
+        if near == NONE || !r.models[near.to_u64()].made { continue }
+        let far = if r.models[i].id < 1100 { KART_FAR } else { SCENERY_FAR }
+        let n = std.num.min(r.models[i].parts.len(), r.models[near.to_u64()].parts.len())
+        for k in 0..n {
+            let a = r.models[near.to_u64()].parts[k].mesh
+            let b = r.models[i].parts[k].mesh
+            r.farther(MeshId { n: a }, MeshId { n: b }, far)
+        }
+    }
+    if !course { r.fonts.clear() }
+    for e in all {
+        if e.kind != PACK_FONT { continue }
+        let f = pack_font(pack, e)?
+        r.fonts.push(Font { texture: TextureId { n: textures.lookup(f.texture) ?? 0 }, line: f.line, glyphs: f.glyphs.clone() })
+    }
+    r.stale = true
+}
+
+/// Where in `models` this number is, or `NONE`.
+pub fn Renderer.find_model(r: Renderer, id: u32) -> u32 {
+    for i in 0..r.models.len() { if r.models[i].id == id { return i.to_u32() } }
+    NONE
+}
+
+pub fn Renderer.put_model(mut r: Renderer, id: u32, move parts: Vec<PackPart>, made: bool, course: bool) {
+    let at = r.find_model(id)
+    let m = Model { id, parts: move parts, made, course }
+    if at == NONE { r.models.push(move m) } else { r.models[at.to_u64()] = move m }
+}
+
+/// Whether a pack gave this model, or a stand-in will be drawn.
+pub fn Renderer.has_model(r: Renderer, id: u32) -> bool {
+    let at = r.find_model(id)
+    at != NONE && r.models[at.to_u64()].made
+}
+
+// ---- a course ----
+
+/// Forgets the course: land, roads, strips, everything placed, sky and picture. Meshes, materials and the common pack stay.
+pub fn Renderer.clear_course(mut r: Renderer) needs { Host } {
+    for i in 0..r.meshes.len() {
+        let m = r.meshes[i]
+        if !m.course || m.count == 0 { continue }
+        Host.gl_delete(4, m.array)
+        Host.gl_delete(0, m.verts)
+        Host.gl_delete(0, m.index)
+        r.meshes[i].count = 0
+        r.meshes[i].array = 0
+    }
+    for i in 0..r.textures.len() {
+        if !r.textures[i].course || r.textures[i].gl == 0 { continue }
+        Host.gl_delete(1, r.textures[i].gl)
+        r.textures[i].gl = 0
+    }
+    if r.lamps != 0 {
+        Host.gl_delete(1, r.lamps)
+        r.lamps = 0
+    }
+    r.models.retain { m => !m.course }
+    add_scenery_stand_ins(mut r)
+    r.placed.clear()
+    r.stale = true
+    r.roads.clear()
+    r.road_ends.clear()
+    r.baked = Baked {}
+    r.sky_done = false
+    if r.ground.on {
+        Host.gl_delete(1, r.ground.height)
+        Host.gl_delete(1, r.ground.facts)
+        Host.gl_delete(1, r.ground.mask)
+        r.ground.on = false
+    }
+}
+
+/// The ground, from any height function. The next `draw` adds its shade, once it knows where the sun is. Asks for it about a million times, so call it behind a loading screen.
+/// Call `road` first: the ground is then kept under the roads.
+pub fn Renderer.land(mut r: Renderer, plan: LandPlan, height: (f32, f32) -> f32 from { height }) needs { Host } {
+    let cells: u32 = if r.level == .Low || plan.size < 700.0 { 512 } else { 1024 }
+    let made = make_land(plan.size, cells, r.roads, r.road_ends, height)
+    if r.ground.on {
+        Host.gl_delete(1, r.ground.height)
+        Host.gl_delete(1, r.ground.facts)
+        Host.gl_delete(1, r.ground.mask)
+    }
+    let tall = Host.gl_texture()
+    Host.gl_bind_texture(T_HEIGHT, GL_2D, tall)
+    Host.gl_tex_set(GL_2D, GL_MIN, GL_NEAREST)
+    Host.gl_tex_set(GL_2D, GL_MAG, GL_NEAREST)
+    Host.gl_tex_set(GL_2D, GL_WRAP_S, GL_CLAMP)
+    Host.gl_tex_set(GL_2D, GL_WRAP_T, GL_CLAMP)
+    Host.gl_tex_storage(GL_2D, 1, GL_R32F, cells + 1, cells + 1)
+    Host.gl_tex_sub_floats(GL_2D, 0, cells + 1, cells + 1, GL_RED, made.tall)
+    let mask = soft_texture(cells, made.mask)
+    r.ground = Ground { on: true, cells, size: plan.size, bounds: made.bounds.clone(), height: tall, facts: 0, mask, tall: made.raw.clone() }
+    r.palette = plan.palette
+    r.sea = plan.sea
+    r.void = plan.void
+}
+
+priv fn soft_texture(side: u32, data: [u8]) -> u32 needs { Host } {
+    let t = Host.gl_texture()
+    Host.gl_bind_texture(0, GL_2D, t)
+    Host.gl_tex_set(GL_2D, GL_MIN, GL_TRILINEAR)
+    Host.gl_tex_set(GL_2D, GL_MAG, GL_LINEAR)
+    Host.gl_tex_set(GL_2D, GL_WRAP_S, GL_CLAMP)
+    Host.gl_tex_set(GL_2D, GL_WRAP_T, GL_CLAMP)
+    Host.gl_tex_storage(GL_2D, levels_of(side, side), GL_RGBA8, side, side)
+    Host.gl_tex_sub(GL_2D, 0, side, side, GL_RGBA, GL_BYTE_U, data)
+    Host.gl_mipmap(GL_2D)
+    t
+}
+
+/// A road with kerbs, lines, barriers and pillars. `closed` joins the end to the start and paints the start line at spot 0.
+pub fn Renderer.road(mut r: Renderer, spots: [RoadSpot], closed: bool) needs { Host } {
+    for s in spots { r.roads.push(s) }
+    r.road_ends.push(r.roads.len())
+    for p in road_pieces(spots, closed) {
+        r.course_mesh(p.top, r.road_material)
+        r.course_mesh(p.sides, r.side_material)
+    }
+}
+
+/// A mesh in world space that belongs to the course and is always there.
+pub fn Renderer.course_mesh(mut r: Renderer, data: MeshData, material: MaterialId) needs { Host } {
+    if data.index.len() == 0 { return }
+    let id = r.mesh(data)
+    r.meshes[id.n.to_u64()].course = true
+    // a model of one part, with a number that no pack uses
+    let model = 1_000_000 + id.n
+    r.put_model(model, [PackPart { mesh: id.n, material: material.n }], false, true)
+    r.place(model, Instance.at(math.Vec3.ZERO, 0.0, 1.0))
+}
+
+/// A boost strip lying on a road: it starts `s` metres along, `x` metres right of the middle.
+pub fn Renderer.strip(mut r: Renderer, spots: [RoadSpot], s: f32, x: f32, half_wide: f32, long: f32) needs { Host } {
+    r.course_mesh(strip_mesh(spots, s, x, half_wide, long), r.boost_material)
+}
+
+/// A ramp that rises to `tall` metres at its end.
+pub fn Renderer.ramp(mut r: Renderer, spots: [RoadSpot], s: f32, x: f32, half_wide: f32, long: f32, tall: f32) needs { Host } {
+    r.course_mesh(ramp_mesh(spots, s, x, half_wide, long, tall), r.side_material)
+}
+
+/// Scenery that never moves. Models are the pack's numbers, 100 and up.
+pub fn Renderer.place(mut r: Renderer, model: u32, one: Instance) {
+    r.placed.push(Placed { model, one })
+    r.stale = true
+}
+
+/// Sorts what was placed by mesh, so that each mesh is one draw call.
+pub fn Renderer.regroup(mut r: Renderer) {
+    r.stale = false
+    r.groups.clear()
+    r.still.clear()
+    r.balls.clear()
+    for i in 0..r.models.len() {
+        let id = r.models[i].id
+        for k in 0..r.models[i].parts.len() {
+            let part = r.models[i].parts[k]
+            let m = r.meshes[part.mesh.to_u64()]
+            if m.count == 0 { continue }
+            let first = r.still.len().to_u32()
+            for p in 0..r.placed.len() {
+                if r.placed[p].model != id { continue }
+                let one = r.placed[p].one
+                r.still.push(one)
+                r.balls.push(ball_of(one, m))
+            }
+            let count = r.still.len().to_u32() - first
+            if count > 0 { r.groups.push(Group { mesh: part.mesh, material: part.material, first, count }) }
+        }
+    }
+}
+
+// ---- parts of a frame ----
+
+/// Adds every part of a model to the frame, or its stand-in.
+pub fn Renderer.model(r: Renderer, mut f: Frame, model: u32, one: Instance) {
+    let at = r.find_model(model)
+    if at == NONE { return }
+    let parts = r.models[at.to_u64()].parts.view_of()
+    for p in parts { f.add(MeshId { n: p.mesh }, MaterialId { n: p.material }, one) }
+}
+
+/// Body, driver, four wheels and the dark under them.
+pub fn Renderer.kart(r: Renderer, mut f: Frame, pose: KartPose) {
+    let up = pose.up.try_normalize() ?? math.Vec3.Y
+    let (s, c) = std.f32.sin_cos(pose.yaw)
+    let go = math.Vec3.new(-s, 0.0, -c)
+    go = go.sub(up.scale(go.dot(up))).try_normalize() ?? go
+    let right = go.cross(up)
+    let base = math.Transform.from_cols(right, up, go.neg(), pose.at)
+    let wide = 1.0 / std.f32.max(pose.tall, 0.3).sqrt()
+    let body = base.mul(turned(0.0, 0.0, 0.0, pose.pitch, 0.0, -pose.lean)).mul(math.Transform.from_scale(math.Vec3.new(wide, pose.tall, wide)))
+    let extra = math.Vec4.new(pose.glow, pose.fade, 0.0, 0.0)
+    let whole = Instance { tint: pose.color, extra, ..Instance.of(body) }
+    let at = r.find_model(1 + pose.kart.to_u32() % 8)
+    if at != NONE {
+        let n = r.models[at.to_u64()].parts.len()
+        for k in 0..n {
+            let p = r.models[at.to_u64()].parts[k]
+            if k != 1 && k != 2 {
+                f.add(MeshId { n: p.mesh }, MaterialId { n: p.material }, whole)
+                continue
+            }
+            let front = k == 1
+            let x: f32 = if front { 0.64 } else { 0.66 }
+            let y: f32 = if front { 0.30 } else { 0.34 }
+            let z: f32 = if front { -0.78 } else { 0.66 }
+            let turn = if front { pose.steer } else { 0.0 }
+            let roll = if front { pose.roll * 1.13 } else { pose.roll }
+            let left = base.mul(turned(-x, y, z, 0.0, turn + 3.1415927, 0.0)).mul(math.Transform.from_rotation_x(roll))
+            let far = base.mul(turned(x, y, z, 0.0, turn, 0.0)).mul(math.Transform.from_rotation_x(-roll))
+            f.add(MeshId { n: p.mesh }, MaterialId { n: p.material }, Instance { tint: pose.color, extra, ..Instance.of(left) })
+            f.add(MeshId { n: p.mesh }, MaterialId { n: p.material }, Instance { tint: pose.color, extra, ..Instance.of(far) })
+        }
+    }
+    let joy = 1.0 + 0.12 * pose.cheer
+    let driver = body.mul(turned(0.0, 0.1 * pose.cheer, 0.0, 0.0, pose.look, 0.0)).mul(math.Transform.from_scale(math.Vec3.new(1.0, joy, 1.0)))
+    r.model(mut f, 11 + pose.driver.to_u32() % 8, Instance { tint: pose.color, extra, ..Instance.of(driver) })
+    f.add(r.contact_mesh, r.contact_material, Instance { extra, ..Instance.of(base.mul(put(0.0, 0.05, 0.0))) })
+}
+
+/// Scenery with a lamp in it: how far its light reaches, how strong it is, and how far in front of its foot the lamp hangs.
+priv fn lamp_of(model: u32) -> Option<math.Vec3> {
+    match model {
+        110 => .Some(math.Vec3.new(9.0, 0.8, 0.0))
+        129 => .Some(math.Vec3.new(8.0, 0.9, 0.0))
+        148 => .Some(math.Vec3.new(5.0, 0.35, 0.0))
+        164 => .Some(math.Vec3.new(15.0, 1.0, 0.8))
+        163 => .Some(math.Vec3.new(9.0, 0.5, 0.0))
+        166 => .Some(math.Vec3.new(16.0, 0.7, 0.0))
+        _ => .None
+    }
+}
+
+priv const LAMP_SIDE: u32 = 512
+
+/// Draws the light of every lamp that was placed into one picture of the land. Cheaper than any number of real lights.
+pub fn Renderer.make_lamps(mut r: Renderer) needs { Host } {
+    if r.lamps != 0 || !r.ground.on { return }
+    let n = LAMP_SIDE.to_u64()
+    let cell = r.ground.size / LAMP_SIDE.to_f32()
+    let sum: Vec<f32> = Vec.filled<f32>(n * n, 0.0)
+    let last = LAMP_SIDE.to_f32() - 1.0
+    for p in r.placed {
+        let .Some(l) = lamp_of(p.model) else { continue }
+        let x = p.one.row0.w + p.one.row0.z * l.z + r.ground.size * 0.5
+        let z = p.one.row2.w + p.one.row2.z * l.z + r.ground.size * 0.5
+        let reach = l.x * 1.6
+        let x0 = std.f32.clamp((x - reach) / cell, 0.0, last).to_u64()
+        let x1 = std.f32.clamp((x + reach) / cell, 0.0, last).to_u64()
+        let z0 = std.f32.clamp((z - reach) / cell, 0.0, last).to_u64()
+        let z1 = std.f32.clamp((z + reach) / cell, 0.0, last).to_u64()
+        for j in z0..z1 + 1 {
+            for i in x0..x1 + 1 {
+                let dx = (i.to_f32() + 0.5) * cell - x
+                let dz = (j.to_f32() + 0.5) * cell - z
+                let d2 = (dx * dx + dz * dz) / (l.x * l.x)
+                let edge = std.f32.max(1.0 - d2 / 2.56, 0.0)
+                sum[j * n + i] += l.y * edge * edge / (1.0 + d2 * 3.0)
+            }
+        }
+    }
+    let data: Vec<u8> = Vec.with_capacity<u8>(n * n * 4)
+    for v in sum {
+        let b = to_byte(v / (1.0 + v * 0.35))
+        data.push(b)
+        data.push(b)
+        data.push(b)
+        data.push(255)
+    }
+    r.lamps = soft_texture(LAMP_SIDE, data)
+}

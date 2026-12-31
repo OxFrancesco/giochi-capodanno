@@ -1,0 +1,202 @@
+/// Puts meshes together from simple solids. Colours and `stuff` are per vertex, so one mesh can be a whole kart.
+namespace engine
+
+/// What the next pieces are made of.
+@derive(Copy)
+pub struct Paint { pub color: u32, pub mat: u32 }
+
+/// Linear colour and what it is made of. `tinted` is how much of the instance's colour it takes.
+pub fn paint(r: f32, g: f32, b: f32, rough: f32, metal: f32, tinted: f32) -> Paint { Paint { color: rgba(r, g, b, 1.0), mat: stuff(rough, metal, 0.0, tinted) } }
+pub fn glowing(r: f32, g: f32, b: f32, much: f32) -> Paint { Paint { color: rgba(r, g, b, 1.0), mat: stuff(0.5, 0.0, much, 0.0) } }
+
+/// Adds one corner and answers its number.
+pub fn MeshData.corner(mut m: MeshData, pos: math.Vec3, normal: math.Vec3, uv: math.Vec2, p: Paint) -> u32 {
+    let n = m.verts.len().to_u32()
+    m.verts.push(Vertex { pos, normal, uv, color: p.color, mat: p.mat })
+    n
+}
+
+pub fn MeshData.tri(mut m: MeshData, a: u32, b: u32, c: u32) {
+    m.index.push(a)
+    m.index.push(b)
+    m.index.push(c)
+}
+
+/// Four corners, anticlockwise from the front.
+pub fn MeshData.quad(mut m: MeshData, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, p: Paint) {
+    let n = b.sub(a).cross(d.sub(a)).try_normalize() ?? c.sub(b).cross(a.sub(b)).normalize_or_zero()
+    let i = m.corner(a, n, math.Vec2.new(0.0, 1.0), p)
+    let _ = m.corner(b, n, math.Vec2.new(1.0, 1.0), p)
+    let _ = m.corner(c, n, math.Vec2.new(1.0, 0.0), p)
+    let _ = m.corner(d, n, math.Vec2.new(0.0, 0.0), p)
+    m.tri(i, i + 1, i + 2)
+    m.tri(i, i + 2, i + 3)
+}
+
+/// A box with `round` corners, centred on `at`. `half` is half of each side. `t` turns and places it.
+/// Each face is a grid whose points are pulled onto the rounded shape, so light runs over the edges.
+pub fn MeshData.block(mut m: MeshData, t: math.Transform, half: math.Vec3, round: f32, steps: u32, p: Paint) {
+    let r = std.f32.min(round, std.f32.min(half.x, std.f32.min(half.y, half.z)))
+    let core = math.Vec3.new(half.x - r, half.y - r, half.z - r)
+    // positions along a side: the rounded parts get the points
+    let side = steps * 2 + 2
+    for face in 0..6 {
+        let first = m.verts.len().to_u32()
+        for j in 0..side {
+            for i in 0..side {
+                let (u, cu) = along(i, steps)
+                let (v, cv) = along(j, steps)
+                // the point on a unit cube, and the middle of the ball it belongs to
+                let (dir, mid) = match face {
+                    0 => (math.Vec3.new(1.0, v, -u), math.Vec3.new(1.0, cv, -cu))
+                    1 => (math.Vec3.new(-1.0, v, u), math.Vec3.new(-1.0, cv, cu))
+                    2 => (math.Vec3.new(u, 1.0, -v), math.Vec3.new(cu, 1.0, -cv))
+                    3 => (math.Vec3.new(u, -1.0, v), math.Vec3.new(cu, -1.0, cv))
+                    4 => (math.Vec3.new(u, v, 1.0), math.Vec3.new(cu, cv, 1.0))
+                    _ => (math.Vec3.new(-u, v, -1.0), math.Vec3.new(-cu, cv, -1.0))
+                }
+                let n = dir.normalize_or_zero()
+                let at = mid.mul(core).add(n.scale(r))
+                let nn = t.transform_vector3(n).normalize_or_zero()
+                let _ = m.corner(t.transform_point3(at), nn, math.Vec2.new((cu + 1.0) * 0.5, (1.0 - cv) * 0.5), p)
+            }
+        }
+        for j in 0..side - 1 {
+            for i in 0..side - 1 {
+                let a = first + j * side + i
+                m.tri(a, a + 1, a + side + 1)
+                m.tri(a, a + side + 1, a + side)
+            }
+        }
+    }
+}
+
+/// For point `i` of `2 * steps + 2`: where it looks on the rounded corner, 0 to 1 away from the middle, and which side it is on.
+priv fn along(i: u32, steps: u32) -> (f32, f32) {
+    if i <= steps {
+        let a = (steps - i).to_f32() / std.num.max(steps, 1).to_f32()
+        (-std.f32.tan(a * 0.7853982), -1.0)
+    } else {
+        let a = (i - steps - 1).to_f32() / std.num.max(steps, 1).to_f32()
+        (std.f32.tan(a * 0.7853982), 1.0)
+    }
+}
+
+/// Turns an outline about the y axis. Points are (radius, height) from the bottom up. Corners sharper than about 40 degrees stay sharp.
+pub fn MeshData.lathe(mut m: MeshData, t: math.Transform, outline: [math.Vec2], around: u32, p: Paint) {
+    for k in 0..outline.len() - 1 {
+        let a = outline[k]
+        let b = outline[k + 1]
+        let flat = normal_of(a, b)
+        let na = if k > 0 { soft(flat, normal_of(outline[k - 1], a)) } else { flat }
+        let nb = if k + 2 < outline.len() { soft(flat, normal_of(b, outline[k + 2])) } else { flat }
+        let first = m.verts.len().to_u32()
+        for i in 0..around + 1 {
+            let w = i.to_f32() / around.to_f32()
+            let (s, c) = std.f32.sin_cos(w * 6.2831855)
+            let _ = m.corner(t.transform_point3(math.Vec3.new(s * a.x, a.y, c * a.x)), t.transform_vector3(math.Vec3.new(s * na.x, na.y, c * na.x)).normalize_or_zero(), math.Vec2.new(w, 0.0), p)
+            let _ = m.corner(t.transform_point3(math.Vec3.new(s * b.x, b.y, c * b.x)), t.transform_vector3(math.Vec3.new(s * nb.x, nb.y, c * nb.x)).normalize_or_zero(), math.Vec2.new(w, 1.0), p)
+        }
+        for i in 0..around {
+            let q = first + i * 2
+            if a.x > 1.0e-4 { m.tri(q, q + 2, q + 3) }
+            if b.x > 1.0e-4 { m.tri(q, q + 3, q + 1) }
+        }
+    }
+}
+
+priv fn normal_of(a: math.Vec2, b: math.Vec2) -> math.Vec2 { math.Vec2.new(b.y - a.y, a.x - b.x).normalize_or_zero() }
+priv fn soft(a: math.Vec2, b: math.Vec2) -> math.Vec2 { if a.dot(b) > 0.72 { a.add(b).normalize_or_zero() } else { a } }
+
+/// A ball, squashed by the transform if it scales.
+pub fn MeshData.ball(mut m: MeshData, t: math.Transform, r: f32, around: u32, p: Paint) {
+    let up = around / 2
+    let outline: Vec<math.Vec2> = []
+    for i in 0..up + 1 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / up.to_f32() * 3.1415927)
+        outline.push(math.Vec2.new(std.f32.max(s, 0.0) * r, -c * r))
+    }
+    m.lathe(t, outline, around, p)
+}
+
+/// A round bar from `a` to `b`.
+pub fn MeshData.bar(mut m: MeshData, a: math.Vec3, b: math.Vec3, ra: f32, rb: f32, around: u32, p: Paint) {
+    let d = b.sub(a)
+    let l = d.length()
+    let turn = math.Quat.from_rotation_arc(math.Vec3.Y, d.normalize_or_zero())
+    let outline: [math.Vec2; 4] = [math.Vec2.new(0.0, 0.0), math.Vec2.new(ra, 0.0), math.Vec2.new(rb, l), math.Vec2.new(0.0, l)]
+    m.lathe(math.Transform.from_rotation_translation(turn, a), outline, around, p)
+}
+
+/// A bent bar through several points.
+pub fn MeshData.pipe(mut m: MeshData, at: [math.Vec3], r: f32, around: u32, p: Paint) {
+    let side = math.Vec3.X
+    let first = m.verts.len().to_u32()
+    let n = at.len()
+    for i in 0..n {
+        let from = if i > 0 { at[i - 1] } else { at[i] }
+        let to = if i + 1 < n { at[i + 1] } else { at[i] }
+        let d = to.sub(from).normalize_or_zero()
+        side = side.sub(d.scale(side.dot(d))).try_normalize() ?? math.Vec3.Z
+        let other = d.cross(side)
+        for k in 0..around + 1 {
+            let (s, c) = std.f32.sin_cos(k.to_f32() / around.to_f32() * 6.2831855)
+            let out = side.scale(c).add(other.scale(s))
+            let _ = m.corner(at[i].add(out.scale(r)), out, math.Vec2.new(k.to_f32() / around.to_f32(), i.to_f32()), p)
+        }
+    }
+    let row = around + 1
+    for i in 0..(n - 1).to_u32() {
+        for k in 0..around {
+            let a = first + i * row + k
+            m.tri(a, a + 1, a + row + 1)
+            m.tri(a, a + row + 1, a + row)
+        }
+    }
+}
+
+/// Copies another mesh in, placed by `t`.
+pub fn MeshData.join(mut m: MeshData, other: MeshData, t: math.Transform) {
+    let first = m.verts.len().to_u32()
+    for v in other.verts {
+        m.verts.push(Vertex { pos: t.transform_point3(v.pos), normal: t.transform_vector3(v.normal).normalize_or_zero(), ..v })
+    }
+    for i in other.index { m.index.push(first + i) }
+}
+
+pub fn put(x: f32, y: f32, z: f32) -> math.Transform { math.Transform.from_translation(math.Vec3.new(x, y, z)) }
+pub fn turned(x: f32, y: f32, z: f32, pitch: f32, yaw: f32, roll: f32) -> math.Transform {
+    math.Transform.from_translation(math.Vec3.new(x, y, z)).mul(math.Transform.from_rotation_y(yaw)).mul(math.Transform.from_rotation_x(pitch)).mul(math.Transform.from_rotation_z(roll))
+}
+pub fn sized(x: f32, y: f32, z: f32, sx: f32, sy: f32, sz: f32) -> math.Transform {
+    math.Transform { x_axis: math.Vec3.new(sx, 0.0, 0.0), y_axis: math.Vec3.new(0.0, sy, 0.0), z_axis: math.Vec3.new(0.0, 0.0, sz), translation: math.Vec3.new(x, y, z) }
+}
+
+/// A rougher copy for far away and for shadows: corners that share a cube of side `cell`, a colour and a direction become one.
+pub fn MeshData.thin(m: MeshData, cell: f32) -> MeshData {
+    let out = MeshData.new()
+    let spots: Map<(u64, u64), u32> = Map.new()
+    let moved: Vec<u32> = Vec.with_capacity<u32>(m.verts.len())
+    for v in m.verts {
+        let x = (std.f32.floor(v.pos.x / cell).to_i32() + 0x8000).to_u64() & 0xffff
+        let y = (std.f32.floor(v.pos.y / cell).to_i32() + 0x8000).to_u64() & 0xffff
+        let z = (std.f32.floor(v.pos.z / cell).to_i32() + 0x8000).to_u64() & 0xffff
+        let way: u64 = (if v.normal.x > 0.0 { 1 } else { 0 }) + (if v.normal.y > 0.0 { 2 } else { 0 }) + (if v.normal.z > 0.0 { 4 } else { 0 })
+        let key = (x | (y << 16) | (z << 32) | (way << 48), v.color.to_u64() | (v.mat.to_u64() << 32))
+        if spots.lookup(key) is .Some(n) {
+            moved.push(n)
+            continue
+        }
+        let n = out.verts.len().to_u32()
+        out.verts.push(v)
+        spots.insert(key, n)
+        moved.push(n)
+    }
+    for i in 0..m.index.len() / 3 {
+        let a = moved[m.index[i * 3].to_u64()]
+        let b = moved[m.index[i * 3 + 1].to_u64()]
+        let c = moved[m.index[i * 3 + 2].to_u64()]
+        if a != b && b != c && a != c { out.tri(a, b, c) }
+    }
+    out
+}

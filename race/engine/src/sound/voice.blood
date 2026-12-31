@@ -1,0 +1,256 @@
+/// One sounding note. Every instrument, drum and effect is a `Patch`: two oscillators, noise, a filter and envelopes.
+/// Pitch, filter and envelopes move once per block of 32 frames, loudness glides inside it.
+namespace engine.sound
+
+/// Frames in one block. Everything inside the mixer happens in these steps.
+pub const BLOCK: u64 = 32
+
+@derive(Copy, Eq)
+pub enum Wave { Off, Sine, Tri, Saw, Square, Pulse }
+
+@derive(Copy, Eq)
+pub enum Pass { All, Low, Band, High }
+
+@derive(Copy)
+pub struct Patch {
+    pub a: Wave = .Sine
+    pub b: Wave = .Off
+    /// The second oscillator: its pitch as a multiple of the first, its loudness, and how much it bends the first one's phase (FM, in radians).
+    pub ratio: f32 = 1.0
+    pub b_level: f32 = 0.0
+    pub fm: f32 = 0.0
+    /// Seconds until the FM is mostly gone, 0 keeps it.
+    pub fm_time: f32 = 0.0
+    pub noise: f32 = 0.0
+    /// Seconds until the noise is mostly gone, 0 keeps it.
+    pub noise_time: f32 = 0.0
+    /// Starts this many semitones off and arrives after about `bend_time`.
+    pub bend: f32 = 0.0
+    pub bend_time: f32 = 0.05
+    /// Keeps moving by this many semitones a second.
+    pub slide: f32 = 0.0
+    pub vibrato: f32 = 0.0
+    pub vibrato_hz: f32 = 5.5
+    pub pass: Pass = .All
+    pub cut: f32 = 4000.0
+    /// How much the filter follows the note, 0 to 1.
+    pub follow: f32 = 0.0
+    pub q: f32 = 0.8
+    /// Octaves above `cut` where the filter starts, and the seconds it takes to come down.
+    pub sweep: f32 = 0.0
+    pub sweep_time: f32 = 0.2
+    pub attack: f32 = 0.002
+    pub decay: f32 = 0.3
+    pub sustain: f32 = 0.0
+    pub release: f32 = 0.08
+    pub drive: f32 = 0.0
+    pub gain: f32 = 0.5
+    /// How much goes to the room and to the echo.
+    pub room: f32 = 0.1
+    pub echo: f32 = 0.0
+}
+
+/// Whose loudness a voice follows.
+@derive(Copy, Eq)
+pub enum Bus { Drums, Music, Effects }
+
+@derive(Copy)
+pub struct Voice {
+    pub live: bool = false
+    pub bus: Bus = .Effects
+    p: Patch = Patch {}
+    hz: f32 = 440.0
+    gain: f32 = 0.0
+    left: f32 = 0.7071
+    right: f32 = 0.7071
+    pa: f32 = 0.0
+    pb: f32 = 0.0
+    rng: u32 = 1
+    age: f32 = 0.0
+    /// Seconds until the key goes up.
+    hold: f32 = 0.0
+    pub level: f32 = 0.0
+    z1: f32 = 0.0
+    z2: f32 = 0.0
+}
+
+pub fn Voice.start(p: Patch, bus: Bus, key: f32, hold: f32, gain: f32, pan: f32, seed: u32) -> Voice {
+    let (s, c) = std.f32.sin_cos((std.f32.clamp(pan, -1.0, 1.0) + 1.0) * 0.78539816)
+    Voice { live: true, bus, p, hz: key_hz(key), gain: gain * p.gain, left: c, right: s, hold, rng: seed | 1 }
+}
+
+/// The stereo sum of one block, and what goes to the room and the echo.
+pub struct Desk {
+    pub left: [f32; 32]
+    pub right: [f32; 32]
+    pub room_left: [f32; 32]
+    pub room_right: [f32; 32]
+    pub echo: [f32; 32]
+}
+
+pub fn Desk.new() -> Desk { Desk { left: [0.0; 32], right: [0.0; 32], room_left: [0.0; 32], room_right: [0.0; 32], echo: [0.0; 32] } }
+
+pub fn Desk.clear(mut d: Desk) {
+    for i in 0..BLOCK {
+        d.left[i] = 0.0
+        d.right[i] = 0.0
+        d.room_left[i] = 0.0
+        d.room_right[i] = 0.0
+        d.echo[i] = 0.0
+    }
+}
+
+pub fn key_hz(key: f32) -> f32 { 440.0 * ((key - 69.0) / 12.0).exp2() }
+
+/// `sin` of a whole turn, for a phase from 0 to 1.
+@inline
+pub fn sine(t: f32) -> f32 {
+    let v = if t >= 0.25 { t - 0.25 } else { t + 0.75 }
+    let y = 4.0 * (v - 0.5).abs() - 1.0
+    let y2 = y * y
+    y * ((((0.0001515 * y2 - 0.0046738) * y2 + 0.0796897) * y2 - 0.6459637) * y2 + 1.5707963)
+}
+
+/// Smooths the jump of a saw or a square, so that high notes don't whistle.
+@inline
+pub fn blep(t: f32, d: f32) -> f32 {
+    if t < d {
+        let x = t / d
+        x + x - x * x - 1.0
+    } else if t > 1.0 - d {
+        let x = (t - 1.0) / d
+        x * x + x + x + 1.0
+    } else {
+        0.0
+    }
+}
+
+@inline
+pub fn wave(w: Wave, t: f32, d: f32) -> f32 {
+    match w {
+        .Off => 0.0,
+        .Sine => sine(t),
+        .Tri => 4.0 * (t - 0.5).abs() - 1.0,
+        .Saw => 2.0 * t - 1.0 - blep(t, d),
+        .Square => {
+            let u = if t >= 0.5 { t - 0.5 } else { t + 0.5 }
+            (if t < 0.5 { 1.0 } else { -1.0 }) + blep(t, d) - blep(u, d)
+        },
+        .Pulse => {
+            let u = if t >= 0.22 { t - 0.22 } else { t + 0.78 }
+            (if t < 0.22 { 1.56 } else { -0.44 }) + blep(t, d) - blep(u, d)
+        },
+    }
+}
+
+/// White noise, -1 to 1.
+@inline
+@overflow(wrap)
+pub fn hiss(mut s: u32) -> f32 {
+    s ^= s << 13
+    s ^= s >> 17
+    s ^= s << 5
+    std.f32.from_bits((s >> 9) | 0x4000_0000) - 3.0
+}
+
+/// Soft clipping that never passes 1.
+@inline
+pub fn soft(x: f32) -> f32 {
+    let c = std.f32.min(std.f32.max(x, -3.0), 3.0)
+    c * (27.0 + c * c) / (27.0 + 9.0 * c * c)
+}
+
+/// The three numbers of a state variable filter at `hz`.
+@inline
+pub fn tune(hz: f32, rate: f32, q: f32) -> (f32, f32, f32, f32) {
+    let w = std.f32.PI * std.f32.min(std.f32.max(hz, 16.0), rate * 0.42) / rate
+    let w2 = w * w
+    let g = w * (15.0 - w2) / (15.0 - 6.0 * w2)
+    let k = 1.0 / std.f32.max(q, 0.5)
+    let a1 = 1.0 / (1.0 + g * (g + k))
+    (a1, g * a1, g * g * a1, k)
+}
+
+/// What is left of something that is mostly gone after `time`. 0 keeps it.
+priv fn fading(age: f32, time: f32) -> f32 { if time > 0.0 { (-3.0 * age / time).exp() } else { 1.0 } }
+
+/// Adds one block to the desk. `from` and `to` are the loudness of its bus at the start and the end of the block.
+pub fn Voice.run(mut v: Voice, mut d: Desk, rate: f32, from: f32, to: f32) {
+    let p = v.p
+    let step = BLOCK.to_f32() / rate
+    let semis = p.bend * fading(v.age, p.bend_time) + p.slide * v.age
+        + (if p.vibrato > 0.0 { p.vibrato * std.f32.min(v.age * 3.0, 1.0) * sine((v.age * p.vibrato_hz).fract()) } else { 0.0 })
+    let hz = if semis == 0.0 { v.hz } else { v.hz * (semis / 12.0).exp2() }
+    let da = std.f32.min(hz / rate, 0.45)
+    let db = std.f32.min(hz * p.ratio / rate, 0.45)
+    let fm = p.fm * fading(v.age, p.fm_time) * 0.15915494
+    let ns = p.noise * fading(v.age, p.noise_time)
+    let bl = p.b_level
+    let cut = (if p.follow > 0.0 { p.cut * ((hz / 261.6).log2() * p.follow).exp2() } else { p.cut })
+        * (if p.sweep != 0.0 { (p.sweep * fading(v.age, p.sweep_time)).exp2() } else { 1.0 })
+    let (a1, a2, a3, k) = if p.pass is .All { (0.0f32, 0.0f32, 0.0f32, 0.0f32) } else { tune(cut, rate, p.q) }
+
+    let was = v.level
+    let now = v.age + step
+    if v.hold > 0.0 {
+        if now < p.attack { v.level = now / p.attack } else {
+            let top = if v.age < p.attack { 1.0 } else { v.level }
+            v.level = p.sustain + (top - p.sustain) * (-3.0 * step / std.f32.max(p.decay, 0.001)).exp()
+        }
+        v.hold -= step
+    } else {
+        v.level *= (-4.0 * step / std.f32.max(p.release, 0.002)).exp()
+    }
+    v.age = now
+    if v.level < 0.0004 && now > p.attack {
+        v.level = 0.0
+        v.live = false
+    }
+
+    let push = 1.0 + p.drive * 6.0
+    let calm = 1.0 / (1.0 + p.drive * 2.0)
+    let amp = was * from * v.gain
+    let rise = (v.level * to * v.gain - amp) / BLOCK.to_f32()
+    let (pa, pb, z1, z2, rng) = (v.pa, v.pb, v.z1, v.z2, v.rng)
+    for i in 0..BLOCK {
+        pb += db
+        if pb >= 1.0 { pb -= 1.0 }
+        let xb = wave(p.b, pb, db)
+        pa += da
+        if pa >= 1.0 { pa -= 1.0 }
+        let t = pa + fm * xb
+        let x = wave(p.a, t - std.f32.floor(t), da) + xb * bl
+        if ns > 0.0 { x += hiss(mut rng) * ns }
+        if !(p.pass is .All) {
+            let v3 = x - z2
+            let v1 = a1 * z1 + a2 * v3
+            let v2 = z2 + a2 * z1 + a3 * v3
+            z1 = 2.0 * v1 - z1
+            z2 = 2.0 * v2 - z2
+            x = match p.pass { .Low => v2, .Band => v1 * k, _ => x - k * v1 - v2 }
+        }
+        if p.drive > 0.0 { x = soft(x * push) * calm }
+        x *= amp
+        amp += rise
+        let l = x * v.left
+        let r = x * v.right
+        d.left[i] += l
+        d.right[i] += r
+        d.room_left[i] += l * p.room
+        d.room_right[i] += r * p.room
+        d.echo[i] += x * p.echo
+    }
+    v.pa = pa
+    v.pb = pb
+    v.z1 = z1
+    v.z2 = z2
+    v.rng = rng
+}
+
+/// Lets go of the key now.
+pub fn Voice.end(mut v: Voice) {
+    v.hold = 0.0
+    v.p.release = std.f32.min(v.p.release, 0.06)
+}
+
+pub fn Voice.loudness(v: Voice) -> f32 { v.level * v.gain + (if v.age < 0.02 { 1.0 } else { 0.0 }) }

@@ -1,0 +1,271 @@
+/// Eight drivers from the bar's fruit bowl. They sit in the space of the kart: hips at y 0.46, hands on the steering wheel.
+namespace bloodshot.race
+
+pub const DRIVER_NAMES: [str; 8] = ["Fetta", "Cubetto", "Oliva", "Ananas", "Uva", "Ciliegia", "Goccia", "Nocciolina"]
+const WHITE: u32 = 0xfffdf7
+const INK: u32 = 0x17131a
+
+/// Suit, arms and gloves are the same for all of them.
+fn torso(mut m: Model, wide: f32) fails { bloodshot.Error } {
+    m.clay([pill(v(0.0, 0.47, 0.22), v(0.0, 0.66, 0.17), 0.17 * wide, 0.135 * wide), ball(v(0.13 * wide, 0.655, 0.15), 0.075).twin().melt(0.08), pill(v(0.10, 0.45, 0.14), v(0.13, 0.43, -0.14), 0.085, 0.07).twin().melt(0.06)], 0.018, 460, livery(0.55))?
+    // zip and collar
+    m.add_at(bloodshot.mesh_torus(0.105 * wide, 0.030, 18, 6), along(v(0.0, 0.735, 0.165), v(0.0, 1.0, -0.12)), matt(WHITE))
+    m.add(orb(v(0.0, 0.60, 0.060), v(0.020, 0.105, 0.030), 8, 8), matt(WHITE))
+    m.add(bar(v(0.0, 0.64, 0.17), v(0.0, 0.86, 0.15), 0.085, 0.085, 10), livery(0.55))
+    m.pair(pipe([v(0.15 * wide, 0.665, 0.14), v(0.30, 0.60, 0.03), v(0.285, 0.655, -0.12), v(0.195, 0.735, -0.215)], 0.062, 0.042, 9, 3), livery(0.55))
+    m.pair(orb(v(0.178, 0.752, -0.238), v(0.058, 0.062, 0.058), 10, 7), matt(WHITE))
+    m.pair(orb(v(0.128, 0.762, -0.262), v(0.036, 0.024, 0.024), 7, 5), matt(WHITE))
+    let cuff = bloodshot.Mesh3D {}
+    cuff.push_mesh(bloodshot.mesh_torus(0.046, 0.016, 12, 5), along(v(0.200, 0.730, -0.205), v(-0.45, 0.42, -0.55)))
+    m.pair(cuff, matt(INK))
+}
+
+@derive(Copy)
+struct Eye { at: bloodshot.V3, r: f32, look: bloodshot.V3, out: bloodshot.V3, lid: f32 = 0.0, slant: f32 = 0.0, iris: u32 = 0x3b2415 }
+
+/// A big cartoon eye. `out` is the way the eyeball bulges, `lid` how far the upper lid is closed, 0 to 1.
+fn eye(mut m: Model, e: Eye, skin: Stuff) fails { bloodshot.Error } {
+    let f = along(e.at, e.out)
+    let white = orb(v(0.0, 0.0, 0.0), v(e.r, e.r * 0.62, e.r * 1.16), 14, 8)
+    let pose = bloodshot.Transform3D.look_at(e.at, e.at.add(e.out), v(0.0, 1.0, 0.0))
+    let face = bloodshot.Transform3D { x: pose.x, y: pose.z.mul(-1.0), z: pose.y.mul(1.0), origin: e.at }
+    let _ = f
+    m.add_at(white, face, Stuff { color: hue(WHITE), rough: 0.12 })
+    // iris and pupil sit on the white, towards where it looks
+    let g = v(e.look.dot(face.x), 0.0, e.look.dot(face.z)).mul(e.r)
+    let up = (most(1.0 - (g.x * g.x) / (e.r * e.r) - (g.z * g.z) / (e.r * e.r * 1.34), 0.05)).sqrt() * e.r * 0.62
+    let c = v(g.x, up - e.r * 0.10, g.z)
+    m.add_at(orb(c, v(e.r * 0.60, e.r * 0.20, e.r * 0.64), 14, 6), face, Stuff { color: hue(e.iris), rough: 0.10 })
+    m.add_at(orb(c.add(v(0.0, e.r * 0.13, 0.0)), v(e.r * 0.38, e.r * 0.13, e.r * 0.41), 14, 6), face, Stuff { color: hue(INK), rough: 0.08 })
+    m.add_at(orb(c.add(v(e.r * 0.18, e.r * 0.24, e.r * 0.22)), v(e.r * 0.13, e.r * 0.05, e.r * 0.13), 7, 4), face, lamp(0xffffff, 0.15))
+    if e.lid > 0.0 {
+        let k = 1.10
+        let shell = Clay { blobs: [egg(v(0.0, 0.0, 0.0), v(e.r * k, e.r * 0.62 * k * 1.06, e.r * 1.16 * k)), half(v(0.0, 0.0, e.r * 1.16 * (1.0 - 2.0 * e.lid)), v(sin(e.slant), 0.0, -cos(e.slant))).keep(0.006)] }.mesh(e.r * 0.16, 110, 0.0)?
+        m.add_at(shell, face, skin)
+    }
+}
+fn eyes(mut m: Model, e: Eye, skin: Stuff) fails { bloodshot.Error } {
+    eye(mut m, e, skin)?
+    eye(mut m, Eye { at: v(-e.at.x, e.at.y, e.at.z), out: v(-e.out.x, e.out.y, e.out.z), slant: -e.slant, ..e }, skin)?
+}
+/// A bent bar, for brows, moustaches and smiles.
+fn stroke(mut m: Model, points: [bloodshot.V3], thick: f32, s: Stuff) { m.add(pipe(points, thick, thick * 0.8, 7, 4), s) }
+fn grin(mut m: Model, at: bloodshot.V3, wide: f32, tall: f32, tilt: f32) fails { bloodshot.Error } {
+    let pose = bloodshot.Transform3D.at(at).rotated_about(v(1.0, 0.0, 0.0), tilt)
+    let shape = Clay { blobs: [egg(v(0.0, 0.0, 0.0), v(wide, tall, 0.045)), half(v(0.0, tall * 0.18, 0.0), v(0.0, 1.0, 0.0)).keep(0.012)] }.mesh(0.011, 150, 0.0)?
+    m.add_at(shape, pose, Stuff { color: hue(0x5a0f16), rough: 0.3 })
+    m.add_at(crate(v(wide * 1.45, tall * 0.34, 0.03), 0.008, 1, bloodshot.Transform3D {}), pose.compose(at_(0.0, tall * 0.03, -0.026)), satin(WHITE))
+    m.add_at(orb(v(0.0, -tall * 0.62, -0.020), v(wide * 0.50, tall * 0.28, 0.026), 10, 6), pose, satin(0xf0606a))
+}
+fn at_(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.at(v(x, y, z)) }
+fn goggles(mut m: Model, y: f32, z: f32, tilt: f32, strap: f32, back: f32, glass: u32) {
+    let f = bloodshot.Mesh3D {}
+    let pose = along(v(0.105, y, z), v(0.22, tilt, -1.0))
+    f.push_mesh(turned([(0.070, -0.05), (0.098, -0.02), (0.100, 0.014), (0.084, 0.022), (0.078, 0.008)], 16, 40.0), pose)
+    m.pair(f, metal(GOLD, 0.25))
+    let g = bloodshot.Mesh3D {}
+    g.push_mesh(turned([(0.080, 0.006), (0.05, 0.022), (0.0, 0.028)], 14, 70.0), pose)
+    m.pair(g, Stuff { color: hue(glass), rough: 0.05, metal: 0.4 })
+    m.pair(pipe([v(0.17, y, z + 0.03), v(strap, y - 0.01, mix(z, back, 0.45)), v(strap * 0.75, y - 0.03, back - 0.05), v(0.0, y - 0.04, back)], 0.022, 0.022, 6, 4), matt(0x4a2a1a))
+}
+fn leaf(mut m: Model, a: bloodshot.V3, b: bloodshot.V3, wide: f32, bend: f32, s: Stuff) {
+    // a folded leaf, seen from both sides
+    let d = b.sub(a); let up = v(0.0, 1.0, 0.0); let side = d.cross(up).unit(); let top = side.cross(d).unit()
+    let out = bloodshot.Mesh3D {}
+    let n: u64 = 6
+    for flip in [1.0f32, -1.0] {
+        let o = out.positions.len()
+        for i in 0..n + 1 {
+            let t = i.to_f32() / n.to_f32(); let w = wide * sin(PI * (0.06 + 0.94 * t).sqrt()) * 1.05; let c = a.add(d.mul(t)).add(top.mul(sin(PI * t) * bend))
+            for k in [-1.0f32, 0.0, 1.0] { let q = c.add(side.mul(k * w)).add(top.mul(k.abs() * w * 0.35)).add(top.mul(flip * 0.003)); out.vertex(q, top.add(side.mul(-k * 0.35)).unit().mul(flip), t, k) }
+            if i > 0 { for k in 0..2u64 { let r = o + i * 3 + k; let q = r - 3; if flip > 0.0 { out.triangle(q, q + 1, r + 1); out.triangle(q, r + 1, r) } else { out.triangle(q, r + 1, q + 1); out.triangle(q, r, r + 1) } } }
+        }
+    }
+    m.add(move out, s)
+    m.repaint { p, _n, c => c.shade(0.8 + 0.4 * unit01((p.sub(a).dot(d) / d.dot(d)))) }
+}
+
+// ---- who they are ----
+
+/// An orange slice who waves at the crowd. Head up, goggles on the forehead, gap in the teeth.
+fn fetta(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 1.0)?
+    let c = v(0.0, 1.08, 0.12)
+    let lie = bloodshot.Transform3D { x: v(1.0, 0.0, 0.0), y: v(0.0, 0.0, -1.0), z: v(0.0, 1.0, 0.0), origin: c }
+    m.add_at(turned([(0.0, -0.095), (0.325, -0.095), (0.352, -0.105), (0.375, -0.07), (0.382, 0.0), (0.375, 0.07), (0.352, 0.105), (0.325, 0.095), (0.0, 0.095)], 36, 42.0), lie, satin(0xf5821f))
+    m.repaint { p, n, s => if n.z.abs() > 0.7 && p.sub(c).length() < 0.355 { matt(0xffedc9) } else { s } }
+    for face in [1.0f32, -1.0] { for i in 0..9u64 {
+        let pose = if face > 0.0 { bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), y: v(0.0, 1.0, 0.0), z: v(0.0, 0.0, -1.0), origin: c.add(v(0.0, 0.0, -0.092)) } } else { bloodshot.Transform3D { origin: c.add(v(0.0, 0.0, 0.092)) } }
+        wedge(mut m, pose, 0.318, TAU * (i.to_f32() + 0.25) / 9.0, PI / 9.0 * 0.86, 0xff9a2e)
+    } }
+    let skin = satin(0xf5821f)
+    eyes(mut m, Eye { at: v(0.098, 1.12, 0.012), r: 0.090, look: v(-0.10, 0.02, -1.0), out: v(0.10, 0.05, -1.0), lid: 0.16, slant: -0.15, iris: 0x2f7a3a }, skin)?
+    stroke(mut m, [v(0.035, 1.245, 0.0), v(0.10, 1.275, -0.006), v(0.175, 1.235, 0.0)], 0.016, matt(0x9a4308)); stroke(mut m, [v(-0.035, 1.255, 0.0), v(-0.10, 1.295, -0.006), v(-0.175, 1.265, 0.0)], 0.016, matt(0x9a4308))
+    m.add(orb(v(0.0, 1.045, -0.015), v(0.034, 0.030, 0.036), 10, 6), gloss(0xff7a1c))
+    grin(mut m, v(0.0, 0.965, 0.018), 0.135, 0.085, 0.05)?
+    m.add(bar(v(0.0, 1.44, 0.12), v(0.015, 1.52, 0.13), 0.024, 0.017, 7), matt(0x5d7a2a))
+    leaf(mut m, v(0.01, 1.49, 0.13), v(0.25, 1.56, 0.20), 0.070, 0.05, satin(0x4d9a35))
+    goggles(mut m, 1.345, 0.005, 0.35, 0.292, 0.238, 0x3a2f6a)
+}
+
+/// An ice cube who thinks he is cooler than he is. Sunglasses, half a smile.
+fn cubetto(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 1.02)?
+    let ice = Stuff { color: hue(0xa9dcf6), rough: 0.05 }
+    m.clay([brick(v(0.0, 1.05, 0.13), v(0.275, 0.265, 0.25), 0.055), egg(v(0.21, 0.79, -0.05), v(0.05, 0.09, 0.045)).melt(0.06), egg(v(-0.13, 0.785, 0.31), v(0.055, 0.075, 0.05)).melt(0.06), egg(v(-0.215, 0.80, 0.0), v(0.045, 0.06, 0.04)).melt(0.06)], 0.018, 900, ice)?
+    m.repaint { p, n, s => { let e = most(most((p.x.abs() - 0.18) / 0.095, ((p.y - 1.05).abs() - 0.17) / 0.095), ((p.z - 0.13).abs() - 0.16) / 0.09); let k = unit01(0.35 + 0.30 * n.y + 0.25 * e); Stuff { color: hue(0x6fbdec).lerp(hue(0xeefaff), k), ..s } } }
+    // snow that never melts
+    m.clay([egg(v(0.02, 1.325, 0.13), v(0.235, 0.05, 0.21)), ball(v(0.13, 1.35, 0.06), 0.075).melt(0.04), ball(v(-0.08, 1.37, 0.17), 0.095).melt(0.04), ball(v(-0.18, 1.33, 0.05), 0.06).melt(0.04)], 0.020, 300, matt(0xffffff))?
+    // sunglasses
+    let lens = turned([(0.0, -0.012), (0.098, -0.012), (0.105, 0.0), (0.095, 0.014), (0.0, 0.026)], 18, 40.0)
+    m.pair({ let f = bloodshot.Mesh3D {}; f.push_mesh(lens, bloodshot.Transform3D { x: v(1.12, 0.0, 0.0), y: v(0.0, 0.0, -1.0), z: v(0.0, 0.80, 0.0), origin: v(0.120, 1.115, -0.128) }); f }, Stuff { color: hue(0x14121c), rough: 0.04 })
+    m.add(bar(v(-0.225, 1.185, -0.135), v(0.225, 1.185, -0.135), 0.017, 0.017, 7), gloss(INK))
+    m.pair(bar(v(0.23, 1.175, -0.13), v(0.288, 1.15, 0.16), 0.014, 0.014, 6), gloss(INK))
+    m.pair(crate(v(0.050, 0.012, 0.006), 0.0, 0, at(0.085, 1.150, -0.157).rotated_about(v(0.0, 0.0, 1.0), 0.5)), lamp(0xffffff, 0.10))
+    stroke(mut m, [v(-0.105, 0.930, -0.122), v(0.0, 0.915, -0.135), v(0.10, 0.945, -0.128), v(0.145, 0.985, -0.118)], 0.015, Stuff { color: hue(0x2a4f7a), rough: 0.3 })
+    m.pair(pipe([v(0.09, 1.265, -0.128), v(0.155, 1.282, -0.128), v(0.21, 1.262, -0.122)], 0.017, 0.012, 6, 3), matt(0x3f78ad))
+    // bubbles caught inside
+    for q in [(0.17f32, 0.97f32, 0.022f32), (-0.19, 1.02, 0.017), (0.20, 1.26, 0.015), (-0.21, 0.90, 0.020)] { m.add(orb(v(q.0, q.1, -0.115), v(q.2, q.2, 0.010), 8, 5), Stuff { color: hue(0xffffff), rough: 0.05 }) }
+    // a red scarf in the wind
+    m.add_at(bloodshot.mesh_torus(0.145, 0.045, 18, 7), along(v(0.0, 0.765, 0.16), v(0.0, 1.0, -0.1)), matt(0xd8342b))
+    m.add(pipe([v(0.08, 0.78, 0.28), v(0.13, 0.80, 0.46), v(0.09, 0.86, 0.62), v(0.16, 0.83, 0.78)], 0.050, 0.030, 7, 4), matt(0xd8342b))
+}
+
+/// An olive with a moustache and no patience.
+fn oliva(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 1.05)?
+    let skin = Stuff { color: hue(0x86a83a), rough: 0.12 }
+    m.clay([egg(v(0.0, 1.06, 0.13), v(0.290, 0.335, 0.285)), ball(v(0.0, 1.405, 0.13), 0.085).cut(0.05)], 0.020, 900, skin)?
+    m.repaint { p, n, s => Stuff { color: hue(0x5f7f24).lerp(hue(0x9dbd4a), unit01(0.5 + n.y * 0.6)), ..s } }
+    // the pepper is his haircut
+    m.clay([egg(v(0.0, 1.375, 0.13), v(0.085, 0.075, 0.085)), pill(v(0.0, 1.41, 0.13), v(0.045, 1.49, 0.17), 0.050, 0.018).melt(0.05)], 0.014, 220, gloss(0xd92c1c))?
+    // the pick goes straight through
+    m.add(bar(v(-0.47, 1.20, 0.19), v(0.47, 1.13, 0.15), 0.013, 0.013, 7), matt(0xdcae6a))
+    m.add(orb(v(-0.48, 1.20, 0.19), v(0.036, 0.036, 0.036), 9, 6), gloss(0xd92c1c)); m.add(orb(v(0.48, 1.13, 0.15), v(0.036, 0.036, 0.036), 9, 6), livery(0.2))
+    eyes(mut m, Eye { at: v(0.095, 1.125, -0.112), r: 0.078, look: v(-0.14, -0.05, -1.0), out: v(0.22, 0.10, -1.0), lid: 0.34, slant: 0.38, iris: 0x4a2a12 }, Stuff { color: hue(0x6e8f2c), rough: 0.15 })?
+    m.pair(pipe([v(0.018, 1.185, -0.185), v(0.095, 1.235, -0.180), v(0.185, 1.275, -0.120)], 0.030, 0.018, 7, 3), matt(0x2a1c10))
+    m.add(orb(v(0.0, 1.055, -0.180), v(0.050, 0.044, 0.050), 11, 7), Stuff { ..skin }.shade(1.15))
+    // the moustache
+    m.pair(pipe([v(0.004, 1.000, -0.190), v(0.080, 0.985, -0.190), v(0.165, 0.990, -0.150), v(0.215, 1.050, -0.115)], 0.036, 0.009, 8, 4), matt(0x2a1c10))
+    stroke(mut m, [v(-0.055, 0.915, -0.145), v(0.0, 0.932, -0.158), v(0.055, 0.915, -0.145)], 0.013, matt(0x3a1a12))
+}
+
+/// A pineapple on holiday. Tongue out, crown in the wind.
+fn ananas(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 1.02)?
+    let c = v(0.0, 1.04, 0.13); let r = v(0.275, 0.325, 0.27)
+    m.add(orb(c, r.mul(0.965), 22, 14), Stuff { color: hue(0xc9861d), rough: 0.5 })
+    // scales, in rows that wind around
+    for j in 0..8u64 { for i in 0..13u64 {
+        let y = -0.80 + j.to_f32() * 0.222; let a = TAU * (i.to_f32() + (if j % 2 == 0 { 0.0 } else { 0.5 })) / 13.0
+        let q = (1.0 - y * y).sqrt(); let d = v(cos(a) * q, y, sin(a) * q)
+        // room for the face
+        if d.z < -0.50 && y > -0.62 && y < 0.55 && d.x.abs() < 0.66 { continue }
+        let p = c.add(v(d.x * r.x, d.y * r.y, d.z * r.z)); let n = v(d.x / r.x, d.y / r.y, d.z / r.z).unit()
+        let f = bloodshot.Transform3D.look_at(p, p.sub(n), v(0.0, 1.0, 0.0)); let w: f32 = 0.070 * mix(0.45, 1.0, q); let h: f32 = 0.046
+        m.add_at(tile([(-w, 0.0), (0.0, -h), (w, 0.0), (0.0, h)], 0.024, 0.030), f.compose(at(0.0, 0.0, -0.010)), Stuff { color: hue(if (i + j) % 3 == 0 { 0xf7b733 } else { 0xeda424 }), rough: 0.38 })
+    } }
+    // crown
+    for ring in 0..3u64 { let n = 7 - ring * 2; for i in 0..n {
+        let a = TAU * (i.to_f32() + ring.to_f32() * 0.4) / n.to_f32(); let lean = 0.20 - ring.to_f32() * 0.075; let tall = 0.24 + ring.to_f32() * 0.085
+        let foot = v(cos(a) * 0.050, 1.325, 0.13 + sin(a) * 0.050)
+        leaf(mut m, foot, foot.add(v(cos(a) * lean, tall, sin(a) * lean + 0.07)), 0.046, -0.05, satin(if ring == 1 { 0x3f8f3a } else { 0x56a844 }))
+    } }
+    let skin = Stuff { color: hue(0xf4b53a), rough: 0.35 }
+    m.add(orb(v(0.0, 1.03, -0.035), v(0.205, 0.205, 0.115), 18, 10), skin)
+    eyes(mut m, Eye { at: v(0.088, 1.105, -0.125), r: 0.085, look: v(0.05, 0.10, -1.0), out: v(0.12, 0.08, -1.0), iris: 0x2b6fb0 }, skin)?
+    m.pair(pipe([v(0.045, 1.225, -0.130), v(0.10, 1.250, -0.128), v(0.155, 1.225, -0.105)], 0.013, 0.010, 6, 3), matt(0x7a4a12))
+    grin(mut m, v(0.0, 0.955, -0.128), 0.110, 0.075, -0.18)?
+    m.add(orb(v(0.028, 0.880, -0.160), v(0.036, 0.055, 0.020), 10, 7), satin(0xf0606a))
+    m.pair(orb(v(0.165, 1.020, -0.100), v(0.034, 0.022, 0.018), 9, 5), matt(0xf28a4a))
+}
+
+/// A bunch of grapes who would rather be asleep. The middle one does the driving.
+fn uva(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 1.0)?
+    let skin = Stuff { color: hue(0x7a46c0), rough: 0.14 }
+    let heads: [(f32, f32, f32, f32); 13] = [(0.0, 1.06, 0.04, 0.215), (0.225, 1.17, 0.13, 0.135), (-0.225, 1.18, 0.13, 0.135), (0.235, 0.97, 0.16, 0.125), (-0.235, 0.965, 0.16, 0.125), (0.10, 1.29, 0.12, 0.135), (-0.11, 1.30, 0.14, 0.13), (0.12, 1.16, 0.30, 0.135), (-0.12, 1.15, 0.30, 0.135), (0.0, 1.30, 0.28, 0.125), (0.0, 0.99, 0.33, 0.13), (0.14, 0.87, 0.26, 0.11), (-0.14, 0.865, 0.26, 0.11)]
+    for i in 0..heads.len() { let q = heads[i]; m.add(orb(v(q.0, q.1, q.2), v(q.3, q.3 * 1.04, q.3), if i == 0 { 22 } else { 14 }, if i == 0 { 14 } else { 9 }), skin.shade(0.82 + 0.36 * std.f32.fract(i.to_f32() * 0.618)))
+        m.repaint { p, n, s => Stuff { color: s.color.lerp(hue(0xc9a6f2), 0.35 * unit01(n.y)), ..s } } }
+    eyes(mut m, Eye { at: v(0.082, 1.095, -0.120), r: 0.075, look: v(0.0, -0.18, -1.0), out: v(0.24, 0.06, -1.0), lid: 0.52, slant: -0.10, iris: 0x5a2f8f }, skin.shade(1.2))?
+    stroke(mut m, [v(-0.040, 0.975, -0.150), v(0.0, 0.962, -0.158), v(0.045, 0.980, -0.150)], 0.012, matt(0x2c1244))
+    m.pair(orb(v(0.150, 1.010, -0.100), v(0.030, 0.018, 0.020), 8, 5), satin(0xe07acb))
+    m.add(pipe([v(0.0, 1.37, 0.16), v(0.01, 1.47, 0.17), v(0.05, 1.55, 0.21)], 0.026, 0.018, 7, 4), matt(0x7a5a2c))
+    // vine leaf worn as a cap, and a curl
+    for i in 0..5u64 { let a = PI * (0.10 + 0.20 * i.to_f32()) + PI * 0.5 - PI * 0.0; let d = v(cos(a) * 0.30, -0.03, sin(a) * 0.30); leaf(mut m, v(0.0, 1.435, 0.15), v(0.0, 1.425, 0.15).add(d), 0.085, 0.055, satin(0x5da33c)) }
+    for i in 0..3u64 { let a = -0.62 + i.to_f32() * 0.62; leaf(mut m, v(0.0, 1.435, 0.15), v(sin(a) * 0.27, 1.40, 0.15 - cos(a) * 0.27), 0.080, 0.05, satin(0x6bb546)) }
+    let curl: Vec<bloodshot.V3> = []; for i in 0..15u64 { let t = i.to_f32() / 14.0; let a = t * TAU * 2.0; curl.push(v(-0.05 - t * 0.24, 1.47 + cos(a) * 0.035 * (1.0 - t * 0.5), 0.18 + sin(a) * 0.035)) }
+    m.add(pipe(curl.view_of(), 0.010, 0.007, 5, 1), satin(0x86c65a))
+}
+
+/// Two cherries on one stem. The big one drives, the small one shouts directions.
+fn ciliegia(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 0.96)?
+    let skin = Stuff { color: hue(0xd9204a), rough: 0.07 }
+    m.clay([egg(v(-0.03, 1.05, 0.12), v(0.300, 0.285, 0.285)), egg(v(-0.03, 1.355, 0.12), v(0.10, 0.06, 0.10)).cut(0.09)], 0.020, 760, skin)?
+    m.repaint { p, n, s => Stuff { color: hue(0xb0123a).lerp(hue(0xf0446a), unit01(0.45 + n.y * 0.55)), ..s } }
+    let small = v(0.345, 1.235, 0.24)
+    m.add(orb(small, v(0.135, 0.128, 0.130), 16, 10), skin)
+    m.add(pipe([v(-0.03, 1.315, 0.12), v(-0.02, 1.48, 0.14), v(0.06, 1.63, 0.18), v(0.13, 1.70, 0.21)], 0.014, 0.017, 7, 4), satin(0x6f8f34))
+    m.add(pipe([v(0.345, 1.355, 0.24), v(0.335, 1.48, 0.235), v(0.25, 1.62, 0.22), v(0.13, 1.70, 0.21)], 0.012, 0.017, 7, 4), satin(0x6f8f34))
+    leaf(mut m, v(0.13, 1.70, 0.21), v(-0.12, 1.77, 0.32), 0.075, 0.06, satin(0x5fae45))
+    let e = Eye { at: v(0.088, 1.09, -0.130), r: 0.088, look: v(0.0, 0.0, -1.0), out: v(0.20, 0.06, -1.0), lid: 0.18, slant: -0.18, iris: 0x7a2b52 }
+    eye(mut m, Eye { at: v(0.062, 1.09, -0.135), ..e }, skin)?
+    eye(mut m, Eye { at: v(-0.122, 1.09, -0.135), out: v(-0.20, 0.06, -1.0), slant: 0.18, ..e }, skin)?
+    // lashes
+    for s in [1.0f32, -1.0] { for i in 0..3u64 { let x = -0.03 + s * (0.135 + i.to_f32() * 0.022); let y = 1.175 - i.to_f32() * 0.022; m.add(bar(v(x, y, -0.160), v(x + s * 0.036, y + 0.034, -0.170), 0.008, 0.003, 5), matt(INK)) } }
+    grin(mut m, v(-0.03, 0.955, -0.135), 0.082, 0.062, -0.22)?
+    m.add(orb(v(0.125, 1.005, -0.125), v(0.034, 0.022, 0.020), 9, 5), satin(0xff8fb0)); m.add(orb(v(-0.185, 1.005, -0.125), v(0.034, 0.022, 0.020), 9, 5), satin(0xff8fb0))
+    // the small one
+    let q = Eye { at: small.add(v(-0.045, 0.028, -0.108)), r: 0.040, look: v(-0.2, 0.1, -1.0), out: v(-0.10, 0.08, -1.0), iris: 0x7a2b52 }
+    eye(mut m, q, skin)?; eye(mut m, Eye { at: small.add(v(0.042, 0.028, -0.108)), out: v(0.25, 0.08, -1.0), ..q }, skin)?
+    m.add(orb(small.add(v(0.0, -0.048, -0.112)), v(0.028, 0.034, 0.018), 10, 6), Stuff { color: hue(0x5a0f16), rough: 0.3 })
+}
+
+/// A drop of blue curacao with a plan.
+fn goccia(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 1.0)?
+    let skin = Stuff { color: hue(0x12a5c9), rough: 0.05 }
+    m.clay([egg(v(0.0, 1.00, 0.12), v(0.300, 0.265, 0.280)), pill(v(0.0, 1.16, 0.13), v(0.0, 1.40, 0.18), 0.185, 0.060).melt(0.12), pill(v(0.0, 1.40, 0.18), v(0.02, 1.54, 0.32), 0.058, 0.016).melt(0.05)], 0.020, 1050, skin)?
+    m.repaint { p, n, s => Stuff { color: hue(0x0a6fb5).lerp(hue(0x46dbe6), unit01((p.y - 0.80) / 0.62 + n.y * 0.15)), ..s } }
+    // light bends at the bottom of a drop
+    m.pair(orb(v(0.205, 1.175, -0.030), v(0.026, 0.050, 0.020), 9, 6), lamp(0xdffcff, 0.09))
+    eyes(mut m, Eye { at: v(0.095, 1.060, -0.130), r: 0.085, look: v(0.12, 0.02, -1.0), out: v(0.22, 0.10, -1.0), lid: 0.24, slant: 0.24, iris: 0x0b3a66 }, skin.shade(0.8))?
+    m.add(pipe([v(0.030, 1.165, -0.190), v(0.10, 1.180, -0.185), v(0.19, 1.225, -0.130)], 0.022, 0.012, 6, 3), matt(0x0b3a66)); m.add(pipe([v(-0.035, 1.195, -0.180), v(-0.11, 1.255, -0.155), v(-0.19, 1.250, -0.110)], 0.022, 0.012, 6, 3), matt(0x0b3a66))
+    // half a grin with one tooth
+    stroke(mut m, [v(-0.085, 0.925, -0.148), v(-0.01, 0.905, -0.162), v(0.085, 0.925, -0.150), v(0.145, 0.975, -0.122)], 0.016, matt(0x083050))
+    m.add(bar(v(0.075, 0.922, -0.163), v(0.070, 0.878, -0.160), 0.017, 0.002, 6), satin(WHITE))
+    // drops that fly off behind
+    m.add(orb(v(0.10, 1.47, 0.44), v(0.036, 0.034, 0.045), 9, 6), skin); m.add(orb(v(-0.07, 1.36, 0.47), v(0.026, 0.024, 0.034), 8, 5), skin)
+    // cocktail stick umbrella behind the ear
+    m.add(bar(v(-0.24, 1.10, 0.12), v(-0.37, 1.40, 0.16), 0.009, 0.009, 5), matt(0xe2bf83))
+    let top = along(v(-0.375, 1.41, 0.16), v(-0.40, 1.0, 0.12))
+    m.add_at(turned([(0.150, -0.075), (0.154, -0.070), (0.0, 0.012)], 10, 20.0), top, livery(0.6)); m.add_at(turned([(0.0, 0.004), (0.148, -0.078)], 10, 20.0), top, matt(0xfff1d6))
+}
+
+/// A peanut from another age of racing. Leather helmet, worried eyes.
+fn nocciolina(mut m: Model) fails { bloodshot.Error } {
+    torso(mut m, 0.98)?
+    let shell = Stuff { color: hue(0xdcb375), rough: 0.7 }
+    m.clay([egg(v(0.0, 0.955, 0.13), v(0.245, 0.215, 0.235)), egg(v(0.0, 1.255, 0.14), v(0.215, 0.215, 0.215)).melt(0.13)], 0.019, 1050, shell)?
+    m.repaint { p, n, s => { let a = std.f32.atan2(p.x, p.z - 0.13) * 3.2; let k = sin(a * 2.0) * 0.5 + 0.5; let j = sin(p.y * 74.0 + sin(a) * 1.4) * 0.5 + 0.5; s.shade(0.72 + 0.34 * k * j + 0.12 * k) } }
+    // ribs of the shell
+    for i in 0..7u64 { let a = PI * (0.16 + 0.68 * i.to_f32() / 6.0); let d = v(cos(a), 0.0, sin(a)); m.add(pipe([v(d.x * 0.20, 0.80, 0.13 + d.z * 0.19), v(d.x * 0.246, 0.955, 0.13 + d.z * 0.238), v(d.x * 0.198, 1.11, 0.135 + d.z * 0.192), v(d.x * 0.216, 1.24, 0.14 + d.z * 0.216)], 0.010, 0.010, 5, 3), shell.shade(0.80)) }
+    let hide = Stuff { color: hue(0x6b3a20), rough: 0.55 }
+    m.clay([egg(v(0.0, 1.285, 0.150), v(0.236, 0.232, 0.232)), half(v(0.0, 1.300, 0.10), v(0.0, -1.0, -0.42)).keep(0.02), egg(v(0.215, 1.18, 0.16), v(0.045, 0.105, 0.085)).twin().melt(0.05)], 0.018, 620, hide)?
+    m.add(pipe([v(0.0, 1.40, -0.035), v(0.0, 1.525, 0.10), v(0.0, 1.48, 0.29), v(0.0, 1.30, 0.385)], 0.013, 0.013, 6, 4), hide.shade(0.7))
+    m.pair(pipe([v(0.225, 1.10, 0.14), v(0.20, 0.98, -0.02), v(0.10, 0.865, -0.085), v(0.0, 0.850, -0.095)], 0.014, 0.014, 6, 3), hide.shade(0.8))
+    goggles(mut m, 1.405, -0.030, 0.55, 0.222, 0.362, 0x7fc8dc)
+    eyes(mut m, Eye { at: v(0.085, 1.215, -0.062), r: 0.090, look: v(-0.16, 0.05, -1.0), out: v(0.14, 0.04, -1.0), iris: 0x4c7a3a }, shell)?
+    m.pair(pipe([v(0.030, 1.325, -0.105), v(0.085, 1.325, -0.110), v(0.150, 1.295, -0.085)], 0.012, 0.009, 6, 3), matt(0x5a3416))
+    // teeth held tight
+    m.clay([brick(v(0.0, 1.045, -0.080), v(0.088, 0.034, 0.030), 0.024)], 0.010, 160, matt(0x5a2a16))?
+    for i in 0..5u64 { m.add_at(crate(v(0.028, 0.040, 0.02), 0.005, 1, bloodshot.Transform3D {}), at((i.to_f32() - 2.0) * 0.031, 1.045, -0.106), satin(WHITE)) }
+}
+
+pub fn driver(n: u32) -> Model fails { bloodshot.Error } {
+    let m = Model.new(10 + n, DRIVER_NAMES[n.to_u64() - 1])
+    match n { 1 => fetta(mut m)?, 2 => cubetto(mut m)?, 3 => oliva(mut m)?, 4 => ananas(mut m)?, 5 => uva(mut m)?, 6 => ciliegia(mut m)?, 7 => goccia(mut m)?, _ => nocciolina(mut m)? }
+    m.settle(Shade { reach: 0.8, floor: .Some(0.35) }, [])
+    m
+}

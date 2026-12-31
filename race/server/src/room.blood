@@ -1,0 +1,472 @@
+/// A room: the people in it, and the race they are in. Ids are places in the list, people first and computer
+/// drivers after them, so in a race the id of a player is also the number of the kart.
+namespace server
+
+@derive(Copy, Eq)
+pub enum Stage { Closed, Lobby, Grid, Race, Results }
+
+/// Somebody's place. It outlives their connection by a minute.
+pub struct Seat {
+    /// Never used twice while the server runs.
+    pub key: u64
+    token: str
+    pub name: str
+    pub look: u8
+    pub ready: bool
+    pub conn: Option<u64>
+    /// When the connection went, in milliseconds.
+    gone: u64
+    /// The id this phone was told last.
+    told: u8
+    /// The kart in this race, .None for somebody who came after the start.
+    kart: Option<u8>
+    /// Shows the lobby, even if the others still look at the results.
+    in_lobby: bool
+    inputs: Inputs
+}
+
+pub struct Racer { key: u64, name: str, look: u8 }
+
+pub struct Room {
+    pub code: str
+    pub stage: Stage
+    pub set: rules.Settings
+    pub seats: Vec<Seat>
+    /// Who opened the room. While they are away somebody else is host.
+    owner: u64
+    host: u64
+    racers: Vec<Racer>
+    world: rules.World
+    go: u32
+    /// The tick at which the race is over whatever happens.
+    ends: u32
+    over: bool
+    /// What happened since the last snapshot, and in this tick.
+    since: Vec<(u8, rules.Happening)>
+    just: Vec<(u8, rules.Happening)>
+    wants: Vec<rules.Controls>
+    order: Vec<u8>
+    times: Vec<u32>
+}
+
+const SEATS: u64 = 12
+const SEAT_KEPT: u64 = 60_000
+/// Eight seconds of lights, with time to build the course and fly over it, half a minute for the rest once the first person is home, two seconds to look at the line.
+const LIGHTS: u32 = 480
+const LAST_CALL: u32 = 1800
+const AFTERGLOW: u32 = 120
+/// Nobody needs four minutes for a lap.
+const LONGEST_LAP: u32 = 14400
+
+fn Room.new(code: str) -> Room {
+    Room {
+        code: code.clone(), stage: .Lobby, set: rules.Settings {}, seats: [], owner: 0, host: 0, racers: []
+        world: rules.World.new(0, 1, 1, 1), go: 0, ends: 0, over: false, since: [], just: [], wants: [], order: [], times: []
+    }
+}
+
+fn Room.seat_of(r: Room, key: u64) -> Option<u64> { r.seats.find_index { x => x.key == key } }
+
+fn Room.racing(r: Room) -> bool { r.stage is .Grid || r.stage is .Race }
+
+/// The owner if they are here, otherwise whoever has been here longest.
+fn Room.pick_host(mut r: Room) {
+    let host: u64 = 0
+    for x in r.seats {
+        if x.conn is .None { continue }
+        if x.key == r.owner { host = x.key; break }
+        if host == 0 { host = x.key }
+    }
+    if host != 0 { r.host = host }
+    // Nobody left who opened it: from now on it belongs to the host.
+    if r.seat_of(r.owner) is .None { r.owner = r.host }
+}
+
+fn Room.bots(r: Room) -> u64 { std.num.min<u64>(r.set.bots.to_u64(), SEATS - r.seats.len()) }
+
+/// Everybody as the lobby shows them.
+fn Room.guests(r: Room) -> Vec<rules.Player> {
+    let out: Vec<rules.Player> = Vec.with_capacity(SEATS)
+    for i in 0..r.seats.len() {
+        let x = r.seats.view_of()[i..i + 1]
+        out.push(rules.Player { id: i.to_u8(), name: x[0].name.clone(), look: x[0].look, bot: false, ready: x[0].ready, online: x[0].conn.is_some() })
+    }
+    for k in 0..r.bots() {
+        out.push(rules.Player { id: out.len().to_u8(), name: bot_name(k), look: bot_look(k), bot: true, ready: true, online: true })
+    }
+    out
+}
+
+fn bot_look(k: u64) -> u8 { ((k * 5 + 3) % 8).to_u8() }
+
+/// Everybody in the race, in the order of the karts.
+fn Room.drivers(r: Room) -> Vec<rules.Player> {
+    let out: Vec<rules.Player> = Vec.with_capacity(SEATS)
+    for i in 0..r.racers.len() {
+        let key = r.racers[i].key
+        let here = if r.seat_of(key) is .Some(x) { r.seats[x].conn.is_some() } else { key == 0 }
+        out.push(rules.Player { id: i.to_u8(), name: r.racers[i].name.clone(), look: r.racers[i].look, bot: key == 0, ready: true, online: here })
+    }
+    out
+}
+
+fn Server.open_rooms(s: Server) -> u64 {
+    let n: u64 = 0
+    for r in s.rooms { if !(r.stage is .Closed) { n += 1 } }
+    n
+}
+
+/// One message from a phone.
+fn Server.hear(mut s: Server, i: u64, move m: rules.ToServer) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    if m is .Ping { at } {
+        let tick = if s.conns[i].room is .Some(r) { s.rooms[r].world.tick } else { 0 }
+        s.say(i, .Pong { at, tick })
+        return
+    }
+    let .Some(r) = s.conns[i].room else {
+        if m is .Hello { version, room, token, name, look } { s.hello(i, version, room, token, name, look) }
+        return
+    }
+    let key = s.conns[i].seat
+    let .Some(x) = s.rooms[r].seat_of(key) else { return }
+    let host = s.rooms[r].host == key
+    let stage = s.rooms[r].stage
+    match m {
+        .Drive { seq, last } => {
+            if s.rooms[r].racing() { s.rooms[r].seats[x].inputs.take_in(seq, last) }
+        }
+        .Ready { ready } => {
+            if stage is .Lobby && s.rooms[r].seats[x].ready != ready {
+                s.rooms[r].seats[x].ready = ready
+                s.show_lobby(r)
+            }
+        }
+        .Set { settings } => {
+            if !host || s.rooms[r].racing() { return }
+            s.rooms[r].set = rules.Settings {
+                course: std.num.min<u64>(settings.course.to_u64(), s.courses.len() - 1).to_u8()
+                laps: std.num.clamp<u8>(settings.laps, 1, 9)
+                bots: std.num.min<u8>(settings.bots, 11)
+                level: std.num.min<u8>(settings.level, 2)
+            }
+            s.show_lobby(r)
+        }
+        .Start => { if host && stage is .Lobby { s.start(r) } }
+        .Again => { if stage is .Results { s.again(r, x) } }
+        .Hello { .. } | .Ping { .. } => {}
+    }
+}
+
+fn Server.refuse(mut s: Server, i: u64, why: u8) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    s.say(i, .Refused { why })
+}
+
+fn Server.hello(mut s: Server, i: u64, version: u8, room: str, token: str, name: str, look: u8) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
+    if version != rules.WIRE_VERSION { s.refuse(i, 3); return }
+    // Slow enough that nobody finds a room by trying codes.
+    s.conns[i].hellos += 1
+    let who = s.conns[i].address
+    let guest = s.guests.get(who, s.now)
+    let allowed = guest.hellos.take(s.now, 90, 90)
+    let opens = room.is_empty() && allowed && guest.rooms.take(s.now, 10, 10)
+    s.guests.put(who, guest)
+    if !allowed || s.conns[i].hellos > 8 || (room.is_empty() && !opens) { s.goodbye(i, 1013); return }
+
+    if room.is_empty() {
+        let .Some(r) = s.open_room() else { s.goodbye(i, 1013); return }
+        s.sit(i, r, name, look)
+        return
+    }
+    let code = read_code(room)
+    let found = s.rooms.find_index { x => !(x.stage is .Closed) && !code.is_empty() && x.code == code }
+    let .Some(r) = found else { s.refuse(i, 1); return }
+    if !token.is_empty() {
+        let mine = s.rooms[r].seats.find_index { x => x.token == token }
+        if mine is .Some(x) { s.come_back(i, r, x); return }
+    }
+    if s.rooms[r].racing() { s.refuse(i, 4); return }
+    if s.rooms[r].seats.len() >= SEATS { s.refuse(i, 2); return }
+    s.sit(i, r, name, look)
+}
+
+/// When every room is taken, one where everybody has gone makes place before its minute is over.
+fn Server.make_place(mut s: Server) -> bool needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let empty = s.rooms.find_index { r => !(r.stage is .Closed) && r.stage != .Race && r.present().is_empty() }
+    let .Some(r) = empty else { return false }
+    while !(s.rooms[r].stage is .Closed) { s.unseat(r, 0) }
+    true
+}
+
+fn Server.open_room(mut s: Server) -> Option<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
+    if s.open_rooms() >= s.options.rooms && !s.make_place() { return .None }
+    for _ in 0..200 {
+        let four = std.sys.Random.bytes(4) ?? return .None
+        let .Some(code) = code_of(four) else { continue }
+        let taken = s.rooms.any { x => !(x.stage is .Closed) && x.code == code }
+        if taken { continue }
+        s.note("room $code opened")
+        let empty = s.rooms.find_index { x => x.stage is .Closed }
+        if empty is .Some(r) {
+            s.rooms[r] = Room.new(code)
+            return .Some(r)
+        }
+        s.rooms.push(Room.new(code))
+        return .Some(s.rooms.len() - 1)
+    }
+    .None
+}
+
+/// Somebody new sits down.
+fn Server.sit(mut s: Server, i: u64, r: u64, name: str, look: u8) needs { std.sys.Net, std.sys.Poll, std.sys.Random, std.os.Libc } {
+    let random = std.sys.Random.bytes(16) ?? { s.goodbye(i, 1011); return }
+    s.keys += 1
+    let place = s.rooms[r].seats.len()
+    s.rooms[r].seats.push(Seat {
+        key: s.keys, token: hex(random), name: clean_name(name, place), look, ready: false, conn: .Some(i), gone: 0
+        told: 255, kart: .None, in_lobby: true, inputs: Inputs.new()
+    })
+    s.conns[i].room = .Some(r)
+    s.conns[i].seat = s.keys
+    if s.rooms[r].owner == 0 { s.rooms[r].owner = s.keys }
+    s.rooms[r].pick_host()
+    s.show_lobby(r)
+}
+
+/// Somebody with a token gets their place back, whatever the room is doing.
+fn Server.come_back(mut s: Server, i: u64, r: u64, x: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    if s.rooms[r].seats[x].conn is .Some(old) {
+        // The old connection has not noticed yet that it is dead, or the game is open twice.
+        s.conns[old].room = .None
+        s.goodbye(old, 4001)
+    }
+    s.rooms[r].seats[x].conn = .Some(i)
+    s.rooms[r].seats[x].told = 255
+    s.rooms[r].seats[x].inputs = Inputs.new()
+    s.conns[i].room = .Some(r)
+    s.conns[i].seat = s.rooms[r].seats[x].key
+    s.rooms[r].pick_host()
+    if s.rooms[r].seats[x].in_lobby || s.rooms[r].seats[x].kart is .None { s.show_lobby(r); return }
+    s.welcome(r, x, s.rooms[r].seats[x].kart ?? 0)
+    s.say(i, s.rooms[r].grid())
+    if s.rooms[r].stage is .Results { s.say(i, s.rooms[r].results()) }
+}
+
+fn Room.grid(r: Room) -> rules.ToClient {
+    .Grid { settings: r.set, players: r.drivers(), tick: r.world.tick, go_tick: r.go }
+}
+
+fn Room.results(r: Room) -> rules.ToClient { .Results { order: r.order.clone(), times: r.times.clone() } }
+
+fn Server.welcome(mut s: Server, r: u64, x: u64, id: u8) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let .Some(i) = s.rooms[r].seats[x].conn else { return }
+    if s.rooms[r].seats[x].told == id { return }
+    s.rooms[r].seats[x].told = id
+    s.say(i, .Welcome { id, room: s.rooms[r].code.clone(), token: s.rooms[r].seats[x].token.clone() })
+}
+
+/// The seats whose phones are connected now. Sending can close a connection and so change the list.
+fn Room.present(r: Room) -> Vec<u64> { [x.key for x in r.seats if x.conn.is_some()] }
+
+/// Tells everybody who sees the lobby how it looks now.
+fn Server.show_lobby(mut s: Server, r: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    for key in s.rooms[r].present() {
+        let .Some(x) = s.rooms[r].seat_of(key) else { continue }
+        if !s.rooms[r].seats[x].in_lobby { continue }
+        s.welcome(r, x, x.to_u8())
+        if s.rooms[r].seat_of(key) is .None { continue }
+        let .Some(i) = s.rooms[r].seats[x].conn else { continue }
+        let host = s.rooms[r].seat_of(s.rooms[r].host) ?? 0
+        s.say(i, .Lobby { host: host.to_u8(), settings: s.rooms[r].set, players: s.rooms[r].guests() })
+    }
+}
+
+/// A connection ended. The seat waits for it.
+fn Server.went(mut s: Server, r: u64, key: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let .Some(x) = s.rooms[r].seat_of(key) else { return }
+    s.rooms[r].seats[x].conn = .None
+    s.rooms[r].seats[x].gone = s.now
+    s.rooms[r].seats[x].ready = false
+    s.rooms[r].pick_host()
+    s.settle(r)
+}
+
+/// Somebody who says goodbye does not come back, so the seat is free at once.
+fn Server.leaves(mut s: Server, r: u64, key: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let .Some(x) = s.rooms[r].seat_of(key) else { return }
+    if s.rooms[r].seats[x].conn is .Some(i) { s.conns[i].room = .None }
+    s.unseat(r, x)
+}
+
+fn Server.unseat(mut s: Server, r: u64, x: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let _ = try s.rooms[r].seats.remove(x)
+    if s.rooms[r].seats.is_empty() {
+        s.rooms[r].stage = .Closed
+        s.note("room ${s.rooms[r].code} closed")
+        return
+    }
+    s.rooms[r].pick_host()
+    s.settle(r)
+}
+
+/// After somebody came or went.
+fn Server.settle(mut s: Server, r: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    if s.rooms[r].racing() || s.rooms[r].stage is .Closed { return }
+    if s.rooms[r].stage is .Results { s.back_if_all(r) }
+    s.show_lobby(r)
+}
+
+/// Seats that waited long enough.
+fn Server.empty_seats(mut s: Server) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    for r in 0..s.rooms.len() {
+        let now = s.now
+        while !(s.rooms[r].stage is .Closed) {
+            let left = s.rooms[r].seats.find_index { x => x.conn is .None && now.saturating_sub(x.gone) > SEAT_KEPT }
+            let .Some(x) = left else { break }
+            s.unseat(r, x)
+        }
+    }
+}
+
+/// From the results to the lobby. The host takes everybody along; anybody else goes ahead alone.
+fn Server.again(mut s: Server, r: u64, x: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    s.rooms[r].seats[x].in_lobby = true
+    if s.rooms[r].seats[x].key == s.rooms[r].host { s.to_lobby(r) } else { s.back_if_all(r) }
+    s.show_lobby(r)
+}
+
+fn Server.back_if_all(mut s: Server, r: u64) {
+    let still = s.rooms[r].seats.any { x => x.conn.is_some() && !x.in_lobby }
+    if !still { s.to_lobby(r) }
+}
+
+fn Server.to_lobby(mut s: Server, r: u64) {
+    s.rooms[r].stage = .Lobby
+    for x in 0..s.rooms[r].seats.len() {
+        s.rooms[r].seats[x].in_lobby = true
+        s.rooms[r].seats[x].ready = false
+        s.rooms[r].seats[x].kart = .None
+    }
+}
+
+fn Server.start(mut s: Server, r: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.os.Libc } {
+    let bots = s.rooms[r].bots()
+    s.rooms[r].racers.clear()
+    for x in 0..s.rooms[r].seats.len() {
+        s.rooms[r].seats[x].kart = .Some(x.to_u8())
+        s.rooms[r].seats[x].in_lobby = false
+        s.rooms[r].seats[x].inputs = Inputs.new()
+        let one = Racer { key: s.rooms[r].seats[x].key, name: s.rooms[r].seats[x].name.clone(), look: s.rooms[r].seats[x].look }
+        s.rooms[r].racers.push(one)
+    }
+    for k in 0..bots { s.rooms[r].racers.push(Racer { key: 0, name: bot_name(k), look: bot_look(k) }) }
+    let n = s.rooms[r].racers.len()
+    let set = s.rooms[r].set
+    let seed = (std.hash.mix64(std.sys.Clock.now()) & 0xFFFF_FFFF).to_u32()
+    s.rooms[r].world = rules.World.new(set.course, n.to_u8(), set.laps, seed)
+    s.rooms[r].world.start(s.courses[set.course.to_u64()])
+    s.rooms[r].go = s.rooms[r].world.tick + LIGHTS
+    s.rooms[r].ends = s.rooms[r].go + LONGEST_LAP * set.laps.to_u32()
+    s.rooms[r].over = false
+    s.rooms[r].since.clear()
+    s.rooms[r].wants = Vec.filled(n, rules.Controls {})
+    s.rooms[r].stage = .Grid
+    s.note("room ${s.rooms[r].code} race started: ${n - bots} people, $bots computer drivers, course ${set.course}, ${set.laps} laps")
+    for key in s.rooms[r].present() {
+        let .Some(x) = s.rooms[r].seat_of(key) else { continue }
+        s.welcome(r, x, x.to_u8())
+        if s.rooms[r].seats[x].conn is .Some(i) { s.say(i, s.rooms[r].grid()) }
+    }
+}
+
+/// One tick of one race.
+fn Server.tick_room(mut s: Server, r: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    s.rooms[r].tick(s.courses)
+    // Every third tick, but not all rooms in the same one.
+    if (s.rooms[r].world.tick.to_u64() + r) % 3 == 0 { s.snapshots(r) }
+    if s.rooms[r].over { s.finish(r) }
+}
+
+fn Room.tick(mut r: Room, courses: [rules.Course]) {
+    let c = r.set.course.to_u64()
+    let lights = r.stage is .Grid
+    for x in 0..r.seats.len() {
+        let .Some(k) = r.seats[x].kart else { continue }
+        let kart = k.to_u64()
+        let want = r.seats[x].inputs.next()
+        // The computer drives for a phone that is gone or has said nothing for a second. After the finish the world does.
+        let drives = r.seats[x].conn.is_some() && r.seats[x].inputs.dry < 60
+        r.wants[kart] = if drives || r.world.done[kart] != 0 { want } else { rules.think(courses[c], r.world, k, 1) }
+    }
+    if lights {
+        r.world.tick += 1
+        if r.world.tick >= r.go { r.stage = .Race }
+        return
+    }
+    for k in 0..r.racers.len() {
+        let key = r.racers[k].key
+        if r.world.done[k] != 0 { continue }
+        if key == 0 { r.wants[k] = rules.think(courses[c], r.world, k.to_u8(), r.set.level) }
+        else if r.seat_of(key) is .None { r.wants[k] = rules.think(courses[c], r.world, k.to_u8(), 1) }
+    }
+    r.just.clear()
+    r.world.step(courses[c], r.wants, mut r.just)
+    // A snapshot carries what happened in three ticks. The limit is for a room where nobody listens.
+    for h in r.just { if r.since.len() < 96 { r.since.push(h) } }
+
+    let home: u64 = 0
+    let people: u64 = 0
+    for x in r.seats {
+        let .Some(k) = x.kart else { continue }
+        people += 1
+        if r.world.done[k.to_u64()] != 0 { home += 1 }
+    }
+    let now = r.world.tick
+    if home > 0 { r.ends = std.num.min<u32>(r.ends, now + (if home == people { AFTERGLOW } else { LAST_CALL })) }
+    if now >= r.ends { r.over = true }
+}
+
+/// About two thirds of a second of snapshots. A bad phone network has half a second there and back.
+const MOST_IN_FLIGHT: u64 = 6000
+
+fn Server.snapshots(mut s: Server, r: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    for x in 0..s.rooms[r].seats.len() {
+        let .Some(i) = s.rooms[r].seats[x].conn else { continue }
+        if s.rooms[r].seats[x].kart is .None { continue }
+        // Old news is worth nothing: a phone that has not confirmed the last ones gets a newer one later instead.
+        if s.conns[i].waiting() || in_flight(s.conns[i].fd) > MOST_IN_FLIGHT { s.meter.held += 1; continue }
+        let snap = s.rooms[r].world.snapshot(s.rooms[r].seats[x].inputs.used, s.rooms[r].since)
+        s.say(i, .State { snap })
+        s.meter.snapshots += 1
+        s.meter.bytes += s.scratch.len() + 4
+    }
+    s.rooms[r].since.clear()
+}
+
+fn Server.finish(mut s: Server, r: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    s.rooms[r].stage = .Results
+    s.rooms[r].rank()
+    let home: u64 = 0
+    for t in s.rooms[r].times { if t > 0 { home += 1 } }
+    s.note("room ${s.rooms[r].code} race finished: $home of ${s.rooms[r].racers.len()} arrived in ${(s.rooms[r].world.tick - s.rooms[r].go) / 60} s")
+    for key in s.rooms[r].present() {
+        let .Some(x) = s.rooms[r].seat_of(key) else { continue }
+        if s.rooms[r].seats[x].kart is .None { continue }
+        if s.rooms[r].seats[x].conn is .Some(i) { s.say(i, s.rooms[r].results()) }
+    }
+    s.settle(r)
+}
+
+/// Who came when, and for the ones still on the road where they were. `times[i]` belongs to `order[i]`.
+fn Room.rank(mut r: Room) {
+    let n = r.racers.len()
+    let line: Vec<(u64, u8)> = []
+    for k in 0..n { line.push((r.world.place(k.to_u8()).to_u64(), k.to_u8())) }
+    line.sort_by { a, b => a.0.cmp(b.0) }
+    r.order.clear()
+    r.times.clear()
+    for p in line {
+        let done = r.world.done[p.1.to_u64()].to_u64()
+        r.order.push(p.1)
+        r.times.push(if done == 0 { 0 } else { (done.saturating_sub(r.go.to_u64()) * 1000 / 60).to_u32() })
+    }
+}

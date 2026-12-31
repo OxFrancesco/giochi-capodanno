@@ -1,0 +1,153 @@
+/// The land: noise, the shapes the course asks for, and then every road cut into it.
+namespace rules
+
+/// How far the land stays below the road, so the two never fight over a pixel.
+priv const BELOW: f32 = 0.3
+
+priv fn raw_land(p: Plan, n: noise.Noise, x: f32, z: f32) -> f32 {
+    let w = p.wild
+    let h = w.base
+    // Turned a little, so no ridge runs exactly along the grid.
+    if w.rough > 0.0 {
+        let u = (x * 0.83 + z * 0.56) / w.wide
+        let v = (z * 0.83 - x * 0.56) / w.wide
+        let r = if w.ridges { n.fractal2(u, v, noise.Fractal { kind: .Ridged, octaves: w.octaves, gain: 0.36 }).value * 2.0 - 0.6 } else { n.fractal2(u, v, noise.Fractal { octaves: w.octaves }).value * 1.6 }
+        h += r * w.rough
+    }
+    for l in p.land {
+        let far = to_line(x, z, l)
+        if l.ragged > 0.0 && far < l.radius + l.soft + l.ragged { far += n.fractal2(x / 45.0 + 9.0, z / 45.0, noise.Fractal { octaves: 2 }).value * 2.0 * l.ragged }
+        if far >= l.radius + l.soft { continue }
+        let much = 1.0 - ease((far - l.radius) / std.f32.max(l.soft, 0.01))
+        h = if l.add { h + l.level * much } else { mix(h, l.level, much) }
+    }
+    h
+}
+priv fn to_line(x: f32, z: f32, l: Lay) -> f32 {
+    let dx = l.bx - l.ax
+    let dz = l.bz - l.az
+    let long = dx * dx + dz * dz
+    if l.square {
+        let d = std.f32.max(std.f32.sqrt(long), 0.01)
+        let along = ((x - l.ax) * dx + (z - l.az) * dz) / d
+        let across = ((x - l.ax) * dz - (z - l.az) * dx) / d
+        return std.f32.max(across.abs(), std.f32.max(-along, along - d) + l.radius)
+    }
+    let t = if long > 0.0 { limit(((x - l.ax) * dx + (z - l.az) * dz) / long, 0.0, 1.0) } else { 0.0 }
+    let ex = x - l.ax - dx * t
+    let ez = z - l.az - dz * t
+    std.f32.sqrt(ex * ex + ez * ez)
+}
+
+fn Course.raise_land(mut c: Course) {
+    let n = c.land_n
+    let side = c.it.size * 0.5
+    let field = noise.Noise { seed: c.it.seed }
+    for j in 0..n {
+        for i in 0..n { c.heights.push(raw_land(c.it, field, i.to_f32() * c.land_step - side, j.to_f32() * c.land_step - side)) }
+    }
+    // Near a road each point goes to the road's height. Where two roads are near, the nearer one counts more.
+    let sums: Vec<f32> = Vec.filled(n * n, 0.0)
+    let weights: Vec<f32> = Vec.filled(n * n, 0.0)
+    let most: Vec<f32> = Vec.filled(n * n, 0.0)
+    for k in 0..c.all.len() {
+        let me = c.all[k]
+        let far = me.half + c.it.wild.blend
+        let box = c.points_near(me.at, far)
+        for j in box.2..box.3 + 1 {
+            for i in box.0..box.1 + 1 {
+                let dx = i.to_f32() * c.land_step - side - me.at.x
+                let dz = j.to_f32() * c.land_step - side - me.at.z
+                let d = std.f32.sqrt(dx * dx + dz * dz)
+                let v = j * n + i
+                let edge = d - me.half
+                if edge < c.clear[v] { c.clear[v] = edge }
+                if me.bridge || me.surface is .Void || d > far { continue }
+                // Only the pieces beside this point speak for it.
+                if (dx * me.ahead.x + dz * me.ahead.z).abs() > 4.0 { continue }
+                let flat = me.right.x * me.right.x + me.right.z * me.right.z
+                let x = limit((dx * me.right.x + dz * me.right.z) / flat, -me.half - 1.0, me.half + 1.0)
+                let much = 1.0 - ease((edge - 5.0) / (c.it.wild.blend - 5.0))
+                let w = much * much * much * much + 0.00001
+                sums[v] += (me.at.y + me.right.y * x - BELOW) * w
+                weights[v] += w
+                if much > most[v] { most[v] = much }
+            }
+        }
+    }
+    for v in 0..n * n {
+        if weights[v] > 0.0 { c.heights[v] = mix(c.heights[v], sums[v] / weights[v], most[v]) }
+    }
+    c.press_land()
+}
+
+/// The points of the land's grid around a place: from x, to x, from z, to z.
+fn Course.points_near(c: Course, p: math.Vec3, far: f32) -> (u64, u64, u64, u64) {
+    let side = c.it.size * 0.5
+    let top = (c.land_n - 1).to_f32()
+    let lo_x = limit(std.f32.floor((p.x - far + side) / c.land_step), 0.0, top).to_u64()
+    let hi_x = limit(std.f32.ceil((p.x + far + side) / c.land_step), 0.0, top).to_u64()
+    let lo_z = limit(std.f32.floor((p.z - far + side) / c.land_step), 0.0, top).to_u64()
+    let hi_z = limit(std.f32.ceil((p.z + far + side) / c.land_step), 0.0, top).to_u64()
+    (lo_x, hi_x, lo_z, hi_z)
+}
+
+/// No land may stick out of any road. Pushes down the corners of each square that does.
+fn Course.press_land(mut c: Course) {
+    let side = c.it.size * 0.5
+    for round in 0..3 {
+        for k in 0..c.all.len() {
+            let me = c.all[k]
+            if me.surface is .Void { continue }
+            for m in 0..9 {
+                let x = (m.to_f32() / 4.0 - 1.0) * (me.half + 0.6)
+                let p = me.at.add(me.right.scale(x))
+                let over = c.land(p.x, p.z) - (p.y - BELOW * 0.6)
+                if over <= 0.0 { continue }
+                let i = limit((p.x + side) / c.land_step, 0.0, (c.land_n - 2).to_f32()).to_u64()
+                let j = limit((p.z + side) / c.land_step, 0.0, (c.land_n - 2).to_f32()).to_u64()
+                for v in [j * c.land_n + i, j * c.land_n + i + 1, (j + 1) * c.land_n + i, (j + 1) * c.land_n + i + 1] { c.heights[v] -= over }
+            }
+        }
+    }
+}
+
+/// The height of the land alone, without roads. Beyond the edge it goes on as it was at the edge.
+pub fn Course.land(c: Course, x: f32, z: f32) -> f32 { c.slope(x, z).0 }
+
+/// Height, and how much it rises per metre along x and along z.
+fn Course.slope(c: Course, x: f32, z: f32) -> (f32, f32, f32) {
+    let n = c.land_n
+    let u = limit((x + c.it.size * 0.5) / c.land_step, 0.0, (n - 1).to_f32())
+    let v = limit((z + c.it.size * 0.5) / c.land_step, 0.0, (n - 1).to_f32())
+    let i = std.num.min(u.to_u64(), n - 2)
+    let j = std.num.min(v.to_u64(), n - 2)
+    let fx = u - i.to_f32()
+    let fz = v - j.to_f32()
+    let k = j * n + i
+    let low = c.heights[k]
+    let high = c.heights[k + n + 1]
+    let side = if fx > fz { c.heights[k + 1] } else { c.heights[k + n] }
+    let gx = if fx > fz { side - low } else { high - side }
+    let gz = if fx > fz { high - side } else { side - low }
+    (low + gx * fx + gz * fz, gx / c.land_step, gz / c.land_step)
+}
+
+/// What the land is made of at a place.
+pub fn Course.land_surface(c: Course, x: f32, z: f32) -> Surface {
+    let h = c.slope(x, z)
+    c.made_of(x, z, h.0, h.1 * h.1 + h.2 * h.2)
+}
+fn Course.made_of(c: Course, x: f32, z: f32, y: f32, steep: f32) -> Surface {
+    let p: view Plan = c.it
+    if y < p.sea - 0.5 { return if p.void { Surface.Void } else { Surface.Water } }
+    for l in p.pools {
+        if y < l.y - 0.5 && (x - l.x) * (x - l.x) + (z - l.z) * (z - l.z) < l.radius * l.radius { return .Water }
+    }
+    for a in p.patches {
+        if (x - a.x) * (x - a.x) + (z - a.z) * (z - a.z) < a.radius * a.radius { return a.surface }
+    }
+    if y < p.sea + p.wild.shore_high && !p.void { return p.wild.shore }
+    if steep > p.wild.steep_from * p.wild.steep_from { return p.wild.steep }
+    if y > p.wild.top_from { p.wild.top } else { p.wild.surface }
+}

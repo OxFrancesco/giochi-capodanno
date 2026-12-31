@@ -1,0 +1,106 @@
+/// The files the server gives out, all read into memory at the start, so a path from outside only ever
+/// looks up a key. With `watch` a file is read again when it changed, for working on the game.
+namespace server
+
+pub struct File {
+    pub kind: str
+    pub plain: Vec<u8>
+    /// Empty when packing it does not help.
+    pub packed: Vec<u8>
+    /// Hash of the content, without quotes.
+    pub tag: str
+    changed: std.time.Timestamp
+}
+
+pub struct Files {
+    root: str
+    watch: bool
+    at: Map<str, u64>
+    pub all: Vec<File>
+}
+
+fn kind_of(name: str) -> (str, bool) {
+    if name.ends_with(".html") { return ("text/html; charset=utf-8", true) }
+    if name.ends_with(".js") || name.ends_with(".mjs") { return ("text/javascript; charset=utf-8", true) }
+    if name.ends_with(".wasm") { return ("application/wasm", true) }
+    if name.ends_with(".pack") { return ("application/octet-stream", true) }
+    if name.ends_with(".css") { return ("text/css; charset=utf-8", true) }
+    if name.ends_with(".json") { return ("application/json", true) }
+    if name.ends_with(".webmanifest") { return ("application/manifest+json", true) }
+    if name.ends_with(".svg") { return ("image/svg+xml", true) }
+    if name.ends_with(".txt") { return ("text/plain; charset=utf-8", true) }
+    if name.ends_with(".png") { return ("image/png", false) }
+    if name.ends_with(".jpg") || name.ends_with(".jpeg") { return ("image/jpeg", false) }
+    if name.ends_with(".webp") { return ("image/webp", false) }
+    if name.ends_with(".avif") { return ("image/avif", false) }
+    if name.ends_with(".ico") { return ("image/x-icon", false) }
+    if name.ends_with(".woff2") { return ("font/woff2", false) }
+    ("application/octet-stream", false)
+}
+
+pub fn Files.open(root: str, watch: bool) -> Files needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = Files { root: root.clone(), watch, at: Map.new(), all: [] }
+    f.walk("")?
+    f
+}
+
+/// Reads the folder `under` and everything in it. Hidden files and links stay out.
+fn Files.walk(mut f: Files, under: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("${f.root}/$under")? {
+        if e.name.starts_with(".") { continue }
+        let key = if under.is_empty() { e.name.clone() } else { "$under/${e.name}" }
+        match e.kind {
+            .Dir => f.walk(key)?,
+            .File => f.read(key)?,
+            _ => {}
+        }
+    }
+}
+
+fn Files.read(mut f: Files, key: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${f.root}/$key"
+    let changed = std.sys.Fs.stat(path)?.modified
+    let plain = std.sys.Fs.read(path)?
+    let (kind, packs) = kind_of(key)
+    let packed: Vec<u8> = []
+    if packs && !f.watch && plain.len() > 512 {
+        packed = std.compress.gzip.compress(plain)
+        if packed.len() * 20 > plain.len() * 19 { packed = [] }
+    }
+    let hash = std.hash.blake3(plain)
+    let file = File { kind, plain, packed, tag: hex(hash[0..12]), changed }
+    if f.at.lookup(key) is .Some(i) { f.all[i] = file } else {
+        f.at.insert(key.clone(), f.all.len())
+        f.all.push(file)
+    }
+}
+
+/// Only plain names separated by single slashes: letters, digits, `.`, `_`, `-`, and none starts with a dot.
+fn is_plain(key: [u8]) -> bool {
+    if key.is_empty() || key.len() > 200 { return false }
+    let before: u8 = '/'
+    for c in key {
+        let ok = is_letter(c) || (c >= '0' && c <= '9') || c == '_' || c == '-' || ((c == '.' || c == '/') && before != '/')
+        if !ok { return false }
+        before = c
+    }
+    before != '/'
+}
+
+/// The file at a path such as `/packs/common.pack`. `/` and `/ABCD` are the game itself.
+pub fn Files.find(mut f: Files, path: [u8]) -> Option<u64> needs { std.sys.Fs } {
+    if path.is_empty() || path[0] != '/' { return .None }
+    let name = path[1..]
+    let is_room = name.len() == 4 && is_letter(name[0]) && is_letter(name[1]) && is_letter(name[2]) && is_letter(name[3])
+    let key = if name.is_empty() || is_room { "index.html" } else if is_plain(name) { std.bytes.to_str(name) ?? return .None } else { return .None }
+    if f.watch { f.look_again(key) }
+    f.at.lookup(key)
+}
+
+fn Files.look_again(mut f: Files, key: str) needs { std.sys.Fs } {
+    // Gone, or being written right now: the copy in memory stays.
+    let now = std.sys.Fs.stat("${f.root}/$key") ?? return
+    if !(now.kind is .File) { return }
+    let same = if f.at.lookup(key) is .Some(i) { f.all[i].changed == now.modified && f.all[i].plain.len() == now.len } else { false }
+    if !same { let _ = try f.read(key) }
+}

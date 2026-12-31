@@ -1,0 +1,46 @@
+/// Contact sheets, and the list of what goes into the common pack.
+namespace bloodshot.race
+
+const PAINT: [u32; 8] = [0xe8654f, 0x79a8f2, 0x5fc488, 0xe6b062, 0xb98cf0, 0xf28cbd, 0x4fc3d0, 0xd9d4c7]
+
+fn kart_shot(mut g: bloodshot.Geometry3D, n: u32, low: bool) -> Vec<(u64, Prop, bloodshot.Transform3D)> fails { bloodshot.Error } {
+    let near = kart(n)?
+    let m = if low { near.lower(0.08, 0.17) } else { move near }
+    let out: Vec<(u64, Prop, bloodshot.Transform3D)> = []; let tint = hue(PAINT[n.to_u64() - 1])
+    out.push((0, install(mut g, m, tint, .Some(0))?, bloodshot.Transform3D {}))
+    if m.finish.len() > 3 { out.push((0, install(mut g, m, tint, .Some(3))?, bloodshot.Transform3D {})) }
+    for side in [1.0f32, -1.0] { for front in [true, false] { out.push((0, install(mut g, m, tint, .Some(if front { 1 } else { 2 }))?, wheel_place(front, side))) } }
+    out
+}
+
+pub fn sheet(view: str, mut g: bloodshot.Geometry3D) -> Vec<Shot> fails { bloodshot.Error } {
+    let shots: Vec<Shot> = []; let turns: [f32; 2] = [0.62, 2.55]
+    if view == "crew" {
+        for n in 1u32..9 { for t in turns { let set = kart_shot(mut g, n, false)?; set.push((0, install(mut g, driver(n)?, hue(PAINT[n.to_u64() - 1]), .None)?, bloodshot.Transform3D {})); shots.push(Shot { props: move set, span: 0.66, aim: 0.62, turn: t }) } }
+        return shots
+    }
+    if view == "items" {
+        for id in [21u32, 22, 23, 24, 25, 26, 27, 30] { let m = item(id)?; let (lo, hi) = m.bounds(); let c = lo.add(hi).mul(0.5); let _ = c; let s = hi.sub(lo).length() * 0.5; shots.push(Shot { props: [(0, install(mut g, m, v(1.0, 1.0, 1.0), .None)?, bloodshot.Transform3D.at(v(0.0, -lo.y, 0.0)))], span: s * 0.62, aim: (hi.y - lo.y) * 0.5, turn: 0.6 }) }
+        return shots
+    }
+    for course in ["lagoon", "volcano", "glacier", "skyline"] { if view == course { for id in models_of(course) { let m = scenery(id)?; let (lo, hi) = m.bounds(); shots.push(Shot { props: [(0, install(mut g, m, v(1.0, 0.62, 0.42), .None)?, bloodshot.Transform3D {})], span: most(hi.y, hi.sub(lo).length() * 0.66) * 0.52, aim: hi.y * 0.48, turn: 0.55 }) }; return shots } }
+    if view == "drivers" {
+        for n in 1u32..9 { let m = driver(n)?; for t in [0.45f32, 2.7] { shots.push(Shot { props: [(0, install(mut g, m, hue(PAINT[n.to_u64() - 1]), .None)?, bloodshot.Transform3D {})], span: 0.44, aim: 1.02, turn: t }) } }
+        return shots
+    }
+    for n in 1u32..9 { for t in turns { shots.push(Shot { props: kart_shot(mut g, n, view == "karts-low")?, span: 0.66, aim: 0.48, turn: t }) } }
+    shots
+}
+
+pub fn bake_common(dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error } {
+    save_materials(dir)?
+    for id in [21u32, 22, 23, 24, 25, 26, 27, 30, 31] { let m = item(id)?; std.sys.Stdio.eprintln("${m.name}: ${m.tris()} triangles"); save_model(dir, m)? }
+    for n in 1u32..9 {
+        let m = kart(n)?; let low = m.lower(0.08, 0.17)
+        std.sys.Stdio.eprintln("${m.name}: ${m.tris()} triangles, ${low.tris()} far away")
+        save_model(dir, m)?; save_model(dir, low)?
+        let d = driver(n)?; let small = d.lower(0.10, 0.09)
+        std.sys.Stdio.eprintln("  ${d.name}: ${d.tris()} triangles, ${small.tris()} far away")
+        save_model(dir, d)?; save_model(dir, small)?
+    }
+}

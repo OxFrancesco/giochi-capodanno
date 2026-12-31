@@ -1,0 +1,212 @@
+/// Skies: air graded towards the course's Mood, and clouds that a ray marches through and that the sun shines into. The far mountains
+/// and islands stand in front of them as real geometry, path-traced by `view=far`.
+namespace bloodshot.race
+
+/// The light of a course, as in `rules.Mood`.
+@derive(Copy)
+pub struct Mood { pub sun_dir: bloodshot.V3, pub sun: bloodshot.V3, pub ambient: bloodshot.V3, pub fog: bloodshot.V3, pub fog_far: f32, pub exposure: f32 }
+
+/// A strip for the eye: exposure, a soft shoulder, sRGB.
+pub fn shown(c: bloodshot.V3, k: f32) -> [u8; 4] {
+    let f = c.mul(k); let q = v(1.0 - std.f32.exp(-f.x), 1.0 - std.f32.exp(-f.y), 1.0 - std.f32.exp(-f.z))
+    [coded(q.x), coded(q.y), coded(q.z), 255]
+}
+pub fn coded(x: f32) -> u8 { let y = unit01(x); let s = if y <= 0.0031308 { y * 12.92 } else { 1.055 * std.f32.pow(y, 1.0 / 2.4) - 0.055 }; (s * 255.0 + 0.5).to_u8() }
+
+/// What the air and the clouds of a course look like. Colours are radiance in the units of the Mood.
+struct Air {
+    high: bloodshot.V3, middle: bloodshot.V3, low: bloodshot.V3
+    /// The horizon under the sun, and opposite to it.
+    under_sun: bloodshot.V3, opposite: bloodshot.V3
+    halo: f32
+    cover: f32, dense: f32, base: f32, top: f32, wide: f32
+    lit: bloodshot.V3, shade: bloodshot.V3
+    /// Light on the bottoms of the clouds, from fire or from a city.
+    from_below: bloodshot.V3
+    stars: f32, aurora: f32, veil: f32, seed: u32
+    glow: bloodshot.V3
+}
+fn air_of(course: str, m: Mood) -> Air {
+    match course {
+        "lagoon" => Air { high: v(0.13, 0.25, 0.62), middle: v(0.40, 0.50, 0.80), low: v(1.05, 0.72, 0.62), under_sun: v(3.1, 1.55, 0.55), opposite: v(0.72, 0.52, 0.72), halo: 1.0, cover: 0.50, dense: 1.0, base: 1300.0, top: 3900.0, wide: 5200.0, lit: v(4.3, 2.55, 1.35), shade: v(0.42, 0.40, 0.66), from_below: v(0.10, 0.05, 0.03), stars: 0.0, aurora: 0.0, veil: 0.55, seed: 7, glow: m.sun }
+        "volcano" => Air { high: v(0.13, 0.11, 0.26), middle: v(0.38, 0.23, 0.33), low: v(1.05, 0.38, 0.20), under_sun: v(3.2, 1.05, 0.26), opposite: v(0.42, 0.18, 0.24), halo: 0.8, cover: 0.62, dense: 1.3, base: 1100.0, top: 3600.0, wide: 6000.0, lit: v(2.9, 1.25, 0.62), shade: v(0.16, 0.10, 0.15), from_below: v(0.55, 0.13, 0.03), stars: 0.0, aurora: 0.0, veil: 0.5, seed: 19, glow: m.sun }
+        "glacier" => Air { high: v(0.055, 0.10, 0.34), middle: v(0.15, 0.27, 0.62), low: v(0.52, 0.55, 0.78), under_sun: v(1.25, 0.82, 0.72), opposite: v(0.34, 0.34, 0.66), halo: 0.35, cover: 0.42, dense: 0.8, base: 1900.0, top: 3300.0, wide: 6500.0, lit: v(0.95, 0.70, 0.86), shade: v(0.16, 0.23, 0.48), from_below: v(0.0, 0.0, 0.0), stars: 0.30, aurora: 0.55, veil: 0.35, seed: 5, glow: m.sun }
+        _ => Air { high: v(0.018, 0.016, 0.075), middle: v(0.052, 0.034, 0.135), low: v(0.24, 0.10, 0.30), under_sun: v(0.26, 0.13, 0.36), opposite: v(0.36, 0.13, 0.30), halo: 0.35, cover: 0.52, dense: 0.9, base: 900.0, top: 2300.0, wide: 4200.0, lit: v(0.14, 0.16, 0.34), shade: v(0.030, 0.024, 0.075), from_below: v(0.34, 0.11, 0.30), stars: 0.9, aurora: 0.0, veil: 0.2, seed: 31, glow: m.sun }
+    }
+}
+
+const CUBE: u64 = 96
+/// Lumps of cloud in a cube that repeats: red is the shape, green the crumbs at its edge.
+struct Puffs { shape: Vec<f32>, crumbs: Vec<f32> }
+struct PuffRow { which: u32 }
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for PuffRow {
+    fn eval(k: PuffRow, x: u32, y: u32) -> bloodshot.Rgba2D {
+        // one row is one z, and x runs over a whole slice
+        let i = x.to_u64() % CUBE; let j = x.to_u64() / CUBE; let n = CUBE.to_f32()
+        let p = v((i.to_f32() + 0.5) / n, (j.to_f32() + 0.5) / n, (y.to_f32() + 0.5) / n)
+        let round = cells(p, 4, 1) * 0.625 + cells(p, 8, 2) * 0.25 + cells(p, 16, 3) * 0.125
+        let soft = waves(p, 4, 5) * 0.55 + waves(p, 8, 6) * 0.28 + waves(p, 16, 7) * 0.17
+        let shape = unit01((soft * 0.5 + 0.5 - (round - 1.0)) / (2.0 - round))
+        let crumbs = cells(p, 8, 9) * 0.5 + cells(p, 16, 10) * 0.32 + cells(p, 32, 11) * 0.18
+        bloodshot.Rgba2D { r: shape, g: crumbs, b: 0.0, a: 1.0 }
+    }
+}
+fn toss(x: i32, y: i32, z: i32, s: i32) -> f32 {
+    let h = scramble(x, y, z, s); (h & 0xffffff).to_f32() / 16777216.0
+}
+@overflow(wrap)
+fn scramble(x: i32, y: i32, z: i32, s: i32) -> u32 { let h = ((x + 65536).to_u32() * 374761393) ^ ((y + 65536).to_u32() * 668265263) ^ ((z + 65536).to_u32() * 2147483647) ^ ((s + 65536).to_u32() * 1274126177); h = (h ^ (h >> 13)) * 1103515245; h = (h ^ (h >> 16)) * 2246822519; h ^ (h >> 15) }
+/// Round lumps: 1 in the middle of a cell's seed, 0 far from every seed. Repeats after `n` cells.
+fn cells(p: bloodshot.V3, n: i32, s: i32) -> f32 {
+    let q = p.mul(n.to_f32()); let ix = std.f32.floor(q.x).to_i32(); let iy = std.f32.floor(q.y).to_i32(); let iz = std.f32.floor(q.z).to_i32(); let best: f32 = 9.0
+    for a in 0..27u64 {
+        let x = ix + (a % 3).to_i32() - 1; let y = iy + (a / 3 % 3).to_i32() - 1; let z = iz + (a / 9).to_i32() - 1
+        let wx = (x + n) % n; let wy = (y + n) % n; let wz = (z + n) % n
+        let d = v(x.to_f32() + toss(wx, wy, wz, s * 3) - q.x, y.to_f32() + toss(wx, wy, wz, s * 3 + 1) - q.y, z.to_f32() + toss(wx, wy, wz, s * 3 + 2) - q.z)
+        best = least(best, d.dot(d))
+    }
+    unit01(1.0 - best.sqrt())
+}
+fn waves(p: bloodshot.V3, n: i32, s: i32) -> f32 {
+    let q = p.mul(n.to_f32()); let ix = std.f32.floor(q.x).to_i32(); let iy = std.f32.floor(q.y).to_i32(); let iz = std.f32.floor(q.z).to_i32()
+    let f = v(q.x - ix.to_f32(), q.y - iy.to_f32(), q.z - iz.to_f32()); let w = v(ease5(f.x), ease5(f.y), ease5(f.z)); let sum: f32 = 0.0
+    for a in 0..8u64 {
+        let dx = (a & 1).to_i32(); let dy = (a >> 1 & 1).to_i32(); let dz = (a >> 2).to_i32(); let x = (ix + dx + n) % n; let y = (iy + dy + n) % n; let z = (iz + dz + n) % n
+        let g = v(toss(x, y, z, s * 5) * 2.0 - 1.0, toss(x, y, z, s * 5 + 1) * 2.0 - 1.0, toss(x, y, z, s * 5 + 2) * 2.0 - 1.0)
+        let k = (if dx == 1 { w.x } else { 1.0 - w.x }) * (if dy == 1 { w.y } else { 1.0 - w.y }) * (if dz == 1 { w.z } else { 1.0 - w.z })
+        sum += k * g.dot(v(f.x - dx.to_f32(), f.y - dy.to_f32(), f.z - dz.to_f32()))
+    }
+    sum * 1.5
+}
+fn ease5(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+fn puffs() -> Puffs needs { std.tasks.Tasks } {
+    let c = bloodshot.Color2D.bake_par((CUBE * CUBE).to_u32(), CUBE.to_u32(), PuffRow { which: 0 })
+    Puffs { shape: c.r.clone(), crumbs: c.g.clone() }
+}
+/// The cube at a place in cubes, smoothly between its points.
+fn in_cube(d: [f32], x: f32, y: f32, z: f32) -> f32 {
+    let n = CUBE.to_f32(); let a = (x - std.f32.floor(x)) * n; let b = (y - std.f32.floor(y)) * n; let c = (z - std.f32.floor(z)) * n
+    let i = a.to_u64() % CUBE; let j = b.to_u64() % CUBE; let k = c.to_u64() % CUBE; let i2 = (i + 1) % CUBE; let j2 = (j + 1) % CUBE; let k2 = (k + 1) % CUBE
+    let fx = a - std.f32.floor(a); let fy = b - std.f32.floor(b); let fz = c - std.f32.floor(c); let r = CUBE; let s = CUBE * CUBE
+    let q0 = mix(mix(d[k * s + j * r + i], d[k * s + j * r + i2], fx), mix(d[k * s + j2 * r + i], d[k * s + j2 * r + i2], fx), fy)
+    let q1 = mix(mix(d[k2 * s + j * r + i], d[k2 * s + j * r + i2], fx), mix(d[k2 * s + j2 * r + i], d[k2 * s + j2 * r + i2], fx), fy)
+    mix(q0, q1, fz)
+}
+
+struct Sky { air: Air, sun: bloodshot.V3, wide: u32, puffs: Puffs }
+impl bloodshot.PixelKernel<bloodshot.Rgba2D> for Sky {
+    fn eval(k: Sky, x: u32, y: u32) -> bloodshot.Rgba2D {
+        // Bloodshot's way around: the middle of the picture is +Z, a quarter from the left is +X
+        let w = k.wide.to_f32(); let a = (0.5 - (x.to_f32() + 0.5) / w) * TAU; let t = (y.to_f32() + 0.5) / (w * 0.5) * PI
+        let c = k.look(v(sin(t) * sin(a), cos(t), sin(t) * cos(a)), x + y * 7919)
+        bloodshot.Rgba2D { r: c.x, g: c.y, b: c.z, a: 1.0 }
+    }
+}
+fn Sky.gradient(k: Sky, d: bloodshot.V3) -> bloodshot.V3 {
+    let q = k.air; let up = most(d.y, 0.0); let s = d.dot(k.sun); let flat = v(d.x, 0.0, d.z).unit().dot(v(k.sun.x, 0.0, k.sun.z).unit()) * 0.5 + 0.5
+    let near = std.f32.pow(flat, 3.0)
+    let low = q.opposite.lerp(q.low, unit01(flat * 1.7)).lerp(q.under_sun, near * 0.75)
+    let c = low.lerp(q.middle, 1.0 - std.f32.exp(-up * (6.5 - 2.5 * near)))
+    c = c.lerp(q.high, step01(0.10, 0.85, up))
+    let g = q.glow; let h = most(s, 0.0)
+    c.add(g.mul(q.halo * (0.018 * std.f32.pow(h, 6.0) + 0.050 * std.f32.pow(h, 40.0) + 0.16 * std.f32.pow(h, 400.0) + 0.45 * std.f32.pow(h, 5000.0))))
+}
+fn Sky.thick(k: Sky, p: bloodshot.V3, fine: bool) -> f32 {
+    let q = k.air; let h = (p.y - q.base) / (q.top - q.base)
+    if h <= 0.0 || h >= 1.0 { return 0.0 }
+    let u = p.x / q.wide; let w = p.z / q.wide
+    // big fields of cloud and clear sky, from two scales that don't repeat together
+    let field = in_cube(k.puffs.shape.view_of(), u * 0.071 + 0.31, 0.37, w * 0.071 + 0.13) * 0.55 + in_cube(k.puffs.shape.view_of(), u * 0.23 + 0.71, 0.11, w * 0.23) * 0.45
+    let cover = unit01((field - (0.86 - q.cover * 0.62)) / 0.24)
+    if cover <= 0.0 { return 0.0 }
+    // flat bottoms, round tops; more cloud means taller cloud
+    let tall = mix(0.30, 1.0, cover); let form = step01(0.0, 0.07, h) * (1.0 - step01(tall * 0.35, tall, h))
+    let b = in_cube(k.puffs.shape.view_of(), u * 0.62, p.y / q.wide * 0.62, w * 0.62)
+    let d = b * form - (1.0 - cover * form) * 0.62
+    if d <= 0.0 { return 0.0 }
+    if fine { let e = in_cube(k.puffs.crumbs.view_of(), u * 3.1, p.y / q.wide * 3.1, w * 3.1) * 0.62 + in_cube(k.puffs.crumbs.view_of(), u * 8.3, p.y / q.wide * 8.3, w * 8.3) * 0.38; d -= (1.0 - e) * 0.20 * (1.0 - unit01(d * 2.2)) }
+    unit01(d * 2.6) * q.dense
+}
+fn Sky.look(k: Sky, d: bloodshot.V3, noise: u32) -> bloodshot.V3 {
+    let q = k.air; let c = k.gradient(v(d.x, most(d.y, 0.0), d.z).unit())
+    if d.y < 0.0 { return c.mul(mix(1.0, 0.45, step01(0.0, -0.3, d.y))) }
+    if q.stars > 0.0 { c = c.add(stars_at(d).mul(q.stars * step01(0.05, 0.35, d.y))) }
+    if q.aurora > 0.0 { c = c.add(k.curtain(d).mul(q.aurora)) }
+    // a high veil of ice, pulled into threads
+    let t2 = 9000.0 / (d.y + 0.06); let vx = d.x * t2 / 26000.0; let vz = d.z * t2 / 26000.0; let warp = in_cube(k.puffs.shape.view_of(), vx * 0.5, 0.6, vz * 0.5)
+    let thread = in_cube(k.puffs.shape.view_of(), vx * 0.55 + warp * 0.35, 0.21, vz * 2.3 + warp * 0.5) * 0.65 + in_cube(k.puffs.crumbs.view_of(), vx * 1.3 + warp, 0.77, vz * 5.1) * 0.35
+    let veil = step01(0.36, 0.80, thread) * q.veil * step01(0.02, 0.22, d.y)
+    let s = d.dot(k.sun); c = c.lerp(q.lit.mul(0.42 + 0.30 * std.f32.pow(most(s, 0.0), 6.0)).add(q.shade.mul(0.5)), veil * 0.55)
+    if d.y < 0.012 { return c }
+    // through the layer of clouds, on a planet that bends away
+    let from = q.base / (d.y + 0.012); let to = q.top / (d.y + 0.020)
+    if from > 70000.0 { return c }
+    let steps: u64 = 84; let ds = least(to - from, 26000.0) / steps.to_f32(); let jitter = (scramble((noise & 0xffffff).to_i32(), 3, 7, 1) & 1023).to_f32() / 1023.0
+    let left: f32 = 1.0; let sum = v(0.0, 0.0, 0.0); let far: f32 = 0.0; let weight: f32 = 0.0
+    let g1 = lobe(s, 0.72); let g2 = lobe(s, -0.22); let phase = mix(g2, g1, 0.55) * 3.2 + 0.32
+    for i in 0..steps {
+        let t = from + (i.to_f32() + jitter) * ds; let drop = t * t / 1.27e7; let p = v(d.x * t, d.y * t + drop * 0.35, d.z * t); let w = k.thick(p, true)
+        if w <= 0.002 { continue }
+        // how much cloud lies between here and the sun
+        let deep: f32 = 0.0; let l = v(k.sun.x, most(k.sun.y, 0.16), k.sun.z).unit(); let reach = 90.0f32
+        for j in 0..6u64 { let r = reach * (1.0 + j.to_f32() * 0.4); deep += k.thick(p.add(l.mul(reach * (j.to_f32() + 0.6) * (1.0 + j.to_f32() * 0.28))), false) * r }
+        let sigma = 0.0085f32
+        let light = std.f32.exp(-deep * sigma) * 0.72 + std.f32.exp(-deep * sigma * 0.22) * 0.28; let powder = 1.0 - 0.55 * std.f32.exp(-w * 260.0 * sigma)
+        let h = unit01((p.y - q.base) / (q.top - q.base))
+        let glow = q.lit.mul(light * powder * phase).add(q.shade.mul(0.45 + 0.75 * h)).add(q.from_below.mul((1.0 - h) * (1.0 - h)))
+        let gone = 1.0 - std.f32.exp(-w * sigma * ds); sum = sum.add(glow.mul(left * gone)); far += t * left * gone; weight += left * gone; left *= 1.0 - gone
+        if left < 0.01 { break }
+    }
+    if weight <= 0.0 { return c }
+    // clouds far away take the colour of the air
+    let haze = 1.0 - std.f32.exp(-(far / weight) / 30000.0); let air = k.gradient(v(d.x, d.y * 0.6 + 0.02, d.z).unit())
+    c.mul(left).add(sum.lerp(air.mul(weight), haze * 0.9))
+}
+fn lobe(s: f32, g: f32) -> f32 { let d = 1.0 + g * g - 2.0 * g * s; (1.0 - g * g) / (d * d.sqrt()) * 0.25 }
+fn stars_at(d: bloodshot.V3) -> bloodshot.V3 {
+    let n: f32 = 210.0; let q = d.mul(n); let x = std.f32.floor(q.x).to_i32(); let y = std.f32.floor(q.y).to_i32(); let z = std.f32.floor(q.z).to_i32()
+    if toss(x, y, z, 40) > 0.0155 { return v(0.0, 0.0, 0.0) }
+    let c = v(x.to_f32() + 0.3 + 0.4 * toss(x, y, z, 41), y.to_f32() + 0.3 + 0.4 * toss(x, y, z, 42), z.to_f32() + 0.3 + 0.4 * toss(x, y, z, 43)); let far = q.sub(c).length()
+    let big = std.f32.pow(toss(x, y, z, 44), 5.0); let k = std.f32.exp(-far * far * 38.0 / (0.35 + big)) * (0.35 + 3.0 * big); let warm = toss(x, y, z, 45)
+    v(0.75 + 0.4 * warm, 0.85, 1.25 - 0.45 * warm).mul(k)
+}
+/// Curtains of light: thin sheets that hang from a wandering line.
+fn Sky.curtain(k: Sky, d: bloodshot.V3) -> bloodshot.V3 {
+    let sum = v(0.0, 0.0, 0.0)
+    if d.y < 0.05 { return sum }
+    for i in 0..26u64 {
+        let h = 0.8 + 1.6 * (i.to_f32() + 0.5) / 26.0; let p = v(d.x * h / (d.y + 0.10), 0.0, d.z * h / (d.y + 0.10)); let wander = in_cube(k.puffs.shape.view_of(), p.x * 0.045, 0.5, p.z * 0.045) * 7.0 + in_cube(k.puffs.shape.view_of(), p.x * 0.16, 0.2, p.z * 0.16) * 1.3
+        let line = std.f32.fract((p.z * 0.35 + p.x * 0.20 + wander) * 0.42 + 8.0); let sheet = std.f32.exp(-(line - 0.5) * (line - 0.5) * 150.0)
+        let rays = 0.45 + 0.75 * in_cube(k.puffs.crumbs.view_of(), p.x * 0.5 + p.z * 0.35, 0.4, wander * 0.2); let t = i.to_f32() / 26.0; let fade = step01(0.0, 0.10, t) * std.f32.exp(-t * 2.6)
+        sum = sum.add(v(0.10, 0.95, 0.55).lerp(v(0.52, 0.18, 0.95), step01(0.15, 0.8, t)).mul(sheet * rays * fade * 0.16))
+    }
+    sum.mul(step01(0.05, 0.30, d.y) * in_cube(k.puffs.shape.view_of(), d.x * 0.35 + 0.2, 0.9, d.z * 0.35) * 1.5)
+}
+
+pub fn bare_sky(course: str, wide: u32) -> bloodshot.Color2D needs { std.tasks.Tasks } {
+    let m = mood_of(course); let air = air_of(course, m)
+    let p = puffs()
+    bloodshot.Color2D.bake_par(wide, wide / 2u32, Sky { air: move air, sun: if course == "volcano" { v(m.sun_dir.x, 0.16, m.sun_dir.z).unit() } else { m.sun_dir }, wide, puffs: move p })
+}
+
+pub fn mood_of(course: str) -> Mood {
+    match course {
+        "lagoon" => Mood { sun_dir: v(0.62, 0.24, 0.75).unit(), sun: v(9.5, 5.6, 2.6), ambient: v(0.52, 0.56, 0.82), fog: v(1.0, 0.68, 0.46), fog_far: 900.0, exposure: 1.0 }
+        "volcano" => Mood { sun_dir: v(-0.55, 0.42, 0.72).unit(), sun: v(7.0, 3.9, 2.2), ambient: v(0.5, 0.36, 0.4), fog: v(0.62, 0.3, 0.2), fog_far: 800.0, exposure: 1.0 }
+        "glacier" => Mood { sun_dir: v(-0.7, 0.2, -0.68).unit(), sun: v(1.5, 1.7, 2.9), ambient: v(0.3, 0.42, 0.78), fog: v(0.3, 0.42, 0.72), fog_far: 800.0, exposure: 1.3 }
+        _ => Mood { sun_dir: v(0.4, 0.6, -0.69).unit(), sun: v(0.35, 0.42, 0.9), ambient: v(0.16, 0.13, 0.34), fog: v(0.1, 0.06, 0.2), fog_far: 700.0, exposure: 1.5 }
+    }
+}
+/// The mean radiance that a flat floor gets, which is what `ambient` stands for.
+pub fn floor_light(c: bloodshot.Color2D) -> bloodshot.V3 {
+    let sum = v(0.0, 0.0, 0.0); let w = c.w.to_u64(); let h = c.h.to_u64()
+    for y in 0..h / 2 { let t = (y.to_f32() + 0.5) * PI / h.to_f32(); let k = sin(t) * cos(t) * (PI / h.to_f32()) * (TAU / w.to_f32()) / PI; for x in 0..w { let i = y * w + x; sum = sum.add(v(c.r[i], c.g[i], c.b[i]).mul(k)) } }
+    sum
+}
+pub fn look_at_sky(course: str, path: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {
+    let c = bare_sky(course, 1024u32); let f = floor_light(c)
+    std.sys.Stdio.eprintln("$course: floor light ${f.x} ${f.y} ${f.z}")
+    let k = mood_of(course).exposure * 0.85; let out = std.bytes.Bytes.new()
+    for i in 0..c.r.len() { let p = shown(v(c.r[i], c.g[i], c.b[i]), k); out.push_bytes(p) }
+    try { std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move out))? } catch { _ => fail bloodshot.err(bloodshot.ErrorKind.Io, "cannot write $path") }
+}

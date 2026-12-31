@@ -1,0 +1,182 @@
+/// Compiles the shaders and remembers where their uniforms are.
+namespace engine
+
+priv const S_SOLID: u64 = 0
+priv const S_LEAVES: u64 = 1
+priv const S_ROAD: u64 = 2
+priv const S_BOOST: u64 = 3
+priv const S_BLEND: u64 = 4
+priv const S_GLASS: u64 = 5
+priv const S_ITEMBOX: u64 = 6
+priv const S_SHIELD: u64 = 7
+priv const S_CONTACT: u64 = 8
+priv const S_DEPTH: u64 = 9
+priv const S_DEPTH_LEAVES: u64 = 10
+priv const S_LAND: u64 = 11
+priv const S_GRASS: u64 = 12
+priv const S_WATER: u64 = 13
+priv const S_SKY: u64 = 14
+priv const S_SKY_MAKE: u64 = 15
+priv const S_SKY_BLUR: u64 = 16
+priv const S_PARTICLE: u64 = 17
+priv const S_DOWN: u64 = 18
+priv const S_UP: u64 = 19
+priv const S_FINISH: u64 = 20
+priv const S_SMOOTH: u64 = 21
+priv const S_QUAD: u64 = 22
+priv const S_COUNT: u64 = 23
+
+/// Where each uniform that is not in `Shot` lives. -1 when the shader does not have it.
+@derive(Copy)
+pub struct Shader { id: u32, color: i32, pbr: i32, kind: i32, light: i32, a: i32, b: i32, c: i32, d: i32, e: i32 }
+
+/// Textures keep one place each, so most are bound once per picture.
+priv const T_BASE: u32 = 0
+priv const T_NORMAL: u32 = 1
+priv const T_ORM: u32 = 2
+priv const T_ENV: u32 = 3
+priv const T_IRR: u32 = 4
+priv const T_SHADOWS: u32 = 5
+priv const T_FACTS: u32 = 6
+priv const T_HEIGHT: u32 = 7
+priv const T_PICTURE: u32 = 8
+priv const T_MASK: u32 = 9
+priv const T_NOISE: u32 = 10
+priv const T_WAVES: u32 = 11
+priv const T_SKY: u32 = 12
+priv const T_DEPTH: u32 = 13
+priv const T_BLOOM: u32 = 14
+priv const T_LAMPS: u32 = 15
+
+pub struct Shaders { all: Vec<Shader>, quality: Quality, settled: bool }
+
+priv fn level_of(q: Quality) -> u32 { match q { .Low => 0, .Medium => 1, .High => 2 } }
+
+priv fn compile(q: Quality, defines: str, vertex: [str], fragment: [str]) -> u32 needs { Host } {
+    let top = "#version 300 es\n#define QUALITY ${level_of(q)}\n$defines$GLSL_HEAD"
+    let v = top.clone()
+    for i in 0..vertex.len() { v.push(vertex[i]) }
+    let f = move top
+    for i in 0..fragment.len() { f.push(fragment[i]) }
+    Host.gl_program(v, f)
+}
+
+priv fn mesh_shader(q: Quality, defines: str) -> u32 needs { Host } {
+    compile(q, defines, [GLSL_SHOT, GLSL_MESH_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_MESH_IN, GLSL_MESH_FS])
+}
+
+/// Starts every shader. The browser compiles them at the same time.
+pub fn Shaders.new(q: Quality) -> Shaders needs { Host } {
+    let none = ""
+    let ids: [u32; 23] = [
+        mesh_shader(q, "#define LOOK_SOLID\n")
+        mesh_shader(q, "#define LOOK_LEAVES\n")
+        compile(q, none, [GLSL_SHOT, GLSL_MESH_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_MESH_IN, GLSL_ROAD_FS])
+        mesh_shader(q, "#define LOOK_BOOST\n")
+        mesh_shader(q, "#define BLEND\n")
+        mesh_shader(q, "#define LOOK_GLASS\n")
+        mesh_shader(q, "#define LOOK_ITEMBOX\n")
+        mesh_shader(q, "#define LOOK_SHIELD\n")
+        mesh_shader(q, "#define LOOK_CONTACT\n")
+        compile(q, "#define DEPTH\n", [GLSL_SHOT, GLSL_MESH_VS], [GLSL_NOISE, GLSL_MESH_IN, GLSL_MESH_DEPTH_FS])
+        compile(q, "#define DEPTH\n#define LOOK_LEAVES\n", [GLSL_SHOT, GLSL_MESH_VS], [GLSL_NOISE, GLSL_MESH_IN, GLSL_MESH_DEPTH_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_HEIGHT, GLSL_LAND_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_LAND_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_NOISE, GLSL_HEIGHT, GLSL_GRASS_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_GRASS_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_WATER_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_LIGHT, GLSL_HEIGHT, GLSL_WATER_FS])
+        compile(q, none, [GLSL_SKY_VS], [GLSL_SHOT, GLSL_ENV, GLSL_SKY_FS])
+        compile(q, none, [GLSL_FULL_VS], [GLSL_SHOT, GLSL_FACE, GLSL_SKY_MAKE_FS])
+        compile(q, none, [GLSL_FULL_VS], [GLSL_FACE, GLSL_SKY_BLUR_FS])
+        compile(q, none, [GLSL_SHOT, GLSL_PARTICLE_VS], [GLSL_SHOT, GLSL_PARTICLE_FS])
+        compile(q, none, [GLSL_FULL_VS], [GLSL_DOWN_FS])
+        compile(q, none, [GLSL_FULL_VS], [GLSL_UP_FS])
+        compile(q, none, [GLSL_FULL_VS], [GLSL_SHOT, GLSL_NOISE, GLSL_FINISH_FS])
+        compile(q, none, [GLSL_FULL_VS], [GLSL_SMOOTH_FS])
+        compile(q, none, [GLSL_QUAD_VS], [GLSL_QUAD_FS])
+    ]
+    let all: Vec<Shader> = Vec.with_capacity<Shader>(S_COUNT)
+    for i in 0..S_COUNT { all.push(Shader { id: ids[i], color: -1, pbr: -1, kind: -1, light: -1, a: -1, b: -1, c: -1, d: -1, e: -1 }) }
+    Shaders { all, quality: q, settled: false }
+}
+
+pub fn Shaders.done(s: Shaders) -> bool needs { Host } {
+    if s.settled { return true }
+    for i in 0..s.all.len() {
+        if !Host.gl_program_done(s.all[i].id) { return false }
+    }
+    true
+}
+
+/// Looks up the uniforms. Waits for the compiler when it still works.
+pub fn Shaders.settle(mut s: Shaders) needs { Host } {
+    if s.settled { return }
+    s.settled = true
+    let text: Vec<u8> = Vec.filled<u8>(2000, 0)
+    for i in 0..s.all.len() {
+        let id = s.all[i].id
+        let n = Host.gl_program_log(id, mut text)
+        if n > 0 {
+            Host.host_log("shader ${i}")
+            Host.host_log(text.view_of()[0..n.to_u64()])
+        }
+        Host.gl_use(id)
+        Host.gl_block(id, "Shot", 0)
+        place(id, "uBase", T_BASE)
+        place(id, "uFrom", T_BASE)
+        place(id, "uNormal", T_NORMAL)
+        place(id, "uOrm", T_ORM)
+        place(id, "uEnv", T_ENV)
+        place(id, "uIrr", T_IRR)
+        place(id, "uShadows", T_SHADOWS)
+        place(id, "uFacts", T_FACTS)
+        place(id, "uFactsV", T_FACTS)
+        place(id, "uHeight", T_HEIGHT)
+        place(id, "uPicture", T_PICTURE)
+        place(id, "uMask", T_MASK)
+        place(id, "uNoise", T_NOISE)
+        place(id, "uWaves", T_WAVES)
+        place(id, "uSky", T_SKY)
+        place(id, "uDepth", T_DEPTH)
+        place(id, "uBloom", T_BLOOM)
+        place(id, "uLamps", T_LAMPS)
+        let at = Shader {
+            id
+            color: Host.gl_uniform(id, "uColor")
+            pbr: Host.gl_uniform(id, "uPbr")
+            kind: Host.gl_uniform(id, "uKind")
+            light: Host.gl_uniform(id, "uLightProj")
+            a: -1, b: -1, c: -1, d: -1, e: -1
+        }
+        if i == S_LAND || i == S_GRASS {
+            at.a = Host.gl_uniform(id, "uLow")
+            at.b = Host.gl_uniform(id, "uHigh")
+            at.c = Host.gl_uniform(id, "uSteep")
+            at.d = Host.gl_uniform(id, "uShore")
+            at.e = Host.gl_uniform(id, if i == S_LAND { "uTop" } else { "uBlades" })
+        } else if i == S_SKY_MAKE || i == S_SKY_BLUR {
+            at.a = Host.gl_uniform(id, "uFace")
+            at.b = Host.gl_uniform(id, if i == S_SKY_MAKE { "uSeed" } else { "uRough" })
+        } else if i == S_PARTICLE {
+            at.a = Host.gl_uniform(id, "uLens")
+        } else if i == S_FINISH {
+            at.a = Host.gl_uniform(id, "uHow")
+            at.b = Host.gl_uniform(id, "uWash")
+        } else if i == S_QUAD {
+            at.a = Host.gl_uniform(id, "uPage")
+        } else if i >= S_DOWN {
+            at.a = Host.gl_uniform(id, "uStep")
+        }
+        s.all[i] = at
+    }
+}
+
+priv fn place(id: u32, name: str, unit: u32) needs { Host } { Host.gl_set_int(Host.gl_uniform(id, name), unit.to_i32()) }
+
+pub fn Shaders.drop(s: Shaders) needs { Host } {
+    for i in 0..s.all.len() { Host.gl_delete(5, s.all[i].id) }
+}
+
+@inline
+priv fn set4(at: i32, x: f32, y: f32, z: f32, w: f32) needs { Host } {
+    let v: [f32; 4] = [x, y, z, w]
+    Host.gl_set_vec4(at, v)
+}

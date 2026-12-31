@@ -1,0 +1,427 @@
+/// A race while it runs: ticks, what happened, places, and where the camera stands.
+namespace client
+
+pub fn Game.start_alone(mut g: Game) {
+    g.alone = true
+    let total = std.num.min(g.settings.bots.to_u64() + 1, rules.MAX_RACERS)
+    g.players.clear()
+    // You start at the back: there is somebody to overtake.
+    g.me = total - 1
+    for i in 0..total {
+        let look = if i == g.me { g.look } else { look_of(((g.look & 7).to_u64() + 1 + i).to_u8() & 7, (i * 3 + 1).to_u8() & 7) }
+        g.players.push(rules.Player { id: i.to_u8(), name: if i == g.me { g.name.clone() } else { bot_name(i) }, look, bot: i != g.me, ready: true, online: true })
+    }
+    g.id = g.me.to_u8()
+    g.world.clear()
+    g.world.push(rules.World.new(g.settings.course, total.to_u8(), g.settings.laps, (g.now * 1000.0).to_u32() ^ 77))
+    g.begin(LIGHTS + TOUR)
+}
+
+const BOTS: [str; 12] = ["Brio", "Scintilla", "Tappo", "Zenzero", "Limoncella", "Fulmine", "Nocciola", "Mirto", "Pepita", "Ribes", "Cannella", "Bollicina"]
+priv fn bot_name(i: u64) -> str { BOTS[i % 12].clone() }
+
+/// Everything back to zero, for alone and in a room alike.
+pub fn Game.begin(mut g: Game, to_go: f32) {
+    g.go(.Race)
+    g.racers.clear()
+    g.karts.clear()
+    g.was.clear()
+    for p in g.players {
+        g.racers.push(Racer { look: p.look })
+        g.karts.push(NOBODY)
+        g.was.push(NOBODY)
+    }
+    g.wants = Vec.filled(g.players.len(), rules.Controls {})
+    g.to_go = to_go
+    g.phase = if to_go > LIGHTS + 0.5 { .Tour } else { .Lights }
+    g.lit = 0
+    g.over = 0.0
+    g.paused = false
+    g.acc = 0.0
+    g.later.clear()
+    g.others.clear()
+    g.predictor.clear()
+    g.last.clear()
+    g.boxes = std.u64.MAX
+    g.hud = Hud {}
+    g.ui.sound.reset()
+    g.ui.sound.song(engine.Song.of(g.settings.course))
+    g.eye.cut(.Tour, 0.0)
+}
+
+pub fn Game.leave_race(mut g: Game) {
+    g.world.clear()
+    g.predictor.clear()
+    g.sparks.clear()
+    g.input.racing(false)
+    g.paused = false
+    g.ui.sound.reset()
+    g.ui.sound.song(.Lobby)
+    g.eye.cut(.Stand, 0.0)
+}
+
+/// What the driver asks for, or the computer in a demonstration.
+priv fn Game.wanted(g: Game) -> rules.Controls {
+    if g.demo {
+        let k = g.karts[g.me]
+        let to = g.stage[0].course.spot(k.s + 9.0 + k.vel.length() * 0.35).at.sub(k.at)
+        let off = wrap(yaw_of(to) - k.yaw)
+        return rules.Controls { gas: 127, steer: engine.Drive.wire(-off * 2.2), item: std.f32.fract(g.f.time * 0.4) < 0.1 }
+    }
+    let d = g.input.drive()
+    rules.Controls { steer: engine.Drive.wire(d.steer), gas: engine.Drive.wire(d.gas), drift: d.drift, item: d.item, back: d.back }
+}
+
+pub fn Game.race(mut g: Game, passed: f32) needs { engine.Host } {
+    let real = passed
+    let dt = g.dt
+    let counting = g.to_go > 0.0
+    if g.alone { g.to_go -= if g.paused { 0.0 } else { dt } } else { g.to_go = ((g.go_tick.to_f64() - g.clock.used_at(g.now)) / 60.0).to_f32() }
+    g.count_down(counting)
+    let driving = g.to_go <= 0.0
+    let want = g.wanted()
+    if g.phase is .Done || g.paused { want = rules.Controls {} }
+    // Alone the race waits. In a room the others do not.
+    if g.paused && g.alone { g.acc = 0.0; real = 0.0 }
+
+    // A page that was hidden does not catch up on what it missed.
+    g.acc += if real > 0.5 { 0.0 } else { real }
+    if g.acc > 0.25 { g.acc = 0.25 }
+    let ticks: u64 = 0
+    while g.acc >= rules.DT {
+        g.acc -= rules.DT
+        ticks += 1
+        g.tick(want, driving)
+    }
+    let part = clamp01(g.acc / rules.DT)
+    if g.alone { g.look_alone(driving, part) } else { g.look_room(part, ticks) }
+    g.measure()
+    g.dress(want)
+    g.aim()
+    g.hear(want)
+}
+
+priv fn Game.count_down(mut g: Game, counting: bool) {
+    if g.phase is .Tour && g.to_go <= LIGHTS + 0.4 {
+        g.phase = .Lights
+        g.eye.settle(g.karts[g.me])
+        g.eye.cut(.Chase, 1.1)
+        g.input.racing(true)
+    }
+    if g.phase is .Lights {
+        // Three lights, one each second, and then away.
+        let on: u8 = if g.to_go > LIGHTS { 0 } else { (LIGHTS - std.f32.max(g.to_go, 0.0)).to_u8() + 1 }
+        if g.to_go > 0.0 && on > g.lit {
+            g.lit = on
+            g.ui.sound.cue(.Light)
+            g.ui.buzz = 15
+        }
+        if g.to_go <= 0.0 {
+            g.phase = .Drive
+            g.input.racing(true)
+            if counting {
+                g.ui.sound.cue(.Go)
+                g.ui.buzz = 60
+                g.hud.shout = .Some(.Go)
+                g.hud.shout_left = 1.0
+            }
+        }
+    }
+}
+
+priv fn Game.tick(mut g: Game, want: rules.Controls, driving: bool) {
+    if g.alone {
+        if !driving || g.world.len() == 0 { return }
+        let w = g.world.pop() ?? return
+        for i in 0..w.karts.len() {
+            g.was[i] = w.karts[i]
+            g.wants[i] = if i == g.me && !(g.phase is .Done) { want } else { rules.think(g.stage[0].course, w, i.to_u8(), g.settings.level) }
+        }
+        g.happened.clear()
+        w.step(g.stage[0].course, g.wants, mut g.happened)
+        g.world.push(move w)
+        for n in 0..g.happened.len() {
+            let (i, h) = g.happened[n]
+            g.happen(i.to_u64(), h, g.world[0].tick)
+        }
+        return
+    }
+    if g.predictor.len() == 0 { return }
+    g.mine.clear()
+    g.predictor[0].tick(g.stage[0].course, want, driving, mut g.mine)
+    if g.last.len() >= 8 { drop_first(mut g.last, 1) }
+    g.last.push(want)
+    for n in 0..g.mine.len() { if felt_here(g.mine[n]) { g.happen(g.me, g.mine[n], 0) } }
+}
+
+/// What the phone finds out by driving its own kart. Everything else about it comes from the server.
+pub fn felt_here(h: rules.Happening) -> bool {
+    match h { .Bumped { .. } | .Box | .Used { .. } | .Hit { .. } | .Lap { .. } | .Finished { .. } => false, _ => true }
+}
+
+priv fn Game.look_alone(mut g: Game, driving: bool, part: f32) {
+    if g.world.len() == 0 { return }
+    let start = g.world[0].tick == 0
+    for i in 0..g.karts.len() {
+        g.karts[i] = if start { g.stage[0].course.grid(i) } else { between(g.was[i], g.world[0].karts[i], if driving { part } else { 1.0 }) }
+    }
+    g.boxes = g.world[0].boxes
+}
+
+priv fn Game.look_room(mut g: Game, part: f32, ticks: u64) needs { engine.Host } {
+    if ticks > 0 { g.send_drive(ticks) }
+    g.others.look(g.clock, g.now, g.dt)
+    for i in 0..g.karts.len() {
+        g.karts[i] = if i < g.others.shown.len() { g.others.shown[i] } else { g.stage[0].course.grid(i) }
+    }
+    if g.predictor.len() > 0 {
+        let k = g.predictor[0].look(part, g.dt)
+        // Laps, items and the rest are the server's to say.
+        g.karts[g.me] = k
+    }
+    let seen = g.clock.newest(g.now) - g.others.late
+    let n: u64 = 0
+    while n < g.later.len() {
+        let l = g.later[n]
+        if l.tick.to_f64() <= seen || l.kart.to_u64() == g.me {
+            let _ = g.later.swap_remove(n) ?? l
+            g.happen(l.kart.to_u64(), l.what, l.tick)
+        } else {
+            n += 1
+        }
+    }
+}
+
+/// Everything a phone does about something that happened: sparks, sound, vibration, the shake of the camera.
+pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
+    if i >= g.racers.len() { return }
+    let k = g.karts[i]
+    let own = i == g.me && !(g.phase is .Done)
+    if k.at.distance_sq(g.eye.at) < 14400.0 { show(mut g.sparks, k, h) }
+    let ear = g.ear()
+    let heard = if own { engine.Heard {} } else { ear.hear(k.at, k.vel) }
+    match h {
+        .Jumped => if own { g.ui.sound.cue(.Jump) }
+        .Landed => {
+            g.ui.sound.cue_heard(.Land, heard)
+            if own { g.eye.bump(0.35); g.ui.buzz = 18 }
+        }
+        .Slid => ()
+        .Charged { level } => {
+            if own { g.ui.sound.cue(engine.Cue.charged(level)); g.ui.buzz = 10 + level.to_u32() * 5 }
+        }
+        .Burst { .. } => {
+            g.ui.sound.cue_heard(.Boost, heard)
+            if own { g.ui.buzz = 35 }
+        }
+        .Pad => {
+            g.ui.sound.cue_heard(.Pad, heard)
+            if own { g.ui.buzz = 35 }
+        }
+        .Wall => {
+            g.ui.sound.cue_heard(.Wall, heard)
+            g.racers[i].body.cheer(0.8)
+            if own { g.eye.bump(0.55); g.ui.buzz = 40 }
+        }
+        .Bumped { .. } => {
+            g.ui.sound.cue_heard(.Bump, heard)
+            g.racers[i].body.cheer(1.0)
+            if own { g.eye.bump(0.4); g.ui.buzz = 30 }
+        }
+        .Box => {
+            if own { g.ui.sound.cue(.Box); g.hud.roll = 0.0 }
+        }
+        .Used { item } => {
+            g.ui.sound.cue_heard(engine.Cue.used(rules.item_number(item)), heard)
+            g.racers[i].body.cheer(1.2)
+        }
+        .Hit { by, item } => {
+            g.ui.sound.cue_heard(engine.Cue.hit(rules.item_number(item)), heard)
+            g.racers[i].body.hurt = 1.5
+            if own { g.eye.bump(1.0); g.ui.buzz = 120 }
+            // Whoever threw it is glad.
+            if by.to_u64() < g.racers.len() && by.to_u64() != i { g.racers[by.to_u64()].body.cheer(2.4) }
+        }
+        .Splash => {
+            g.ui.sound.cue_heard(.Splash, heard)
+            if own { g.ui.buzz = 60 }
+        }
+        .Respawned => if own { g.ui.sound.cue(.Respawn); g.eye.settle(k) }
+        .Lap { n } => {
+            if own && n > 0 && n.to_i32() < g.settings.laps.to_i32() {
+                let last = n.to_i32() == g.settings.laps.to_i32() - 1
+                g.ui.sound.cue(if last { .LastLap } else { .Lap })
+                if last {
+                    g.ui.sound.hurry(true)
+                    g.hud.shout = .Some(.LastLap)
+                    g.hud.shout_left = 2.0
+                }
+                g.hud.lap_pop = 1.0
+                g.ui.buzz = 25
+            }
+        }
+        .Finished { place } => {
+            g.racers[i].place = place
+            let from = if g.alone { 0 } else { g.go_tick }
+            g.racers[i].ms = ((tick - std.num.min(from, tick)).to_u64() * 1000 / 60).to_u32()
+            if i == g.me && !(g.phase is .Done) {
+                g.phase = .Done
+                g.over = 0.0
+                g.input.racing(false)
+                g.eye.cut(.Finish, 1.2)
+                g.ui.sound.hurry(false)
+                g.ui.sound.cue(if place == 1 { .Won } else { .Finish })
+                g.ui.buzz = 150
+            }
+        }
+    }
+}
+
+pub fn Game.ear(g: Game) -> engine.Ear {
+    let go = g.eye.look.sub(g.eye.at)
+    engine.Ear { at: g.eye.at, right: go.cross(math.Vec3.Y).normalize_or_zero(), vel: g.karts[g.me].vel }
+}
+
+/// How far around everyone is, and who is ahead of whom.
+priv fn Game.measure(mut g: Game) {
+    let long = g.stage[0].course.length()
+    for i in 0..g.racers.len() {
+        let k = g.karts[i]
+        // Just past the line the count of laps can be ahead of `s`.
+        let s = if k.gate >= 1 && k.gate <= 4 && k.s > long * 0.7 { k.s - long } else { k.s }
+        g.racers[i].way = if g.racers[i].place > 0 { 1.0e7 - g.racers[i].place.to_f32() * 1000.0 } else { k.lap.to_f32() * long + s }
+    }
+    let now: u8 = 1
+    for i in 0..g.racers.len() { if i != g.me && g.racers[i].way > g.racers[g.me].way { now += 1 } }
+    if g.alone && g.world.len() > 0 && g.world[0].tick > 0 { now = g.world[0].place(g.me.to_u8()) }
+    if now != g.hud.place {
+        if g.hud.place > 0 && g.phase is .Drive {
+            g.hud.place_pop = 1.0
+            if now < g.hud.place { g.racers[g.me].body.cheer(1.4) }
+        }
+        g.hud.place = now
+    }
+    // Against the road for a second: say so.
+    let k = g.karts[g.me]
+    let along = ahead(k.yaw).dot(g.stage[0].course.spot(k.s).ahead)
+    let wrong = g.phase is .Drive && along < -0.35 && k.vel.dot(ahead(k.yaw)) > 3.0 && k.spin <= 0.0
+    g.hud.wrong = if wrong { g.hud.wrong + g.dt } else { 0.0 }
+}
+
+/// Bodies, trails, and everything that is drawn in the world.
+priv fn Game.dress(mut g: Game, want: rules.Controls) {
+    let dt = g.dt
+    for i in 0..g.racers.len() {
+        let k = g.karts[i]
+        let steer = if i == g.me { want.steer.to_f32() / 127.0 } else { std.f32.clamp(-k.yaw_rate * 0.5, -1.0, 1.0) }
+        let r = g.racers[i]
+        r.level = if k.drift_side == 0 { 0 } else { rules.charge_level(k.drift_charge) }
+        r.body.step(k, steer, dt)
+        let near = k.at.distance_sq(g.eye.at)
+        if near < 10000.0 {
+            r.under = g.stage[0].course.ground(k.at).surface
+            trail(mut g.sparks, mut r.body, k, r.level, r.under, dt)
+        }
+        g.racers[i] = r
+        let pose = r.body.pose(k, r.look)
+        // A rival right in front of the camera would hide the road.
+        if i != g.me { pose.fade = std.f32.max(pose.fade, clamp01((3.4 - near.sqrt()) / 1.4) * 0.85) }
+        g.r.kart(mut g.f, pose)
+        if k.shield > 0.0 {
+            // It blinks when it is about to go.
+            let thin = if k.shield < 1.5 && std.f32.fract(k.shield * 5.0) < 0.4 { 0.7 } else { 0.0 }
+            let one = engine.Instance.at(k.at, g.f.time * 0.8, 1.0)
+            one.extra.y = thin
+            g.r.model(mut g.f, engine.SHIELD_MODEL, one)
+        }
+    }
+    g.stage[0].boxes(g.r, mut g.f, g.boxes, g.eye.at)
+    let k = g.karts[g.me]
+    if g.alone {
+        if g.world.len() > 0 {
+            g.stage[0].flying(g.r, mut g.f, g.world[0].flying)
+            g.hud.behind = danger(g.world[0].flying, k)
+        }
+    } else {
+        g.stage[0].flying(g.r, mut g.f, g.others.flying)
+        g.hud.behind = danger(g.others.flying, k)
+    }
+    // Something is coming from behind: a sound that gets faster as it gets closer.
+    g.hud.beep -= dt
+    if g.hud.behind > 0.0 && g.phase is .Drive && g.hud.beep <= 0.0 {
+        g.ui.sound.cue(.Warning)
+        g.hud.beep = 0.12 + g.hud.behind * 0.012
+    }
+}
+
+priv fn Game.aim(mut g: Game) {
+    let k = g.karts[g.me]
+    match g.phase {
+        .Tour => {
+            let whole = if g.alone { TOUR } else { std.f32.max(g.eye.time + g.to_go - LIGHTS, 0.5) }
+            g.eye.tour(g.stage[0].course, g.eye.time / whole, g.dt)
+        }
+        .Lights | .Drive => {
+            if !(g.eye.shot is .Chase) { g.eye.settle(k); g.eye.cut(.Chase, 0.0); g.input.racing(true) }
+            let back = !g.demo && (g.input.drive().back || g.input.pads().behind)
+            g.eye.chase(g.stage[0].course, k, back, g.dt)
+            g.f.speed = clamp01((k.vel.length() - 28.0) / 16.0) * 0.6 + (if k.boost > 0.0 { 0.4 } else { 0.0 })
+        }
+        .Done => {
+            g.over += g.dt
+            g.eye.finish(g.stage[0].course, k, g.dt)
+        }
+    }
+}
+
+/// The motors: your own and the three nearest.
+priv fn Game.hear(mut g: Game, want: rules.Controls) {
+    let ear = g.ear()
+    let taken: [u64; 4] = [g.me, 99, 99, 99]
+    for slot in 1..4u64 {
+        let best: f32 = 6400.0
+        for i in 0..g.karts.len() {
+            if i == g.me || i == taken[1] || i == taken[2] || i == taken[3] { continue }
+            let d = g.karts[i].at.distance_sq(ear.at)
+            if d < best { best = d; taken[slot] = i }
+        }
+    }
+    for slot in 0..4u64 {
+        let i = taken[slot]
+        if i >= g.karts.len() { g.ui.sound.quiet(slot.to_u8()); continue }
+        let k = g.karts[i]
+        let r = g.racers[i]
+        let speed = k.vel.length()
+        g.ui.sound.kart(slot.to_u8(), engine.Hum {
+            speed: speed / 30.0
+            gas: if slot == 0 { std.f32.max(want.gas.to_f32() / 127.0, 0.0) } else { 0.8 }
+            boost: if k.boost > 0.0 { 1.0 } else { 0.0 }
+            skid: if k.drift_side != 0 { clamp01(speed / 20.0) } else { clamp01(k.yaw_rate.abs() * speed * 0.012 - 0.3) }
+            charge: if k.drift_side != 0 { charge_sound(k.drift_charge) } else { 0.0 }
+            air: !k.grounded
+            rough: if r.under is .Grass | .Sand | .Snow | .Dirt { 1.0 } else { 0.0 }
+            motor: kart_of(r.look)
+            heard: if slot == 0 { engine.Heard { gain: 0.8 } } else { ear.hear(k.at, k.vel) }
+        })
+    }
+}
+
+/// Metres to the nearest seeker or storm that comes from behind, 0 for none.
+priv fn danger(flying: [rules.Flying], k: rules.Kart) -> f32 {
+    let best: f32 = 0.0
+    for x in flying {
+        if !(x.item is .Seeker | .Storm) { continue }
+        let to = k.at.sub(x.at)
+        let far = to.length()
+        if far > 55.0 || far < 0.5 || to.dot(ahead(k.yaw)) < far * 0.4 || to.dot(ahead(x.yaw)) < far * 0.4 { continue }
+        if best == 0.0 || far < best { best = far }
+    }
+    best
+}
+
+/// Seconds of drift as the mixer counts them: 1.0, 2.0 and 3.0 where each level is reached.
+pub fn charge_sound(c: f32) -> f32 {
+    if c < rules.CHARGE_1 { return std.f32.max(c / rules.CHARGE_1, 0.05) }
+    if c < rules.CHARGE_2 { return 1.0 + (c - rules.CHARGE_1) / (rules.CHARGE_2 - rules.CHARGE_1) }
+    2.0 + clamp01((c - rules.CHARGE_2) / (rules.CHARGE_3 - rules.CHARGE_2))
+}

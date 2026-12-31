@@ -1,0 +1,13 @@
+/// Native tools for the engine: the font atlas, and the sounds as WAV files with their measurements.
+Package {
+    name: "fonts"
+    src: "src"
+    entry: "fonts.main"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "engine", caps: [], allow_ffi: true }
+        Dep { name: "audio", source: .Blood, caps: [] }
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
+}

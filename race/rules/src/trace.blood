@@ -1,0 +1,170 @@
+/// From knots to an evenly spaced centre line.
+namespace rules
+
+/// Metres between two samples, about. The real distance makes a whole number of them fit in the lap.
+priv const STEP: f32 = 2.0
+/// How many points are taken on each piece of the spline before they are spaced evenly.
+priv const FINE: u64 = 40
+
+@derive(Copy)
+struct Dense { knot: Knot, far: f32 }
+
+/// A road ready to drive on. Its samples sit in `Course.all`, from `first` on.
+@derive(Copy)
+struct Road { first: u64, count: u64, step: f32, from_s: f32, span: f32, closed: bool }
+
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+priv fn limit(x: f32, lo: f32, hi: f32) -> f32 { if x < lo { lo } else if x > hi { hi } else { x } }
+priv fn ease(t: f32) -> f32 {
+    let u = limit(t, 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+/// Into -half..half, for angles with `turn` 2 pi and for distances along the lap.
+priv fn wrap_half(x: f32, turn: f32) -> f32 {
+    let r = std.f32.rem_euclid(x, turn)
+    if r > turn * 0.5 { r - turn } else { r }
+}
+priv const TURN: f32 = 6.2831855
+
+/// Centripetal Catmull-Rom: it doesn't overshoot or loop when knots are unevenly spaced.
+priv fn curve(a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3, t: f32) -> math.Vec3 {
+    let t1 = std.f32.max(std.f32.sqrt(a.distance(b)), 0.01)
+    let t2 = t1 + std.f32.max(std.f32.sqrt(b.distance(c)), 0.01)
+    let t3 = t2 + std.f32.max(std.f32.sqrt(c.distance(d)), 0.01)
+    let u = mix(t1, t2, t)
+    let ab = a.lerp(b, u / t1)
+    let bc = b.lerp(c, (u - t1) / (t2 - t1))
+    let cd = c.lerp(d, (u - t2) / (t3 - t2))
+    let abc = ab.lerp(bc, u / t2)
+    let bcd = bc.lerp(cd, (u - t1) / (t3 - t1))
+    abc.lerp(bcd, (u - t1) / (t2 - t1))
+}
+
+/// Points close together through all knots. An open line uses its first and last knot only for direction.
+priv fn dense(knots: [Knot], closed: bool) -> Vec<Dense> {
+    let n = knots.len()
+    let out: Vec<Dense> = []
+    let far: f32 = 0.0
+    let last = knots[if closed { 0 } else { 1 }].at
+    let first: u64 = if closed { 0 } else { 1 }
+    let end: u64 = if closed { n } else { n - 2 }
+    for i in first..end {
+        let a = knots[(i + n - 1) % n]
+        let b = knots[i]
+        let c = knots[(i + 1) % n]
+        let d = knots[(i + 2) % n]
+        for j in 0..FINE {
+            let t = j.to_f32() / FINE.to_f32()
+            let p = curve(a.at, b.at, c.at, d.at, t)
+            far += p.distance(last)
+            last = p
+            out.push(Dense { knot: Knot { at: p, half: mix(b.half, c.half, ease(t)), bank: mix(b.bank, c.bank, ease(t)), ..b }, far })
+        }
+    }
+    let z = knots[if closed { 0 } else { n - 2 }]
+    far += z.at.distance(last)
+    let before = knots[if closed { n - 1 } else { n - 3 }]
+    out.push(Dense { knot: Knot { surface: before.surface, bridge: before.bridge, wall: before.wall, ..z }, far })
+    out
+}
+
+/// Evens out the bends: a spline through few knots turns hard at each knot and hardly between them.
+priv fn smooth(line: Vec<Dense>, closed: bool) -> Vec<Dense> {
+    let length = line[line.len() - 1].far
+    let parts = std.f32.max(std.f32.round(length / STEP), 4.0)
+    let n = parts.to_u64()
+    let out: Vec<Dense> = Vec.with_capacity(n + 1)
+    let j: u64 = 0
+    for i in 0..n + 1 {
+        let far = i.to_f32() * length / parts
+        while j + 2 < line.len() && line[j + 1].far < far { j += 1 }
+        let a = line[j]
+        let b = line[j + 1]
+        let t = limit((far - a.far) / std.f32.max(b.far - a.far, 0.0001), 0.0, 1.0)
+        out.push(Dense { knot: Knot { at: a.knot.at.lerp(b.knot.at, t), half: mix(a.knot.half, b.knot.half, t), bank: mix(a.knot.bank, b.knot.bank, t), ..a.knot }, far })
+    }
+    let next: Vec<math.Vec3> = [d.knot.at for d in out]
+    for round in 0..70 {
+        for i in 0..n + 1 {
+            if !closed && (i == 0 || i == n) { continue }
+            let p = out[if i == 0 { n - 1 } else { i - 1 }].knot.at
+            let q = out[if i == n { 1 } else { i + 1 }].knot.at
+            next[i] = out[i].knot.at.lerp(p.add(q).scale(0.5), 0.5)
+        }
+        for i in 0..n + 1 { out[i].knot.at = next[i] }
+    }
+    let far: f32 = 0.0
+    out[0].far = 0.0
+    for i in 1..n + 1 {
+        far += out[i].knot.at.distance(out[i - 1].knot.at)
+        out[i].far = far
+    }
+    out
+}
+
+/// Evenly spaced samples, with their directions and a gentle lean into every bend. Adds them to `out`.
+priv fn trace(knots: [Knot], closed: bool, mut out: Vec<Spot>) -> Road {
+    let first = out.len()
+    let line = smooth(dense(knots, closed), closed)
+    let length = line[line.len() - 1].far
+    let parts = std.f32.max(std.f32.round(length / STEP), 4.0)
+    let step = length / parts
+    let count = parts.to_u64() + (if closed { 0 } else { 1 })
+    let leans: Vec<f32> = Vec.with_capacity(count)
+    let j: u64 = 0
+    for i in 0..count {
+        let far = i.to_f32() * step
+        while j + 2 < line.len() && line[j + 1].far < far { j += 1 }
+        let a = line[j]
+        let b = line[j + 1]
+        let t = limit((far - a.far) / std.f32.max(b.far - a.far, 0.0001), 0.0, 1.0)
+        leans.push(mix(a.knot.bank, b.knot.bank, t))
+        out.push(Spot {
+            at: a.knot.at.lerp(b.knot.at, t)
+            ahead: math.Vec3.NEG_Z
+            right: math.Vec3.X
+            up: math.Vec3.Y
+            half: mix(a.knot.half, b.knot.half, t)
+            surface: a.knot.surface
+            bridge: a.knot.bridge
+            wall: a.knot.wall
+        })
+    }
+    let road = Road { first, count, step, from_s: 0.0, span: length, closed }
+    for i in 0..count {
+        let p = out[first + road.near(i, -1)].at
+        let q = out[first + road.near(i, 1)].at
+        let ahead = q.sub(p).normalize_or_zero()
+        out[first + i].ahead = ahead
+    }
+    // The lean comes from how much the road turns over 24 metres, so it grows and fades slowly.
+    for i in 0..count {
+        let back = out[first + road.near(i, -6)].ahead
+        let front = out[first + road.near(i, 6)].ahead
+        let turned = wrap_half(yaw_of(front) - yaw_of(back), TURN)
+        let bend = turned / (12.0 * step)
+        let bank = leans[i] + limit(bend * 6.0, -0.15, 0.15)
+        let ahead = out[first + i].ahead
+        let flat = math.Vec3.new(-ahead.z, 0.0, ahead.x).normalize_or_zero()
+        let up = flat.cross(ahead)
+        let sc = std.f32.sin_cos(bank)
+        let right = flat.scale(sc.1).add(up.scale(sc.0))
+        out[first + i].right = right
+        out[first + i].up = right.cross(ahead)
+    }
+    road
+}
+
+/// The sample `by` steps further, without leaving an open road.
+fn Road.near(r: Road, i: u64, by: i64) -> u64 {
+    let n = r.count.to_i64()
+    let k = i.to_i64() + by
+    if r.closed { ((k % n + n) % n).to_u64() } else { std.num.clamp(k, 0, n - 1).to_u64() }
+}
+
+/// 0 looks along -Z and it grows to the left.
+priv fn yaw_of(v: math.Vec3) -> f32 { std.f32.atan2(-v.x, -v.z) }
+priv fn heading(yaw: f32) -> math.Vec3 {
+    let sc = std.f32.sin_cos(yaw)
+    math.Vec3.new(-sc.0, 0.0, -sc.1)
+}

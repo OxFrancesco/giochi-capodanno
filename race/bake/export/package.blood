@@ -1,0 +1,6 @@
+/// Writes what a course looks like into a file that the Bloodshot film reads, because the two pin different versions of Blood.
+Package {
+    name: "export"
+    src: "src"
+    deps: [Dep { name: "rules" }, Dep { name: "math", source: .Blood, caps: [] }]
+}

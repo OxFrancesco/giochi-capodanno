@@ -1,0 +1,132 @@
+/// A course, handed to the engine piece by piece: land, roads, strips, ramps, water and everything that stands around.
+namespace client
+
+pub struct Stage {
+    pub course: rules.Course
+    pub index: u8
+    /// The road seen from above, scaled so its longer side is 1, with 0 in the middle.
+    pub outline: Vec<math.Vec2>
+    middle: math.Vec2
+    wide: f32
+    /// Up on the map, and how big the outline is on it.
+    pub size: math.Vec2
+    pub time: f32 = 0.0
+}
+
+priv fn look_of_road(s: rules.Spot) -> engine.RoadLook {
+    match s.surface {
+        .Dirt | .Grass => .Dirt
+        .Sand => .Sand
+        .Snow => .Snow
+        .Ice => .Ice
+        .Void | .Water => .Gap
+        _ => .Asphalt
+    }
+}
+
+priv fn road_of(spots: [rules.Spot]) -> Vec<engine.RoadSpot> {
+    let out: Vec<engine.RoadSpot> = Vec.with_capacity(spots.len())
+    for s in spots {
+        out.push(engine.RoadSpot { at: s.at, ahead: s.ahead, right: s.right, up: s.up, half: s.half, look: look_of_road(s) })
+    }
+    out
+}
+
+/// Ground colours for a course before its baked picture arrives.
+priv fn palette_of(course: u8, sea: f32) -> engine.Palette {
+    match course {
+        1 => engine.Palette {
+            low: math.Vec3.new(0.10, 0.075, 0.07), high: math.Vec3.new(0.17, 0.10, 0.08), steep: math.Vec3.new(0.06, 0.045, 0.045)
+            shore: math.Vec3.new(0.20, 0.08, 0.03), top: math.Vec3.new(0.30, 0.13, 0.07), top_from: 90.0, water: math.Vec3.new(0.9, 0.16, 0.01)
+        }
+        2 => engine.Palette {
+            low: math.Vec3.new(0.72, 0.80, 0.90), high: math.Vec3.new(0.86, 0.90, 0.96), steep: math.Vec3.new(0.30, 0.34, 0.42)
+            shore: math.Vec3.new(0.58, 0.74, 0.86), top: math.Vec3.new(0.93, 0.95, 0.99), top_from: 60.0, water: math.Vec3.new(0.02, 0.14, 0.24)
+        }
+        3 => engine.Palette {
+            low: math.Vec3.new(0.05, 0.055, 0.08), high: math.Vec3.new(0.08, 0.08, 0.11), steep: math.Vec3.new(0.04, 0.04, 0.06)
+            shore: math.Vec3.new(0.07, 0.07, 0.10), top: math.Vec3.new(0.12, 0.12, 0.16)
+        }
+        _ => engine.Palette {}
+    }
+}
+
+const PLASTER: [math.Vec3; 7] = [
+    math.Vec3 { x: 1.0, y: 0.42, z: 0.20 }, math.Vec3 { x: 1.0, y: 0.68, z: 0.30 }, math.Vec3 { x: 0.93, y: 0.30, z: 0.20 }, math.Vec3 { x: 1.0, y: 0.86, z: 0.62 }
+    math.Vec3 { x: 0.96, y: 0.50, z: 0.42 }, math.Vec3 { x: 0.62, y: 0.78, z: 0.66 }, math.Vec3 { x: 1.0, y: 0.76, z: 0.22 }
+]
+const VANS: [math.Vec3; 7] = [
+    math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }, math.Vec3 { x: 0.9, y: 0.25, z: 0.12 }, math.Vec3 { x: 0.12, y: 0.35, z: 0.75 }, math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    math.Vec3 { x: 0.95, y: 0.65, z: 0.1 }, math.Vec3 { x: 0.1, y: 0.5, z: 0.4 }, math.Vec3 { x: 0.4, y: 0.42, z: 0.5 }
+]
+
+/// The colour of a house or a van. The bake paints the picture of the land with the same rule, so change both or neither.
+priv fn tint_of(p: rules.Prop) -> math.Vec4 {
+    let k = std.f32.floor(p.at.x.abs() * 1.7 + p.at.z.abs() * 2.9).to_u64() % 7
+    if p.model >= 104 && p.model <= 107 { return PLASTER[k].extend(1.0) }
+    if p.model == 167 { return VANS[k].extend(1.0) }
+    math.Vec4.ONE
+}
+
+pub fn light_of(m: rules.Mood) -> engine.Light {
+    engine.Light { sun_dir: m.sun_dir, sun: m.sun, ambient: m.ambient, fog: m.fog, fog_far: m.fog_far, exposure: m.exposure }
+}
+
+/// Builds course `index` and gives it to the renderer. Takes a second or so, so the loading screen is up.
+pub fn Stage.build(mut r: engine.Renderer, index: u8) -> Stage needs { engine.Host } {
+    let plans = rules.plans()
+    let n = std.num.min(index.to_u64(), plans.len() - 1)
+    let course = rules.Course.build(plans.swap_remove(n) ?? rules.lagoon())
+    let plan = course.plan()
+    r.clear_course()
+    let main = road_of(course.spots())
+    r.road(main, true)
+    for b in 0..plan.branches.len() { r.road(road_of(course.branch_spots(b)), false) }
+    r.land(engine.LandPlan { size: plan.size, sea: plan.sea, void: plan.void, palette: palette_of(index, plan.sea), seed: plan.seed }) { x, z => course.land(x, z) }
+    for s in plan.boosts { r.strip(main, s.s, s.x, s.half_wide, s.long) }
+    for s in plan.ramps { r.ramp(main, s.s, s.x, s.half_wide, s.long, s.long * rules.RAMP_RISE) }
+    for p in plan.props {
+        let one = engine.Instance.at(p.at, p.yaw, p.scale)
+        one.tint = tint_of(p)
+        r.place(p.model.to_u32(), one)
+    }
+
+    let lo = math.Vec2.splat(1.0e9)
+    let hi = math.Vec2.splat(-1.0e9)
+    let outline: Vec<math.Vec2> = []
+    let step = std.num.max(main.len() / 110, 1)
+    for i in 0..main.len() {
+        if i % step != 0 { continue }
+        let p = math.Vec2.new(main[i].at.x, main[i].at.z)
+        lo = lo.min(p)
+        hi = hi.max(p)
+        outline.push(p)
+    }
+    let wide = std.f32.max(hi.x - lo.x, hi.y - lo.y)
+    let middle = lo.add(hi).scale(0.5)
+    for i in 0..outline.len() { outline[i] = outline[i].sub(middle).scale(1.0 / wide) }
+    Stage { course, index, outline, middle, wide, size: hi.sub(lo).scale(1.0 / wide) }
+}
+
+/// A place in the world as a place on the outline.
+pub fn Stage.on_map(s: Stage, at: math.Vec3) -> math.Vec2 { math.Vec2.new(at.x, at.z).sub(s.middle).scale(1.0 / s.wide) }
+
+/// The boxes that are there, turning, and the ones just taken, gone.
+pub fn Stage.boxes(s: Stage, r: engine.Renderer, mut f: engine.Frame, there: u64, eye: math.Vec3) {
+    for i in 0..s.course.boxes() {
+        if i < 64 && (there >> i) & 1 == 0 { continue }
+        let at = s.course.box_at(i)
+        if at.distance_sq(eye) > 62500.0 { continue }
+        let phase = f.time * 1.6 + i.to_f32() * 0.7
+        at.y += 0.12 * std.f32.sin(phase)
+        r.model(mut f, 30, engine.Instance.at(at, phase * 0.6, 1.0))
+    }
+}
+
+/// Items on the road and in the air.
+pub fn Stage.flying(s: Stage, r: engine.Renderer, mut f: engine.Frame, flying: [rules.Flying]) {
+    for x in flying {
+        let yaw = x.yaw + (if x.item is .Cork { 0.0 } else { f.time * 4.0 })
+        r.model(mut f, 20 + rules.item_number(x.item).to_u32(), engine.Instance.at(x.at, yaw, 1.0))
+    }
+}

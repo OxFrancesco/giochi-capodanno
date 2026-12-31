@@ -1,0 +1,444 @@
+/// Raw browser events in, one clean driving state and menu taps out.
+namespace engine
+
+/// What the driver wants right now.
+@derive(Copy, Eq, Show)
+pub struct Drive {
+    /// -1 all the way left, 1 all the way right.
+    pub steer: f32 = 0.0
+    /// -1 brakes and reverses, 1 is full speed.
+    pub gas: f32 = 0.0
+    pub drift: bool = false
+    pub item: bool = false
+    /// The item goes backwards.
+    pub back: bool = false
+}
+
+/// `Controls.steer` and `Controls.gas` for the wire: -127 to 127.
+pub fn Drive.wire(x: f32) -> i8 { (std.f32.clamp(x, -1.0, 1.0) * 127.0).to_i8() }
+
+/// What the driver uses. The screens show the right hints for it, and it follows whatever was touched last.
+@derive(Copy, Eq, Show)
+pub enum Device { Touch, Tilt, Keys, Pad }
+
+/// One tap or click that went down and up in the same place, or a menu key.
+@derive(Copy, Eq, Show)
+pub enum Tap {
+    At { x: f32, y: f32 }
+    /// Enter, space, or the bottom button of a gamepad.
+    Pick
+    /// Escape, or the right button of a gamepad.
+    Leave
+    Up, Down, Left, Right
+}
+
+/// A finger or the mouse, where it is now.
+@derive(Copy, Eq, Show)
+pub struct Finger { pub id: u32, pub x: f32, pub y: f32, pub from_x: f32, pub from_y: f32 }
+
+/// What was typed in the text field that `Host.host_type` opened.
+pub struct Typed {
+    pub text: str
+    /// Enter, or the "done" key of a phone's keyboard.
+    pub done: bool
+}
+
+/// The parts of the screen that steer, drift and use the item, so that the game can draw them where they are.
+@derive(Copy)
+pub struct Pads {
+    pub drift: Rect
+    pub item: Rect
+    /// A finger is on them.
+    pub drifting: bool = false
+    pub aiming: bool = false
+    /// That finger was pulled down: the item will go backwards.
+    pub behind: bool = false
+    /// Where the steering thumb landed and how far it may go. `held` is false when no thumb is down.
+    pub held: bool = false
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub reach: f32 = 56.0
+}
+
+pub struct Input {
+    priv page: Page
+
+    // Keys, one bit each in the order of `keys.CODES`, and the buttons and sticks of a gamepad.
+    priv keys: u32
+    priv buttons: u32
+    priv stick_x: f32
+    priv stick_y: f32
+    priv brake: f32
+    priv throttle: f32
+    priv key_steer: f32
+
+    // Fingers.
+    priv touches: Vec<input.Touch>
+    priv open: Vec<Finger>
+    priv racing: bool
+    priv holds: Vec<Rect>
+    priv held: Vec<Rect>
+
+    // Tilt, in radians.
+    priv tilting: bool
+    priv lean: f32
+    priv lean_now: f32
+    priv lean_zero: f32
+    priv leaning: bool
+
+    // A press that came and went between two frames still counts for this many seconds.
+    priv drift_left: f32
+    priv item_left: f32
+    priv back_left: f32
+
+    priv drive: Drive
+    priv device: Device
+    priv arriving: Vec<Tap>
+    priv tapped: Vec<Tap>
+    priv wheel: f32
+    priv wheeled: f32
+    priv typing: Option<Typed>
+    priv typed: Option<Typed>
+}
+
+/// The size of the page in CSS pixels. Every position in and out is in CSS pixels.
+pub fn Input.new(w: f32, h: f32) -> Input {
+    Input {
+        page: Page { w, h }
+        keys: 0, buttons: 0, stick_x: 0.0, stick_y: 0.0, brake: 0.0, throttle: 0.0, key_steer: 0.0
+        touches: Vec.with_capacity<input.Touch>(16), open: Vec.with_capacity<Finger>(16), racing: false
+        holds: Vec.with_capacity<Rect>(32), held: Vec.with_capacity<Rect>(32)
+        tilting: false, lean: 0.0, lean_now: 0.0, lean_zero: 0.0, leaning: false
+        drift_left: 0.0, item_left: 0.0, back_left: 0.0
+        drive: Drive {}, device: .Touch, arriving: Vec.with_capacity<Tap>(16), tapped: Vec.with_capacity<Tap>(16)
+        wheel: 0.0, wheeled: 0.0, typing: .None, typed: .None
+    }
+}
+
+/// The page as the browser last described it, with the notch and the home bar.
+pub fn Input.page(i: Input) -> Page { i.page }
+
+/// One event as `web/host.js` packs it. Damaged bytes change nothing.
+pub fn Input.event(mut i: Input, b: [u8]) {
+    if b.len() == 0 { return }
+    match b[0] {
+        1 => { if b.len() > 2 { i.key(b[2..], true, b[1] != 0) } },
+        2 => { if b.len() > 2 { i.key(b[2..], false, false) } },
+        3 => {
+            if b.len() < 16 { return }
+            let (x, y) = (input.f32_at(b, 8), input.f32_at(b, 12))
+            if !std.f32.is_finite(x) || !std.f32.is_finite(y) { return }
+            let id = input.u32_at(b, 4)
+            match b[1] {
+                0 => i.finger_down(id, b[2] != 0, x, y),
+                1 => i.finger_move(id, x, y),
+                2 => i.finger_up(id, x, y, true),
+                _ => i.finger_up(id, x, y, false),
+            }
+        },
+        4 => {
+            if b.len() < 16 { return }
+            let l = input.lean_of(input.f32_at(b, 4), input.f32_at(b, 8), input.f32_at(b, 12))
+            if !std.f32.is_finite(l) { return }
+            if !i.leaning {
+                i.leaning = true
+                i.lean = l
+                i.lean_zero = l
+            }
+            i.lean_now = l
+        },
+        5 => { if b.len() >= 24 { i.pad(b[1] != 0, input.u32_at(b, 4), input.f32_at(b, 8), input.f32_at(b, 12), input.f32_at(b, 16), input.f32_at(b, 20)) } },
+        6 => i.let_go(),
+        7 => { if b.len() >= 8 && std.f32.is_finite(input.f32_at(b, 4)) { i.wheel += input.f32_at(b, 4) } },
+        8 => {
+            if b.len() < 28 { return }
+            let n: [f32; 6] = [0.0; 6]
+            for k in 0..6 {
+                n[k] = input.f32_at(b, 4 + k * 4)
+                if !(n[k] >= 0.0 && n[k] < 100000.0) { return }
+            }
+            i.page = Page { w: n[0], h: n[1], top: n[2], right: n[3], bottom: n[4], left: n[5] }
+        },
+        9 => {
+            if b.len() < 2 { return }
+            let text = std.bytes.to_str(b[2..]) catch { _ => return }
+            i.typing = .Some(Typed { text, done: b[1] != 0 })
+        },
+        _ => {},
+    }
+}
+
+priv fn Input.key(mut i: Input, code: [u8], down: bool, again: bool) {
+    let k = input.key_of(code)
+    if k == input.NO_KEY { return }
+    let bit: u32 = 1 << k
+    if !down {
+        i.keys &= ~bit
+        return
+    }
+    if !again {
+        i.keys |= bit
+        i.device = .Keys
+        if bit & input.DRIFT != 0 { i.drift_left = input.SHORTEST }
+        if bit & (input.ITEM | input.ITEM_BACK) != 0 { i.item_left = input.SHORTEST }
+        if bit & input.ITEM_BACK != 0 || i.keys & input.DOWN != 0 { i.back_left = input.SHORTEST }
+    }
+    if bit & input.LEAVE != 0 && !again { i.tap(.Leave) }
+    if i.racing { return }
+    if bit & input.LEFT != 0 { i.tap(.Left) }
+    if bit & input.RIGHT != 0 { i.tap(.Right) }
+    if bit & input.UP != 0 { i.tap(.Up) }
+    if bit & input.DOWN != 0 { i.tap(.Down) }
+    if bit & input.PICK != 0 && !again { i.tap(.Pick) }
+}
+
+priv fn Input.tap(mut i: Input, t: Tap) { if i.arriving.len() < 16 { i.arriving.push(t) } }
+
+/// The buttons of the browser's standard gamepad: 0 bottom, 1 right, 2 left, 3 top, 4 and 5 shoulders, 12 to 15 the cross.
+priv fn Input.pad(mut i: Input, on: bool, buttons: u32, x: f32, y: f32, lt: f32, rt: f32) {
+    if !on {
+        i.buttons = 0
+        i.stick_x = 0.0
+        i.stick_y = 0.0
+        i.brake = 0.0
+        i.throttle = 0.0
+        return
+    }
+    let sx = input.stick(x)
+    let sy = input.stick(y)
+    let fresh = buttons & ~i.buttons
+    if buttons != 0 || sx != 0.0 || sy != 0.0 { i.device = .Pad }
+    if fresh & input.PAD_DRIFT != 0 { i.drift_left = input.SHORTEST }
+    if fresh & input.PAD_ITEM != 0 {
+        i.item_left = input.SHORTEST
+        if sy > 0.5 || buttons & (1 << 13) != 0 { i.back_left = input.SHORTEST }
+    }
+    if fresh & (1 << 9) != 0 { i.tap(.Leave) }
+    if !i.racing {
+        if fresh & 1 != 0 { i.tap(.Pick) }
+        if fresh & 2 != 0 { i.tap(.Leave) }
+        if fresh & (1 << 12) != 0 || sy < -0.6 && i.stick_y >= -0.6 { i.tap(.Up) }
+        if fresh & (1 << 13) != 0 || sy > 0.6 && i.stick_y <= 0.6 { i.tap(.Down) }
+        if fresh & (1 << 14) != 0 || sx < -0.6 && i.stick_x >= -0.6 { i.tap(.Left) }
+        if fresh & (1 << 15) != 0 || sx > 0.6 && i.stick_x <= 0.6 { i.tap(.Right) }
+    }
+    i.buttons = buttons
+    i.stick_x = sx
+    i.stick_y = sy
+    i.brake = if lt > 0.05 { std.f32.min(lt, 1.0) } else { 0.0 }
+    i.throttle = if rt > 0.05 { std.f32.min(rt, 1.0) } else { 0.0 }
+}
+
+priv fn Input.finger_down(mut i: Input, id: u32, touch: bool, x: f32, y: f32) {
+    // The browser forgot to say that the last one with this number left.
+    i.touches.retain { t => t.id != id }
+    if i.touches.len() >= 16 { return }
+    let role: input.Role = .Menu
+    if i.racing && touch {
+        let button = false
+        for r in i.holds { if r.has(x, y) { button = true } }
+        for r in i.held { if r.has(x, y) { button = true } }
+        if !button {
+            i.device = if i.tilting { .Tilt } else { .Touch }
+            if x < i.page.w * 0.5 {
+                role = .Steer
+                for t in i.touches { if t.role is .Steer { role = .Nothing } }
+            } else {
+                let p = i.pads()
+                role = if input.near(p.item, x, y) < input.near(p.drift, x, y) { .Item } else { .Drift }
+                if role is .Drift { i.drift_left = input.SHORTEST }
+            }
+        }
+    } else if touch {
+        i.device = if i.tilting { .Tilt } else { .Touch }
+    }
+    i.touches.push(input.Touch { id, role, x, y, from_x: x, from_y: y })
+}
+
+priv fn Input.finger_move(mut i: Input, id: u32, x: f32, y: f32) {
+    let reach = input.REACH
+    for t in mut i.touches {
+        if t.id != id { continue }
+        t.x = x
+        t.y = y
+        if t.role is .Steer {
+            // The middle follows a thumb that went too far, so turning back works at once.
+            t.from_x = std.f32.clamp(t.from_x, x - reach, x + reach)
+            if t.y < t.from_y { t.from_y = t.y }
+        }
+    }
+}
+
+priv fn Input.finger_up(mut i: Input, id: u32, x: f32, y: f32, tapped: bool) {
+    let at = i.touches.len()
+    for n in 0..i.touches.len() { if i.touches[n].id == id { at = n } }
+    if at == i.touches.len() { return }
+    i.finger_move(id, x, y)
+    let t = i.touches[at]
+    let _ = try i.touches.swap_remove(at)
+    if !tapped { return }
+    if t.role is .Item {
+        i.item_left = input.SHORTEST
+        if t.y - t.from_y > input.PULL { i.back_left = input.SHORTEST }
+    }
+    if t.role is .Menu {
+        let still = (t.x - t.from_x).abs() < 14.0 && (t.y - t.from_y).abs() < 14.0
+        for r in i.held { if r.has(t.x, t.y) && r.has(t.from_x, t.from_y) { still = true } }
+        if still { i.tap(.At { x: t.x, y: t.y }) }
+    }
+}
+
+/// The page lost its focus or was hidden: nothing stays pressed.
+pub fn Input.let_go(mut i: Input) {
+    i.keys = 0
+    i.touches.clear()
+    i.pad(false, 0, 0.0, 0.0, 0.0, 0.0)
+    i.key_steer = 0.0
+    i.drift_left = 0.0
+    i.item_left = 0.0
+    i.back_left = 0.0
+    i.arriving.clear()
+}
+
+/// Call once at the start of every frame, before reading anything.
+pub fn Input.frame(mut i: Input, dt: f32) {
+    let t = if dt > 0.0 { std.f32.min(dt, 0.1) } else { 0.0 }
+    std.mem.swap(mut i.tapped, mut i.arriving)
+    i.arriving.clear()
+    std.mem.swap(mut i.held, mut i.holds)
+    i.holds.clear()
+    i.wheeled = i.wheel
+    i.wheel = 0.0
+    i.typed = std.mem.replace(mut i.typing, .None)
+    i.open.clear()
+    for f in i.touches { if f.role is .Menu { i.open.push(Finger { id: f.id, x: f.x, y: f.y, from_x: f.from_x, from_y: f.from_y }) } }
+
+    // Keys: full lock takes a moment, letting go and turning around are quicker.
+    let want: f32 = (if i.keys & input.RIGHT != 0 { 1.0 } else { 0.0 }) - (if i.keys & input.LEFT != 0 { 1.0 } else { 0.0 })
+    let speed: f32 = if want == 0.0 || want * i.key_steer < 0.0 { 12.0 } else { 6.5 }
+    i.key_steer += std.f32.clamp(want - i.key_steer, -speed * t, speed * t)
+
+    i.lean += (i.lean_now - i.lean) * (1.0 - (-t / 0.045).exp())
+
+    let d = Drive { steer: i.key_steer }
+    let k = i.keys
+    let braking = k & input.DOWN != 0
+    if k & input.UP != 0 { d.gas = 1.0 }
+    if braking { d.gas = -1.0 }
+    d.drift = k & input.DRIFT != 0
+    d.item = k & (input.ITEM | input.ITEM_BACK) != 0
+    d.back = k & input.ITEM_BACK != 0 || (d.item && braking)
+
+    let b = i.buttons
+    if i.stick_x != 0.0 { d.steer = i.stick_x }
+    if b & (1 << 14) != 0 { d.steer = -1.0 }
+    if b & (1 << 15) != 0 { d.steer = 1.0 }
+    if b & 1 != 0 { d.gas = 1.0 }
+    if i.throttle > 0.0 { d.gas = i.throttle }
+    if b & 2 != 0 { d.gas = -1.0 }
+    if i.brake > 0.0 { d.gas = -i.brake }
+    if b & input.PAD_DRIFT != 0 { d.drift = true }
+    if b & input.PAD_ITEM != 0 {
+        d.item = true
+        if i.stick_y > 0.5 || b & (1 << 13) != 0 { d.back = true }
+    }
+
+    if i.device is .Touch | .Tilt {
+        d.gas = 1.0
+        if i.tilting && i.leaning { d.steer = input.tilt_steer(i.lean - i.lean_zero) }
+        for f in i.touches {
+            match f.role {
+                .Steer => {
+                    if !i.tilting { d.steer = input.thumb(f.x - f.from_x) }
+                    if f.y - f.from_y > input.BRAKE_PULL || i.tilting { d.gas = -1.0 }
+                },
+                .Drift => { d.drift = true },
+                _ => {},
+            }
+        }
+    }
+    if i.drift_left > 0.0 { d.drift = true }
+    if i.item_left > 0.0 { d.item = true }
+    if i.back_left > 0.0 { d.back = true }
+    i.drift_left -= t
+    i.item_left -= t
+    i.back_left -= t
+    i.drive = if i.racing { d } else { Drive {} }
+}
+
+/// While racing, the left of the screen steers and the right drifts. Otherwise every touch is for the menus.
+pub fn Input.racing(mut i: Input, on: bool) {
+    if on == i.racing { return }
+    i.racing = on
+    for t in mut i.touches { t.role = .Nothing }
+    i.key_steer = 0.0
+    i.drift_left = 0.0
+    i.item_left = 0.0
+    i.back_left = 0.0
+}
+
+/// What the driver wants. Nothing at all while not racing.
+pub fn Input.drive(i: Input) -> Drive { i.drive }
+
+/// The taps since the last frame.
+pub fn Input.taps(i: Input) -> [Tap] { i.tapped.view_of() }
+
+/// This part of the screen belongs to a button, also while racing. Say so every frame; `Presses.button` does it for you.
+pub fn Input.hold(mut i: Input, r: Rect) { i.holds.push(r) }
+
+/// The fingers and the mouse that are down and don't drive.
+pub fn Input.fingers(i: Input) -> [Finger] { i.open.view_of() }
+
+pub fn Input.device(i: Input) -> Device { i.device }
+
+/// Where the drift and the item button are, and the steering thumb.
+pub fn Input.pads(i: Input) -> Pads {
+    let r = i.page.safe(20.0)
+    let small = std.f32.min(i.page.w, i.page.h)
+    let big = std.f32.clamp(small * 0.34, 104.0, 148.0)
+    let less = big * 0.68
+    let drift = Rect.new(r.right() - big, r.bottom() - big, big, big)
+    let item = if i.page.upright() {
+        Rect.new(r.right() - less, drift.y - less - 18.0, less, less)
+    } else {
+        Rect.new(drift.x - less * 0.62, drift.y - less * 0.72, less, less)
+    }
+    let p = Pads { drift, item, reach: input.REACH }
+    for t in i.touches {
+        match t.role {
+            .Steer => {
+                p.held = true
+                p.x = t.from_x
+                p.y = t.from_y
+            },
+            .Drift => { p.drifting = true },
+            .Item => {
+                p.aiming = true
+                p.behind = t.y - t.from_y > input.PULL
+            },
+            _ => {},
+        }
+    }
+    p
+}
+
+/// Steering by tilting the phone. Ask for the sensors first, with `Host.host_tilt` inside a tap.
+pub fn Input.tilt(mut i: Input, on: bool) {
+    i.tilting = on
+    i.calibrate()
+}
+
+/// True once the phone has said how it is held. When it stays false after asking, the person said no or there is no sensor.
+pub fn Input.can_tilt(i: Input) -> bool { i.leaning }
+
+/// The way the phone is held now is straight ahead.
+pub fn Input.calibrate(mut i: Input) {
+    i.lean = i.lean_now
+    i.lean_zero = i.lean_now
+}
+
+/// Wheel or trackpad scrolling since the last frame, in CSS pixels.
+pub fn Input.scrolled(i: Input) -> f32 { i.wheeled }
+
+/// The text field that `Host.host_type` opened, when it changed since the last frame.
+pub fn Input.typed(i: Input) -> Option<Typed> { i.typed.clone() }

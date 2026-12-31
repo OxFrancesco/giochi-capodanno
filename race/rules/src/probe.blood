@@ -1,0 +1,161 @@
+/// Finding what is under, beside and ahead of a kart.
+namespace rules
+
+/// How far above a kart's middle a road may be and still count as under it.
+priv const REACH_UP: f32 = 1.5
+
+/// The nearest road, and the highest thing to stand on.
+@derive(Copy)
+struct Probe {
+    /// The nearest road: which sample, how far to the next one, metres to the right of the middle.
+    near: u64
+    t: f32
+    x: f32
+    half: f32
+    /// On a road, and not just beside it.
+    on: bool
+    y: f32
+    normal: math.Vec3
+    surface: Surface
+}
+
+/// Where a point is beside one piece of road, or `.None` when it's before or after it.
+@derive(Copy)
+struct Beside { t: f32, x: f32, y: f32, half: f32 }
+
+@inline
+priv fn beside(a: Spot, b: Spot, px: f32, pz: f32) -> Option<Beside> {
+    let ax = px - a.at.x
+    let az = pz - a.at.z
+    let da = ax * a.ahead.x + az * a.ahead.z
+    let db = (px - b.at.x) * b.ahead.x + (pz - b.at.z) * b.ahead.z
+    if da < -0.001 || db > 0.001 { return .None }
+    let long = da - db
+    if long < 0.0001 { return .None }
+    let t = limit(da / long, 0.0, 1.0)
+    let rx = mix(a.right.x, b.right.x, t)
+    let rz = mix(a.right.z, b.right.z, t)
+    let ry = mix(a.right.y, b.right.y, t)
+    let flat = rx * rx + rz * rz
+    let x = ((px - mix(a.at.x, b.at.x, t)) * rx + (pz - mix(a.at.z, b.at.z, t)) * rz) / flat
+    .Some(Beside { t, x, y: mix(a.at.y, b.at.y, t) + ry * x, half: mix(a.half, b.half, t) })
+}
+
+fn Course.probe(c: Course, at: math.Vec3) -> Probe {
+    let ground = c.slope(at.x, at.z)
+    let out = Probe {
+        near: 0, t: 0.0, x: 0.0, half: 0.0, on: false, y: ground.0, normal: math.Vec3.Y, surface: .Grass
+    }
+    let cell = c.cell(at.z) * c.cell_n + c.cell(at.x)
+    let best: f32 = 1.0e9
+    let top: u64 = 0
+    let top_t: f32 = 0.0
+    let from = c.road_at[cell].to_u64()
+    let to = c.road_at[cell + 1].to_u64()
+    for k in from..to {
+        let i = c.road_items[k].to_u64()
+        let j = c.after(i)
+        if i == j { continue }
+        let a = c.all[i]
+        let .Some(b) = beside(a, c.all[j], at.x, at.z) else { continue }
+        let wide = b.x.abs()
+        if wide > b.half + 20.0 { continue }
+        let high = (b.y - at.y).abs()
+        let cost = std.f32.max(wide - b.half, 0.0) + wide * 0.02 + std.f32.max(high - 2.0, 0.0) * 3.0
+        if cost < best {
+            best = cost
+            out.near = i
+            out.t = b.t
+            out.x = b.x
+            out.half = b.half
+        }
+        if wide <= b.half && !(a.surface is .Void) && b.y <= at.y + REACH_UP && (b.y > out.y || (!out.on && b.y > out.y - 0.5)) {
+            out.y = b.y
+            out.on = true
+            top = i
+            top_t = b.t
+        }
+    }
+    if best > 1.0e8 { c.walk(at, c.nearest[cell].to_u64(), mut out) }
+    if out.on {
+        let a = c.all[top]
+        out.normal = a.up.lerp(c.all[c.after(top)].up, top_t)
+        out.surface = a.surface
+        if top < c.roads[0].count { c.on_strip(top, top_t, at, mut out) }
+    } else {
+        out.normal = math.Vec3.new(-ground.1, 1.0, -ground.2).normalize_or_zero()
+        out.surface = c.made_of(at.x, at.z, ground.0, ground.1 * ground.1 + ground.2 * ground.2)
+    }
+    out
+}
+
+/// Far from every road: goes along the road from a sample that is roughly near to the one that is nearest.
+fn Course.walk(c: Course, at: math.Vec3, start: u64, mut out: Probe) {
+    let r = c.roads[c.road_of(start)]
+    let i = start - r.first
+    let far = flat_gap(c.all[start].at, at)
+    for by in [8i64, 4, 2, 1] {
+        let step = by
+        for tries in 0..12 {
+            let f = r.near(i, step)
+            let b = r.near(i, -step)
+            let df = flat_gap(c.all[r.first + f].at, at)
+            let db = flat_gap(c.all[r.first + b].at, at)
+            if df < far && df <= db {
+                i = f
+                far = df
+            } else if db < far {
+                i = b
+                far = db
+            } else { break }
+        }
+    }
+    let me = c.all[r.first + i]
+    out.near = r.first + i
+    out.t = 0.0
+    out.x = (at.x - me.at.x) * me.right.x + (at.z - me.at.z) * me.right.z
+    if out.x.abs() < far * 0.7 { out.x = if out.x < 0.0 { -far } else { far } }
+    out.half = me.half
+}
+
+/// Boosts and ramps lie on the main road.
+fn Course.on_strip(c: Course, i: u64, t: f32, at: math.Vec3, mut out: Probe) {
+    let a = c.all[i]
+    let s = (i.to_f32() + t) * c.roads[0].step
+    let b = c.all[c.after(i)]
+    let mid = a.at.lerp(b.at, t)
+    let x = (at.x - mid.x) * a.right.x + (at.z - mid.z) * a.right.z
+    for r in c.it.ramps {
+        let d = s - r.s
+        if d < 0.0 || d > r.long || (x - r.x).abs() > r.half_wide { continue }
+        out.y += d * RAMP_RISE
+        out.normal = out.normal.sub(a.ahead.scale(RAMP_RISE)).normalize_or_zero()
+        out.surface = .Ramp
+        return
+    }
+    for p in c.it.boosts {
+        let d = s - p.s
+        if d < 0.0 || d > p.long || (x - p.x).abs() > p.half_wide { continue }
+        out.surface = .Boost
+        return
+    }
+}
+
+pub fn Course.ground(c: Course, at: math.Vec3) -> Ground {
+    let p = c.probe(at)
+    Ground { y: p.y, normal: p.normal, surface: p.surface, s: c.s_of(p.near, p.t), x: p.x, road: c.road_of(p.near).to_u8() }
+}
+
+/// A place on the main road. `s` may be below 0 or more than a lap.
+pub fn Course.spot(c: Course, s: f32) -> Spot {
+    let r = c.roads[0]
+    let k = std.f32.rem_euclid(s, r.span) / r.step
+    let i = std.num.min(k.to_u64(), r.count - 1)
+    between(c.all[i], c.all[c.after(i)], k - i.to_f32())
+}
+priv fn between(a: Spot, b: Spot, t: f32) -> Spot {
+    Spot {
+        at: a.at.lerp(b.at, t), ahead: a.ahead.lerp(b.ahead, t).normalize_or_zero(), right: a.right.lerp(b.right, t).normalize_or_zero()
+        up: a.up.lerp(b.up, t).normalize_or_zero(), half: mix(a.half, b.half, t), ..a
+    }
+}

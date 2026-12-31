@@ -1,0 +1,76 @@
+/// Small maths for things that should feel like they have weight.
+namespace client
+
+pub const PI: f32 = 3.1415927
+
+/// A value on a spring. `follow` never overshoots, `bounce` does.
+@derive(Copy)
+pub struct Spring { pub x: f32 = 0.0, pub v: f32 = 0.0 }
+
+/// Critically damped, exact for any `dt`. `speed` is about 4 divided by the seconds it takes to arrive.
+pub fn Spring.follow(mut s: Spring, goal: f32, speed: f32, dt: f32) {
+    let fade = std.f32.exp(-speed * dt)
+    let gap = s.x - goal
+    let push = (s.v + speed * gap) * dt
+    s.x = goal + (gap + push) * fade
+    s.v = (s.v - speed * push) * fade
+}
+
+/// Underdamped. `loose` 1 does not overshoot, 0.3 wobbles a few times.
+pub fn Spring.bounce(mut s: Spring, goal: f32, speed: f32, loose: f32, dt: f32) {
+    let left = std.f32.min(dt, 0.1)
+    while left > 0.0 {
+        let step = std.f32.min(left, 0.004)
+        s.v += ((goal - s.x) * speed * speed - s.v * 2.0 * loose * speed) * step
+        s.x += s.v * step
+        left -= 0.004
+    }
+}
+
+/// Part of the way to `goal` that is left after `dt`, at `rate` per second.
+pub fn ease(from: f32, goal: f32, rate: f32, dt: f32) -> f32 {
+    goal + (from - goal) * std.f32.exp(-rate * dt)
+}
+
+pub fn ease3(from: math.Vec3, goal: math.Vec3, rate: f32, dt: f32) -> math.Vec3 {
+    goal.lerp(from, std.f32.exp(-rate * dt))
+}
+
+/// The same angle between -PI and PI.
+pub fn wrap(a: f32) -> f32 { std.f32.rem_euclid(a + PI, 2.0 * PI) - PI }
+
+pub fn turn(from: f32, to: f32, t: f32) -> f32 { from + wrap(to - from) * t }
+
+pub fn clamp01(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+
+/// Fast at the start, still at the end.
+pub fn ease_out(t: f32) -> f32 {
+    let left = 1.0 - clamp01(t)
+    1.0 - left * left * left * left
+}
+
+pub fn smooth(t: f32) -> f32 {
+    let c = clamp01(t)
+    c * c * (3.0 - 2.0 * c)
+}
+
+/// Where a yaw looks: 0 is -Z, growing to the left.
+pub fn ahead(yaw: f32) -> math.Vec3 {
+    let (s, c) = std.f32.sin_cos(yaw)
+    math.Vec3 { x: -s, y: 0.0, z: -c }
+}
+
+pub fn yaw_of(d: math.Vec3) -> f32 { std.f32.atan2(-d.x, -d.z) }
+
+/// A cheap random number between 0 and 1. Only for looks, never for the race.
+pub struct Dice { pub state: u32 = 0x9e3779b9 }
+
+@overflow(wrap)
+pub fn Dice.roll(mut d: Dice) -> f32 {
+    d.state ^= d.state << 13
+    d.state ^= d.state >> 17
+    d.state ^= d.state << 5
+    (d.state >> 8).to_f32() / 16777216.0
+}
+
+pub fn Dice.spread(mut d: Dice, reach: f32) -> f32 { (d.roll() * 2.0 - 1.0) * reach }

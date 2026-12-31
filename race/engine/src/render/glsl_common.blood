@@ -1,0 +1,144 @@
+/// GLSL that several shaders share.
+namespace engine
+
+/// The numbers of one picture, filled by `shot.blood`. Both halves have to agree on the order.
+priv const GLSL_SHOT: str = """
+layout(std140) uniform Shot {
+  mat4 uViewProj;
+  mat4 uBack;       // clip space to a direction from the eye
+  mat4 uShadow[3];
+  vec4 uEye;        // w: seconds
+  vec4 uSunDir;     // towards the sun. w: 1 when the sky is a picture
+  vec4 uSun;        // w: exposure
+  vec4 uAmbient;    // w: metres until two thirds is fog
+  vec4 uFog;        // w: metres of height until the fog is a third as thick
+  vec4 uSplit;      // where each shadow map ends. w: how many there are
+  vec4 uLand;       // side, sea level, cells along a side, 1 when there is a picture of the land
+  vec4 uScreen;     // width, height, and one over each
+  vec4 uWater;      // colour. w: 1 when there is water
+  vec4 uTexel;      // metres per shadow texel for each map. w: 1 / shadow map size
+  vec4 uLamp;       // colour of the lamps' light, black by day. w: how much the water glows by itself
+};
+"""
+
+/// The sky, blurrier in each mip.
+priv const GLSL_ENV: str = """
+uniform samplerCube uEnv;
+"""
+
+priv const GLSL_NOISE: str = """
+float hash12(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float hash13(vec3 p) { p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
+"""
+
+/// The sun, its shadows, the sky's light and the fog. Needs GLSL_SHOT and GLSL_NOISE before it.
+priv const GLSL_LIGHT: str = """
+uniform highp sampler2DArrayShadow uShadows;
+uniform samplerCube uEnv;   // the sky, blurrier in each mip
+uniform samplerCube uIrr;   // the light that a flat surface gets from the whole sky
+uniform sampler2D uFacts;   // land: normal x and z, sunlight past the hills, openness
+
+uniform sampler2D uLamps;   // land: how much light the lamps throw here
+
+vec2 landUv(vec2 xz) { return xz / uLand.x + .5; }
+// Light that comes from lamps around `p`, for a surface that looks along `n`.
+vec3 lamps(vec3 p, vec3 n) { return uLamp.rgb * texture(uLamps, landUv(p.xz)).r * (.62 + .38 * n.y); }
+
+float shadowIn(int i, vec3 p, vec3 n, float bend) {
+  vec3 at = p + n * uTexel[i] * (1.2 + 2.2 * bend) + uSunDir.xyz * uTexel[i] * .7;
+  vec3 q = (uShadow[i] * vec4(at, 1.)).xyz * .5 + .5;
+  if (q.z >= 1.) return 1.;
+#if QUALITY == 0
+  vec2 t = vec2(uTexel.w * .75);
+  return .25 * (texture(uShadows, vec4(q.xy + vec2(-t.x, -t.y), i, q.z)) + texture(uShadows, vec4(q.xy + vec2(t.x, -t.y), i, q.z))
+    + texture(uShadows, vec4(q.xy + vec2(-t.x, t.y), i, q.z)) + texture(uShadows, vec4(q.xy + t, i, q.z)));
+#else
+  float a = ign(gl_FragCoord.xy) * 6.2831853, s = 0.;
+  float wide = uTexel.w * clamp(.055 / uTexel[i], 1.1, 3.2);
+#if QUALITY == 1
+  const int N = 6;
+#else
+  const int N = 10;
+#endif
+  for (int k = 0; k < N; k++) {
+    float r = sqrt((float(k) + .5) / float(N)) * wide, b = a + float(k) * 2.3999632;
+    s += texture(uShadows, vec4(q.xy + r * vec2(cos(b), sin(b)), i, q.z));
+  }
+  return s / float(N);
+#endif
+}
+
+// 1 in the sun, 0 in the shade.
+float sunlight(vec3 p, vec3 n) {
+  float d = distance(p, uEye.xyz), bend = 1. - clamp(dot(n, uSunDir.xyz), 0., 1.), s = 1.;
+  int last = int(uSplit.w) - 1;
+  if (d < uSplit[last]) {
+    int i = d < uSplit.x ? 0 : d < uSplit.y ? 1 : 2;
+    i = min(i, last);
+    float into = (d - uSplit[i] * .88) / (uSplit[i] * .12);
+    // a dithered step to the next map hides the seam
+    if (into > 0. && i < last && ign(gl_FragCoord.xy + 17.) < into) i++;
+    s = shadowIn(i, p, n, bend);
+    s = mix(s, 1., smoothstep(uSplit[last] * .82, uSplit[last], d));
+  }
+  return s;
+}
+
+vec3 foggy(vec3 c, vec3 p) {
+  vec3 d = p - uEye.xyz;
+  float len = length(d);
+  vec3 v = d / max(len, 1e-3);
+  float low = exp(-max(mix(p.y, uEye.y, .35) - uLand.y, 0.) / uFog.w);
+  float t = max(len - 25., 0.) / uAmbient.w * mix(.35, 1.1, low);
+  float f = 1. - exp(-t * mix(.62, 1., min(t, 1.)));
+  vec3 far = textureLod(uEnv, normalize(vec3(v.x, max(v.y, 0.) * .6 + .035, v.z)), 2.).rgb;
+  far = mix(far, uFog.rgb, .35);
+  float s = max(dot(v, uSunDir.xyz), 0.);
+  far += uSun.rgb * (pow(s, 24.) * .10 + pow(s, 5.) * .035);
+  return mix(c, far, f);
+}
+
+struct Stuff { vec3 base; float rough; float metal; float ao; vec3 glow; };
+
+vec3 lit(Stuff s, vec3 p, vec3 n, float sun, float leaf) {
+  vec3 v = normalize(uEye.xyz - p), l = uSunDir.xyz, h = normalize(v + l);
+  float nl = dot(n, l), nv = max(dot(n, v), 1e-3), nh = max(dot(n, h), 0.), vh = max(dot(v, h), 0.);
+  float a = max(s.rough * s.rough, .003), a2 = a * a;
+  vec3 f0 = mix(vec3(.04), s.base, s.metal), dif = s.base * (1. - s.metal);
+  // the sun's colour comes without the division by pi
+  float day = max(nl, 0.);
+  float dd = nh * nh * (a2 - 1.) + 1.;
+  float D = a2 / (dd * dd);
+  float k = a * .5, V = .25 / ((day * (1. - k) + k) * (nv * (1. - k) + k));
+  vec3 F = f0 + (1. - f0) * pow(1. - vh, 5.);
+  vec3 c = (dif * mix(day, (day + max(nl * .5 + .5, 0.) * .55 + pow(max(dot(-v, l), 0.), 4.) * .5), leaf) + min(D * V, 60.) * F * day) * uSun.rgb * sun;
+  // sky
+  vec3 r = reflect(-v, n);
+  vec4 c0 = vec4(-1., -.0275, -.572, .022), c1 = vec4(1., .0425, 1.04, -.04), q = s.rough * c0 + c1;
+  float a4 = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
+  vec2 ab = vec2(-1.04, 1.04) * a4 + q.zw;
+  vec3 up = textureLod(uIrr, n, 0.).rgb;
+  float horizon = clamp(1. + 1.4 * r.y, 0., 1.);
+  c += dif * (up * s.ao + lamps(p, n));
+  c += (f0 * ab.x + ab.y) * textureLod(uEnv, r, s.rough * 5.).rgb * s.ao * horizon * mix(.55, 1., sun);
+  return c + s.glow;
+}
+"""
+
+/// One triangle that covers the screen. `at` runs from 0 to 1.
+priv const GLSL_FULL_VS: str = """
+out vec2 at;
+void main() {
+  at = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(at * 2. - 1., 1., 1.);
+}
+"""
+
+/// Starts every shader, after the defines.
+priv const GLSL_HEAD: str = """
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp samplerCube;
+"""

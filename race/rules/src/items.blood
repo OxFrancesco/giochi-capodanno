@@ -1,0 +1,302 @@
+/// Item boxes and what comes out of them. Everything that can hit somebody can be seen coming and can be avoided.
+namespace rules
+
+/// What the world knows about something in the air or on the road, besides what everybody sees.
+@derive(Copy)
+struct Flight {
+    by: u8
+    vel: math.Vec3
+    /// Seconds left.
+    life: f32
+    /// Seconds until it can also hit whoever threw it.
+    own: f32
+    target: u8 = 255
+    /// Where it is along the lap, for those that follow the road.
+    s: f32 = 0.0
+    bounces: u8 = 0
+}
+
+pub const SPIN_TIME: f32 = 1.15
+priv const BOX_TICKS: u32 = 240
+priv const READY_TICKS: u32 = 45
+priv const MAX_SPILLS: u64 = 20
+priv const CORK_SPEED: f32 = 56.0
+priv const SEEKER_SPEED: f32 = 47.0
+/// How fast a seeker can turn. A kart that swerves late gets away.
+priv const SEEKER_TURN: f32 = 1.9
+priv const STORM_SPEED: f32 = 62.0
+/// The storm takes the middle of the road, and the edges are safe.
+pub const STORM_WIDE: f32 = 3.0
+pub const SPILL_WIDE: f32 = 1.4
+priv const NOBODY: u8 = 255
+
+/// The chances of each item, for the first, the middle and the last place.
+/// Whoever leads gets what protects, whoever is last gets what brings them back.
+priv const LUCK_FIRST: [f32; 7] = [0.18, 0.0, 0.1, 0.0, 0.4, 0.32, 0.0]
+priv const LUCK_MIDDLE: [f32; 7] = [0.3, 0.1, 0.22, 0.18, 0.1, 0.1, 0.0]
+priv const LUCK_LAST: [f32; 7] = [0.22, 0.36, 0.04, 0.2, 0.0, 0.03, 0.15]
+priv const ITEMS: [Item; 7] = [.Fizz, .TripleFizz, .Cork, .Seeker, .Spill, .Bubble, .Storm]
+
+/// `back` is 0 for the first place and 1 for the last.
+fn luck(back: f32, dice: f32) -> Item {
+    let all: f32 = 0.0
+    for round in 0..2 {
+        let left = dice * all
+        for i in 0..7 {
+            let p = if back < 0.5 { mix(LUCK_FIRST[i], LUCK_MIDDLE[i], back * 2.0) } else { mix(LUCK_MIDDLE[i], LUCK_LAST[i], back * 2.0 - 1.0) }
+            if round == 0 {
+                all += p
+            } else {
+                left -= p
+                if left < 0.0 { return ITEMS[i] }
+            }
+        }
+    }
+    .Fizz
+}
+
+fn World.open_boxes(mut w: World, c: Course, mut out: Vec<(u8, Happening)>) {
+    let n = c.boxes()
+    for b in 0..n {
+        let bit = 1u64 << b
+        if w.boxes & bit == 0 {
+            if w.tick >= w.back[b] { w.boxes = w.boxes | bit }
+            continue
+        }
+        let at = c.box_at(b)
+        for i in 0..w.karts.len() {
+            let k = w.karts[i]
+            if k.respawn > 0.0 || (k.at.y - at.y).abs() > 2.4 { continue }
+            let x = k.at.x - at.x
+            let z = k.at.z - at.z
+            if x * x + z * z > 1.55 * 1.55 { continue }
+            w.boxes = w.boxes & ~bit
+            w.back[b] = w.tick + BOX_TICKS
+            out.push((i.to_u8(), .Box))
+            if k.item is .None && w.done[i] == 0 {
+                let of = w.karts.len()
+                let back = if of < 2 { 0.5 } else { (w.place(i.to_u8()) - 1).to_f32() / (of - 1).to_f32() }
+                let item = luck(back, w.dice())
+                // One storm at a time is enough.
+                if item is .Storm && w.storm() { item = .TripleFizz }
+                w.karts[i].item = item
+                w.karts[i].more = if item is .TripleFizz { 2 } else { 0 }
+                w.racers[i].ready = w.tick + READY_TICKS
+            }
+            break
+        }
+    }
+}
+fn World.storm(w: World) -> bool {
+    for f in w.flying { if f.item is .Storm { return true } }
+    false
+}
+
+/// Uses an item in the tick the button goes down.
+fn World.press(mut w: World, c: Course, i: u64, want: Controls, mut out: Vec<(u8, Happening)>) {
+    let down = want.item && !w.racers[i].held
+    w.racers[i].held = want.item
+    let k = w.karts[i]
+    if !down || k.item is .None || w.tick < w.racers[i].ready || k.spin > 0.0 || k.respawn > 0.0 { return }
+    let me = i.to_u8()
+    let ahead = heading(k.yaw)
+    match k.item {
+        .Fizz | .TripleFizz => { w.karts[i].boost = std.f32.max(k.boost, 1.7) }
+        .Bubble => { w.karts[i].shield = 9.0 }
+        .Cork => {
+            let to: f32 = if want.back { -1.0 } else { 1.0 }
+            let own = k.vel.x * ahead.x + k.vel.z * ahead.z
+            let fast = if want.back { 30.0 } else { std.f32.max(CORK_SPEED, own + 18.0) }
+            let at = k.at.add(ahead.scale(2.6 * to)).add(math.Vec3.new(0.0, 0.5, 0.0))
+            w.send(.Cork, at, wrap_half(k.yaw + (if want.back { TURN * 0.5 } else { 0.0 }), TURN), Flight { by: me, vel: ahead.scale(fast * to), life: 3.5, own: 0.5 })
+        }
+        .Seeker => {
+            let place = w.place(me).to_u64()
+            // It goes for whoever is next in front and still racing.
+            let target = if place >= 2 && w.done[w.order[place - 2].to_u64()] == 0 { w.order[place - 2] } else { NOBODY }
+            let at = k.at.add(ahead.scale(2.6)).add(math.Vec3.new(0.0, 0.7, 0.0))
+            w.send(.Seeker, at, k.yaw, Flight { by: me, vel: ahead.scale(SEEKER_SPEED), life: 9.0, own: 1.5, target, s: k.s })
+        }
+        .Spill => {
+            if w.count(.Spill) >= MAX_SPILLS { w.drop_oldest(.Spill) }
+            let at = k.at.sub(ahead.scale(2.8))
+            let y = c.probe(at.add(math.Vec3.new(0.0, 0.5, 0.0))).y
+            w.send(.Spill, math.Vec3.new(at.x, y, at.z), k.yaw, Flight { by: me, vel: math.Vec3.ZERO, life: 45.0, own: 1.0 })
+        }
+        .Storm => {
+            let s = k.s + 10.0
+            w.send(.Storm, c.spot(s).at, k.yaw, Flight { by: me, vel: math.Vec3.ZERO, life: 22.0, own: 1000.0, s })
+        }
+        .None => {}
+    }
+    out.push((me, .Used(k.item)))
+    if k.more > 0 {
+        w.karts[i].more = k.more - 1
+        w.racers[i].ready = w.tick + 20
+    } else { w.karts[i].item = .None }
+}
+fn World.send(mut w: World, item: Item, at: math.Vec3, yaw: f32, f: Flight) {
+    if w.flying.len() >= MAX_FLYING { return }
+    w.flying.push(Flying { id: w.next_id, item, at, yaw })
+    w.flights.push(f)
+    w.next_id = if w.next_id == 65535 { 1 } else { w.next_id + 1 }
+}
+fn World.count(w: World, item: Item) -> u64 {
+    let n: u64 = 0
+    for f in w.flying { if f.item == item { n += 1 } }
+    n
+}
+fn World.drop_oldest(mut w: World, item: Item) {
+    for i in 0..w.flying.len() {
+        if w.flying[i].item == item {
+            w.remove_flying(i)
+            return
+        }
+    }
+}
+/// Keeps the order, so the oldest stays first.
+fn World.remove_flying(mut w: World, i: u64) {
+    for j in i..w.flying.len() - 1 {
+        w.flying[j] = w.flying[j + 1]
+        w.flights[j] = w.flights[j + 1]
+    }
+    w.flying.truncate(w.flying.len() - 1)
+    w.flights.truncate(w.flights.len() - 1)
+}
+
+fn World.move_flying(mut w: World, c: Course, mut out: Vec<(u8, Happening)>) {
+    let i: u64 = 0
+    while i < w.flying.len() {
+        let a = w.flying[i]
+        let f = w.flights[i]
+        f.life -= DT
+        f.own -= DT
+        let gone = f.life <= 0.0
+        if !gone {
+            match a.item {
+                .Cork => { gone = !fly_cork(c, mut a, mut f) }
+                .Seeker => { gone = !w.fly_seeker(c, mut a, mut f) }
+                .Storm => { gone = !w.fly_storm(c, mut a, mut f) }
+                _ => {}
+            }
+        }
+        if !gone { gone = w.strike(c, a, f, mut out) }
+        if gone {
+            w.remove_flying(i)
+        } else {
+            w.flying[i] = a
+            w.flights[i] = f
+            i += 1
+        }
+    }
+}
+
+/// Straight on, over the ground, and back from walls up to three times.
+priv fn fly_cork(c: Course, mut a: Flying, mut f: Flight) -> bool {
+    a.at.x += f.vel.x * DT
+    a.at.z += f.vel.z * DT
+    let p = c.probe(a.at)
+    let road = c.all[p.near]
+    let wide = p.x.abs()
+    if p.x > 0.0 && road.wall is .Right | .Both || p.x < 0.0 && road.wall is .Left | .Both {
+        if wide > p.half - 0.4 && wide < p.half + 1.0 && (a.at.y - road.at.y).abs() < 4.0 {
+            let to: f32 = if p.x > 0.0 { 1.0 } else { -1.0 }
+            let n = math.Vec3.new(road.right.x, 0.0, road.right.z).normalize_or_zero().scale(to)
+            let into = f.vel.x * n.x + f.vel.z * n.z
+            if into > 0.0 {
+                if f.bounces >= 3 { return false }
+                f.bounces += 1
+                f.vel = f.vel.sub(n.scale(into * 2.0))
+                a.at = a.at.sub(n.scale(wide - p.half + 0.5))
+                a.yaw = yaw_of(f.vel)
+            }
+        }
+    }
+    follow_ground(c, mut a, p)
+}
+/// Stays half a metre above the ground and falls where it ends. False when it hits a cliff or is gone.
+priv fn follow_ground(c: Course, mut a: Flying, p: Probe) -> bool {
+    let y = p.y + 0.5
+    if y > a.at.y + 1.6 { return false }
+    a.at.y = std.f32.max(y, a.at.y - 14.0 * DT)
+    let edge = c.it.size * 0.5
+    !(p.surface is .Water | .Void && a.at.y < y + 0.6) && a.at.x.abs() < edge && a.at.z.abs() < edge
+}
+
+/// Along the road until its target is close, then straight at it, as well as it can turn.
+fn World.fly_seeker(w: World, c: Course, mut a: Flying, mut f: Flight) -> bool {
+    let to = c.spot(f.s + 9.0).at
+    if f.target != NOBODY {
+        let k = w.karts[f.target.to_u64()]
+        let far = flat_gap(k.at, a.at)
+        if far < 32.0 && (k.at.y - a.at.y).abs() < 5.0 {
+            // Past it: it missed.
+            let ahead = heading(a.yaw)
+            if far < 12.0 && (k.at.x - a.at.x) * ahead.x + (k.at.z - a.at.z) * ahead.z < -1.0 {
+                f.target = NOBODY
+                f.life = std.f32.min(f.life, 1.0)
+            }
+            to = k.at
+        }
+    }
+    let off = wrap_half(yaw_of(to.sub(a.at)) - a.yaw, TURN)
+    a.yaw = wrap_half(a.yaw + limit(off, -SEEKER_TURN * DT, SEEKER_TURN * DT), TURN)
+    f.vel = heading(a.yaw).scale(SEEKER_SPEED)
+    a.at.x += f.vel.x * DT
+    a.at.z += f.vel.z * DT
+    let p = c.probe(a.at)
+    f.s = c.s_of(p.near, p.t)
+    let y = p.y + 0.7
+    if y > a.at.y + 1.8 { return false }
+    a.at.y = std.f32.max(y, a.at.y - 14.0 * DT)
+    true
+}
+
+/// Down the middle of the road until it is well past the first one.
+fn World.fly_storm(w: World, c: Course, mut a: Flying, mut f: Flight) -> bool {
+    f.s = f.s + STORM_SPEED * DT
+    let me = c.spot(f.s)
+    a.at = me.at
+    a.yaw = yaw_of(me.ahead)
+    let lead = w.karts[w.order[0].to_u64()].s
+    let past = wrap_half(f.s - lead, c.length())
+    !(past > 25.0 && past < 90.0)
+}
+
+/// Hits whoever it touches. True when that used it up.
+fn World.strike(mut w: World, c: Course, a: Flying, f: Flight, mut out: Vec<(u8, Happening)>) -> bool {
+    let wide = match a.item { .Spill => SPILL_WIDE, .Storm => STORM_WIDE, _ => 1.6 }
+    for i in 0..w.karts.len() {
+        if i.to_u8() == f.by && f.own > 0.0 { continue }
+        let k = w.karts[i]
+        if k.respawn > 0.0 || (k.at.y - a.at.y).abs() > (if a.item is .Spill { 0.7 } else { 2.2 }) { continue }
+        if flat_gap(k.at, a.at) > wide { continue }
+        if a.item is .Storm {
+            w.hurt(i, f.by, a.item, mut out)
+            continue
+        }
+        // A kart that was just hit lets things on the road lie, but what flies is used up.
+        if w.racers[i].safe > 0.0 && a.item is .Spill { continue }
+        w.hurt(i, f.by, a.item, mut out)
+        return true
+    }
+    false
+}
+
+fn World.hurt(mut w: World, i: u64, by: u8, item: Item, mut out: Vec<(u8, Happening)>) {
+    if w.racers[i].safe > 0.0 { return }
+    if w.karts[i].shield > 0.0 {
+        w.karts[i].shield = 0.0
+        w.racers[i].safe = 0.7
+        return
+    }
+    w.karts[i].spin = SPIN_TIME
+    w.karts[i].boost = 0.0
+    w.karts[i].drift_side = 0
+    w.karts[i].drift_charge = 0.0
+    w.karts[i].trick = false
+    w.karts[i].vel.x *= 0.5
+    w.karts[i].vel.z *= 0.5
+    w.racers[i].safe = SPIN_TIME + 1.6
+    out.push((i.to_u8(), .Hit { by, item }))
+}

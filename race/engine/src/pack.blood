@@ -1,0 +1,144 @@
+/// Reads the TSP1 packs that `bake` writes. Bytes come from the network, so every number is checked before it is used.
+namespace engine
+
+/// Where in the file something did not add up.
+@derive(Copy, Eq, Show)
+pub struct BadPack { pub at: u32 }
+
+@derive(Copy)
+pub struct Glyph { pub code: u32, pub u0: f32, pub v0: f32, pub u1: f32, pub v1: f32, pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32, pub advance: f32 }
+
+/// Glyphs in the order of the file. Boxes and `advance` are in units of the font size, y down from the baseline.
+pub struct Font { pub texture: TextureId, pub line: f32, pub glyphs: Vec<Glyph> }
+
+/// One entry. `from` and `size` are inside the file.
+@derive(Copy)
+pub struct PackEntry { pub kind: u32, pub id: u32, pub from: u32, pub size: u32 }
+
+pub struct PackFont { pub texture: u32, pub line: f32, pub glyphs: Vec<Glyph> }
+
+/// The size of a texture and where its pixels are.
+@derive(Copy)
+pub struct PackImage { pub width: u32, pub height: u32, pub format: u32, pub mips: u32, pub from: u32, pub size: u32 }
+
+/// Textures by their pack numbers, 0xffffffff for none.
+@derive(Copy)
+pub struct PackMaterial { pub base: u32, pub normal: u32, pub orm: u32, pub color: math.Vec4, pub roughness: f32, pub metal: f32, pub emission: f32, pub flags: u32 }
+
+@derive(Copy)
+pub struct PackPart { pub mesh: u32, pub material: u32 }
+
+pub const PACK_MESH: u32 = 1
+pub const PACK_TEXTURE: u32 = 2
+pub const PACK_MATERIAL: u32 = 3
+pub const PACK_MODEL: u32 = 4
+pub const PACK_FONT: u32 = 5
+
+priv const MOST_ENTRIES: u32 = 20000
+
+priv fn word(b: [u8], at: u64) -> u32 fails { BadPack } {
+    if at + 4 > b.len() { fail BadPack { at: at.to_u32() } }
+    b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24)
+}
+
+/// Not a number and infinity are refused: one of them in a mesh spoils culling for all.
+priv fn number(b: [u8], at: u64) -> f32 fails { BadPack } {
+    let x = std.f32.from_bits(word(b, at)?)
+    if !x.is_finite() { fail BadPack { at: at.to_u32() } }
+    x
+}
+
+/// The list of entries. All of them lie inside the file.
+pub fn pack_entries(b: [u8]) -> Vec<PackEntry> fails { BadPack } {
+    if b.len() < 8 || b[0] != 'T' || b[1] != 'S' || b[2] != 'P' || b[3] != '1' { fail BadPack { at: 0 } }
+    let n = word(b, 4)?
+    if n > MOST_ENTRIES || 8 + n.to_u64() * 16 > b.len() { fail BadPack { at: 4 } }
+    let out: Vec<PackEntry> = Vec.with_capacity<PackEntry>(n.to_u64())
+    for i in 0..n.to_u64() {
+        let at = 8 + i * 16
+        let e = PackEntry { kind: word(b, at)?, id: word(b, at + 4)?, from: word(b, at + 8)?, size: word(b, at + 12)? }
+        if e.from.to_u64() + e.size.to_u64() > b.len() { fail BadPack { at: at.to_u32() } }
+        out.push(e)
+    }
+    out
+}
+
+priv fn body(b: [u8], e: PackEntry) -> [u8] from { b } { b[e.from.to_u64()..e.from.to_u64() + e.size.to_u64()] }
+
+pub fn pack_mesh(file: [u8], e: PackEntry) -> MeshData fails { BadPack } {
+    let b = body(file, e)
+    let nv = word(b, 0)?.to_u64()
+    let ni = word(b, 4)?.to_u64()
+    if 8 + nv * 40 + ni * 4 > b.len() || ni % 3 != 0 { fail BadPack { at: e.from } }
+    let m = MeshData { verts: Vec.with_capacity<Vertex>(nv), index: Vec.with_capacity<u32>(ni) }
+    for i in 0..nv {
+        let at = 8 + i * 40
+        m.verts.push(Vertex {
+            pos: math.Vec3.new(number(b, at)?, number(b, at + 4)?, number(b, at + 8)?)
+            normal: math.Vec3.new(number(b, at + 12)?, number(b, at + 16)?, number(b, at + 20)?)
+            uv: math.Vec2.new(number(b, at + 24)?, number(b, at + 28)?)
+            color: word(b, at + 32)?
+            mat: word(b, at + 36)?
+        })
+    }
+    let from = 8 + nv * 40
+    for i in 0..ni {
+        let v = word(b, from + i * 4)?
+        if v.to_u64() >= nv { fail BadPack { at: e.from + (from + i * 4).to_u32() } }
+        m.index.push(v)
+    }
+    m
+}
+
+/// Bytes of one level of a texture.
+priv fn level_bytes(w: u32, h: u32, level: u32) -> u64 { std.num.max(w >> level, 1).to_u64() * std.num.max(h >> level, 1).to_u64() * 4 }
+
+pub fn pack_image(file: [u8], e: PackEntry) -> PackImage fails { BadPack } {
+    let b = body(file, e)
+    let p = PackImage { width: word(b, 0)?, height: word(b, 4)?, format: word(b, 8)?, mips: word(b, 12)?, from: e.from + 16, size: e.size - 16 }
+    if p.format > 3 || p.width == 0 || p.height == 0 || p.width > 8192 || p.height > 8192 || p.mips > 14 { fail BadPack { at: e.from } }
+    if p.format < 3 {
+        let need: u64 = 0
+        for k in 0..std.num.max(p.mips, 1) { need += level_bytes(p.width, p.height, k) }
+        if need > p.size.to_u64() { fail BadPack { at: e.from } }
+    }
+    p
+}
+
+pub fn pack_material(file: [u8], e: PackEntry) -> PackMaterial fails { BadPack } {
+    let b = body(file, e)
+    PackMaterial {
+        base: word(b, 0)?
+        normal: word(b, 4)?
+        orm: word(b, 8)?
+        color: math.Vec4.new(number(b, 12)?, number(b, 16)?, number(b, 20)?, number(b, 24)?)
+        roughness: number(b, 28)?
+        metal: number(b, 32)?
+        emission: number(b, 36)?
+        flags: word(b, 40)?
+    }
+}
+
+pub fn pack_model(file: [u8], e: PackEntry) -> Vec<PackPart> fails { BadPack } {
+    let b = body(file, e)
+    let n = word(b, 0)?.to_u64()
+    if 4 + n * 8 > b.len() { fail BadPack { at: e.from } }
+    let out: Vec<PackPart> = Vec.with_capacity<PackPart>(n)
+    for i in 0..n { out.push(PackPart { mesh: word(b, 4 + i * 8)?, material: word(b, 8 + i * 8)? }) }
+    out
+}
+
+pub fn pack_font(file: [u8], e: PackEntry) -> PackFont fails { BadPack } {
+    let b = body(file, e)
+    let n = word(b, 8)?.to_u64()
+    if 12 + n * 40 > b.len() { fail BadPack { at: e.from } }
+    let out = PackFont { texture: word(b, 0)?, line: number(b, 4)?, glyphs: Vec.with_capacity<Glyph>(n) }
+    for i in 0..n {
+        let at = 12 + i * 40
+        out.glyphs.push(Glyph {
+            code: word(b, at)?, u0: number(b, at + 4)?, v0: number(b, at + 8)?, u1: number(b, at + 12)?, v1: number(b, at + 16)?
+            x0: number(b, at + 20)?, y0: number(b, at + 24)?, x1: number(b, at + 28)?, y1: number(b, at + 32)?, advance: number(b, at + 36)?
+        })
+    }
+    out
+}

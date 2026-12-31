@@ -1,0 +1,91 @@
+/// A city at night. The road climbs in loops stacked over the streets, jumps between two roofs, and comes back down to the ground.
+namespace rules
+
+pub fn skyline() -> Plan {
+    Plan {
+        name: "Skyline"
+        knots: [
+            at(70.0, 0.0, 290.0).walls(.Both).wide(8.0)
+            at(140.0, 0.0, 286.0).walls(.Both).wide(8.0)
+            at(212.0, 0.0, 262.0).walls(.Both).wide(8.0)
+            at(256.0, 2.0, 185.0).walls(.Both)
+            at(254.0, 7.0, 100.0).over()
+            at(242.0, 11.0, 24.0).over()
+            at(227.0, 13.3, -13.0).over()
+            at(190.0, 15.6, -28.0).over()
+            at(153.0, 17.9, -13.0).over()
+            at(138.0, 20.2, 24.0).over()
+            at(153.0, 22.5, 61.0).over()
+            at(190.0, 24.8, 76.0).over()
+            at(227.0, 27.1, 61.0).over()
+            at(242.0, 29.4, 24.0).over()
+            at(227.0, 31.7, -13.0).over()
+            at(190.0, 34.0, -28.0).over()
+            at(130.0, 34.5, -46.0).over()
+            at(80.0, 34.0, -90.0).over()
+            at(35.0, 33.0, -150.0).over()
+            at(-50.0, 31.0, -198.0).over()
+            at(-150.0, 28.5, -205.0).over()
+            at(-222.0, 26.5, -172.0).over()
+            at(-252.0, 24.0, -120.0).over().on(.Void)
+            at(-263.0, 16.5, -87.0).over()
+            at(-275.0, 11.0, -30.0).over()
+            at(-230.0, 8.0, 18.0).over()
+            at(-130.0, 5.0, 22.0).walls(.Both)
+            at(-20.0, 2.0, 5.0).walls(.Both)
+            at(80.0, 0.0, 12.0).walls(.Both)
+            at(172.0, 0.0, 30.0).walls(.Both)
+            at(203.0, 0.0, 95.0).walls(.Both)
+            at(180.0, 0.0, 178.0).walls(.Both)
+            at(80.0, 0.0, 212.0).walls(.Both)
+            at(-40.0, 0.0, 198.0).walls(.Both)
+            at(-112.0, 0.0, 208.0).walls(.Both)
+            at(-138.0, 0.0, 250.0).walls(.Both)
+            at(-105.0, 0.0, 290.0).walls(.Both).wide(8.0)
+        ]
+        branches: [
+            // A back street between the towers.
+            Branch { from_s: 1825.0, to_s: 2085.0, knots: [at(116.0, 0.0, 52.0).wide(3.6), at(140.0, 0.0, 104.0).wide(3.6), at(158.0, 0.0, 150.0).wide(3.6)] }
+        ]
+        boosts: [Strip { s: 1290.0, x: 0.0, half_wide: 4.5, long: 7.0 }, Strip { s: 40.0, x: -3.0, half_wide: 1.9, long: 7.0 }, Strip { s: 285.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 540.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 905.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1150.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1555.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1760.0, x: 2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 2190.0, x: -2.0, half_wide: 1.9, long: 7.0 }]
+        ramps: [Strip { s: 1327.0, x: 0.0, half_wide: 5.5, long: 12.0 }, Strip { s: 1655.0, x: -3.0, half_wide: 3.0, long: 9.0 }]
+        boxes: [110.0, 410.0, 970.0, 1480.0, 1870.0, 2260.0]
+        props: []
+        solids: []
+        mood: Mood {
+            sun_dir: math.Vec3.new(0.4, 0.6, -0.69)
+            sun: math.Vec3.new(0.35, 0.42, 0.9)
+            ambient: math.Vec3.new(0.16, 0.13, 0.34)
+            fog: math.Vec3.new(0.1, 0.06, 0.2)
+            fog_far: 700.0
+            exposure: 1.5
+        }
+        seed: 83
+        size: 1200.0
+        sea: -30.0
+        void: true
+        wild: Wild { base: -70.0, rough: 0.0, surface: .Dirt, steep: .Dirt }
+        land: [
+            Lay { ax: -330.0, az: 170.0, bx: 340.0, bz: 170.0, radius: 230.0, soft: 6.0, level: -0.3, square: true }
+            Lay { ax: -390.0, az: 60.0, bx: -390.0, bz: 160.0, radius: 60.0, soft: 6.0, level: -0.3, square: true }
+            Lay { ax: 380.0, az: 0.0, bx: 380.0, bz: 250.0, radius: 70.0, soft: 6.0, level: -0.3, square: true }
+            Lay { ax: -300.0, az: -290.0, bx: 220.0, bz: -290.0, radius: 120.0, soft: 6.0, level: -0.3, square: true }
+            Lay { ax: -180.0, az: -420.0, bx: 90.0, bz: -420.0, radius: 60.0, soft: 6.0, level: -0.3, square: true }
+            // The gap between the two halves of the city.
+            Lay { ax: -590.0, az: -100.0, bx: 590.0, bz: -112.0, radius: 24.0, soft: 6.0, level: -70.0 }
+        ]
+        scatter: [
+            Scatter { model: 166, how: .Over, every: 150.0, from_s: 60.0 }
+            Scatter { model: 164, how: .Rows, every: 32.0, near: 0.7, far: 0.9, wide: 1.0, solid: 0.3, tall: 8.0, low: -1.0 }
+            Scatter { model: 164, how: .Rows, every: 40.0, near: 0.2, far: 0.3, wide: 0.6, on_bridge: true }
+            Scatter { model: 163, how: .Rows, every: 55.0, near: 2.0, far: 4.0, chance: 0.7, small: 0.8, large: 1.4, wide: 5.0, solid: 0.6, tall: 9.0, low: -1.0 }
+            Scatter { model: 161, every: 78.0, near: 5.0, chance: 0.5, small: 0.8, large: 1.3, wide: 16.0, solid: 9.5, tall: 110.0, low: -0.6, steep: 0.2, square: true }
+            Scatter { model: 160, every: 46.0, near: 4.0, chance: 0.65, small: 0.8, large: 1.25, wide: 22.0, solid: 13.0, tall: 70.0, low: -0.6, steep: 0.2, square: true }
+            Scatter { model: 162, every: 37.0, near: 3.0, chance: 0.8, small: 0.8, large: 1.15, wide: 26.0, solid: 13.5, tall: 24.0, low: -0.6, steep: 0.2, square: true }
+            Scatter { model: 162, every: 23.0, near: 3.0, chance: 0.6, small: 0.5, large: 0.75, wide: 26.0, solid: 13.5, tall: 24.0, low: -0.6, steep: 0.2, square: true }
+            Scatter { model: 165, every: 19.0, near: 2.0, far: 16.0, chance: 0.6, small: 0.8, large: 1.2, wide: 3.0, solid: 0.9, tall: 6.0, low: -0.6, steep: 0.2 }
+            Scatter { model: 167, every: 24.0, near: 1.6, far: 14.0, chance: 0.45, wide: 4.0, solid: 1.7, tall: 2.4, low: -0.6, steep: 0.2, square: true }
+            Scatter { model: 103, every: 27.0, near: 2.0, chance: 0.35, small: 0.8, large: 1.3, wide: 2.4, low: -0.6, steep: 0.2 }
+        ]
+    }
+}

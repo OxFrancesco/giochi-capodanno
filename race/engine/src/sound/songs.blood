@@ -1,0 +1,320 @@
+/// The five songs. All of them are written for this game.
+namespace engine.sound
+
+/// Song number `n`, in the order of `engine.Song`.
+pub fn score(n: u64) -> Score {
+    match n { 0 => lobby(), 1 => lagoon(), 2 => volcano(), 3 => glacier(), _ => skyline() }
+}
+
+/// An easy bossa in F for waiting.
+priv fn lobby() -> Score {
+    Score {
+        bpm: 102.0, swing: 1.14, every: 2.0, gain: 0.86, form: "ABAC"
+        sections: [
+            Section { name: 'A', bars: 8, chords: "Fmaj7|Dm7|Gm7|C9|Fmaj7|Dm7|Bbmaj7|C7sus4" }
+            Section { name: 'B', bars: 8, chords: "Bbmaj7|Am7|Gm7|Fmaj7|Bbmaj7|Am7|Gm7 C9|Fmaj7" }
+            Section { name: 'C', bars: 8, chords: "Dm9|G7|Cmaj7|Am7|Dm9|Bbmaj7|Gm7|C7sus4 C7" }
+        ]
+        tracks: [
+            Track { patch: kick(), gain: 0.55, low: 32.0, drum: 1, parts: [
+                Part { of: 'A', text: "X..x..x.X..x..x." }
+                Part { of: 'B', text: "X..x..x.X..x..x." }
+                Part { of: 'C', text: "X..x..x.X..x..x." }
+            ] }
+            Track { patch: rim(), gain: 0.42, pan: 0.25, low: 76.0, drum: 1, parts: [
+                Part { of: 'A', text: "X..x..x...x..x.." }
+                Part { of: 'B', text: "X..x..x...x..x.." }
+                Part { of: 'C', text: "..X...x...X..x.." }
+            ] }
+            Track { patch: shaker(), gain: 0.36, pan: -0.3, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "xoXoxoXo" }
+                Part { of: 'B', text: "xoXoxoXo" }
+                Part { of: 'C', text: "xoXoxoXo" }
+            ] }
+            Track { patch: conga(), gain: 0.3, pan: -0.45, low: 57.0, drum: 1, parts: [
+                Part { of: 'B', text: "......x...x...xo" }
+                Part { of: 'C', text: "......x...x.x.xo" }
+            ] }
+            Track { patch: bass_round(), gain: 0.62, low: 29.0, step: 1, parts: [
+                Part { of: 'A', text: "1 - - . . . 3 - 3 - - . . . 1' ." }
+                Part { of: 'B', text: "1 - - . . . 3 - 3 - - . . . 1' ." }
+                Part { of: 'C', text: "1 - - . . . 3 - 1' - - . 3 - 2 ." }
+            ] }
+            Track { patch: keys(), gain: 0.34, pan: 0.18, low: 53.0, step: 1, gate: 0.8, wide: 5.0, parts: [
+                Part { of: 'A', text: ". . * . . . *, - . * . . *, - - ." }
+                Part { of: 'B', text: ". . * . . . *, - . * . . *, - - ." }
+                Part { of: 'C', text: "* - - . . . *, - . . * . . *, - ." }
+            ] }
+            Track { patch: guitar(), gain: 0.42, pan: -0.35, low: 60.0, step: 1, parts: [
+                Part { of: 'B', text: "1 . 2 . 3 . 4 . 5 . 4 . 3 . 2 ." }
+                Part { of: 'C', text: "3 . . 4 . . 5 . . 4 . . 3 . 2 ." }
+            ] }
+            Track { patch: vibes(), gain: 0.66, low: 60.0, parts: [
+                Part { of: 'A', text: r"a4 - c5 a4 - g4 - - | f4 - a4 d5 - - . . | . d5 - c5 a#4 - g4 - | e4 - g4 - a4 - - -
+                    | . a4 c5 - f5 - e5 - | d5 - c5 a4 - - . . | a#4 - d5 - c5 - a#4 - | g4 - - - . . c5 -" }
+                Part { of: 'B', text: r"d5 - - - - - f5 - | e5 - - - c5 - - - | d5 - - - a#4 - g4 - | a4 - - - - - . .
+                    | d5 - - - - - f5 - | g5 - - - e5 - c5 - | d5 - c5 - a#4 - g4 - | f4 - - - - - . ." }
+                Part { of: 'C', text: r"f5 - e5 d5 - a4 - - | b4 - d5 - g5 - - - | e5 - - d5 - b4 - g4 | a4 - - - - - . .
+                    | f5 - e5 d5 - a4 - c5 | d5 - - - f5 - a5 - | g5 - - - d5 - a#4 - | c5 - - - . . . ." }
+            ] }
+        ]
+    }
+}
+
+/// The lagoon: steel pan and offbeat organ, swung.
+priv fn lagoon() -> Score {
+    Score {
+        bpm: 134.0, swing: 2.45, every: 4.0, gain: 0.72, form: "AABACB"
+        sections: [
+            Section { name: 'A', bars: 8, chords: "C6|C6|F6|G7|C6|Am7|Dm7 G7|C6" }
+            Section { name: 'B', bars: 8, chords: "F6|Fm6|C6|A7|Dm7|G7|C6|G7" }
+            Section { name: 'C', bars: 8, chords: "Am7|Em7|F6|C6|Am7|D7|Dm7|G7" }
+        ]
+        tracks: [
+            Track { patch: kick(), gain: 0.62, low: 32.0, drum: 1, parts: [
+                Part { of: 'A', text: "X.....x.X.......X.....x.X...x..." }
+                Part { of: 'B', text: "X.....x.X.......X.....x.X...x..." }
+                Part { of: 'C', text: "X.......X.....x." }
+            ] }
+            Track { patch: snare(), gain: 0.42, low: 55.0, drum: 1, parts: [
+                Part { of: 'A', text: "....X.......X..o" }
+                Part { of: 'B', text: "....X.......X..o" }
+                Part { of: 'C', text: "....X.......X.......X.......X.......X.......X.......X...X.x.X.xx" }
+            ] }
+            Track { patch: rim(), gain: 0.3, pan: 0.35, low: 79.0, drum: 1, parts: [
+                Part { of: 'A', text: "x.....x.....x.......x...x......." }
+                Part { of: 'B', text: "x.....x.....x.......x...x......." }
+            ] }
+            Track { patch: hat(), gain: 0.4, pan: -0.2, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "x.X.x.X.x.X.x.Xo" }
+                Part { of: 'B', text: "x.X.x.X.x.X.x.Xo" }
+                Part { of: 'C', text: "x.X.x.X.x.X.x.Xo" }
+            ] }
+            Track { patch: conga(), gain: 0.38, pan: -0.4, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "..x...xo..x.x..." }
+                Part { of: 'B', text: "..x...xo..x.x..." }
+                Part { of: 'C', text: "..x.x.xo..x.x.xo" }
+            ] }
+            Track { patch: conga(), gain: 0.38, pan: -0.3, low: 54.0, drum: 1, parts: [
+                Part { of: 'A', text: "x.......x.....x." }
+                Part { of: 'B', text: "x.......x.....x." }
+                Part { of: 'C', text: "x.......x.....x." }
+            ] }
+            Track { patch: bass_round(), gain: 0.66, low: 31.0, parts: [
+                Part { of: 'A', text: "1 - . 2 3 - 4 ." }
+                Part { of: 'B', text: "1 - . 2 3 - 4 ." }
+                Part { of: 'C', text: "1 - 1 . 3 - 1' ." }
+            ] }
+            Track { patch: organ(), gain: 0.36, pan: 0.2, low: 55.0, gate: 0.5, wide: 4.0, parts: [
+                Part { of: 'A', text: ". * . * . * . *" }
+                Part { of: 'B', text: ". * . * . * . *" }
+                Part { of: 'C', text: "* - - - - - . *," }
+            ] }
+            Track { patch: guitar(), gain: 0.34, pan: -0.32, low: 55.0, step: 2, parts: [
+                Part { of: 'B', text: "2 3 5 3 4 3 5 3" }
+                Part { of: 'C', text: "1 3 4 5 4 3 4 2" }
+            ] }
+            Track { patch: steel(), gain: 0.66, low: 60.0, wide: 3.0, parts: [
+                Part { of: 'A', text: r"g4 - e5 - d5 c5 - a4 | c5 - - - . g4 a4 c5 | d5 - c5 a4 - f4 - a4 | g4 - - - . . g4 -
+                    | e5 - g5 - e5 d5 - c5 | e5 - - - . c5 d5 e5 | f5 - d5 - b4 - d5 - | c5 - - - - . . ." }
+                Part { of: 'B', text: r"a5 - g5 f5 - c5 - - | g#5 - f5 d5 - c5 - - | g5 - e5 - c5 d5 e5 - | c#5 - e5 - g5 - - -
+                    | f5 - d5 - a4 - d5 f5 | e5 d5 - b4 - - g4 - | c5 - e5 - g5 - e5 - | d5 - - - . . . ." }
+            ] }
+            Track { patch: flute(), gain: 0.62, pan: 0.1, low: 60.0, parts: [
+                Part { of: 'C', text: r"e5 - - c5 - - a4 - | g4 - - b4 - - - - | a4 - c5 - f5 - e5 - | e5 - - - g4 - - -
+                    | e5 - - c5 - - a4 - | f#4 - a4 - d5 - - - | f5 - e5 - d5 - a4 - | b4 - d5 - g5 - - -" }
+            ] }
+            Track { patch: brass(), gain: 0.3, pan: -0.15, low: 55.0, gate: 0.6, wide: 6.0, parts: [
+                Part { of: 'B', text: ". . . . . . . . | . . . . . *! . *! | . . . . . . . . | . . . *! . *! - ." }
+            ] }
+        ]
+    }
+}
+
+/// The volcano: toms, anvils and a growling riff in D minor.
+priv fn volcano() -> Score {
+    Score {
+        bpm: 152.0, gain: 0.94, form: "AABCAB"
+        sections: [
+            Section { name: 'A', bars: 8, chords: "D5|D5|Eb|D5|D5|D5|Eb|C" }
+            Section { name: 'B', bars: 8, chords: "Bb|C|Dm|Dm|Bb|C|D|A7" }
+            Section { name: 'C', bars: 8, chords: "D5|D5|F5|G5|D5|D5|F5|A5" }
+        ]
+        tracks: [
+            Track { patch: kick_hard(), gain: 0.62, low: 31.0, drum: 2, parts: [
+                Part { of: 'A', text: "X..x..x.X..x..x." }
+                Part { of: 'B', text: "X...x...X...x.x." }
+                Part { of: 'C', text: "X..x..x.X..x..x." }
+            ] }
+            Track { patch: snare(), gain: 0.52, low: 53.0, drum: 1, parts: [
+                Part { of: 'A', text: "....X..o....X..o" }
+                Part { of: 'B', text: "....X..o....X..o....X..o....X..o....X..o....X..o....X..oX.x.XxXx" }
+            ] }
+            Track { patch: tom(), gain: 0.6, pan: -0.4, low: 45.0, drum: 1, parts: [
+                Part { of: 'A', text: "......x.......xx" }
+                Part { of: 'C', text: "x.xx..x.x.xx..xX" }
+            ] }
+            Track { patch: tom(), gain: 0.6, pan: 0.4, low: 38.0, drum: 1, parts: [
+                Part { of: 'A', text: "...x......x....." }
+                Part { of: 'C', text: "...x..X....x.X.." }
+            ] }
+            Track { patch: hat(), gain: 0.44, pan: 0.2, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "X.xoX.xoX.xoX.xo" }
+                Part { of: 'B', text: "XoxoXoxoXoxoXoxo" }
+            ] }
+            Track { patch: anvil(), gain: 0.5, pan: 0.5, low: 74.0, drum: 1, parts: [
+                Part { of: 'A', text: "............X..................." }
+                Part { of: 'C', text: "....X.....x.X..." }
+            ] }
+            Track { patch: crash(), gain: 0.4, pan: -0.3, low: 60.0, drum: 1, parts: [
+                Part { of: 'B', text: "X..............................................................." }
+                Part { of: 'C', text: "X..............................................................." }
+            ] }
+            Track { patch: bass_growl(), gain: 0.6, low: 26.0, step: 1, gate: 0.8, parts: [
+                Part { of: 'A', text: "1! . 1 1 . 1 1' . 1! . 1 1 . 1 1' 1" }
+                Part { of: 'B', text: "1 . 1 . 1 . 1 1 1 . 1 . 1 . 1' 1'" }
+                Part { of: 'C', text: r"d2! . d2 d2 . f2 . d2 . . g#2 . g2 . f2 . | d2! . d2 d2 . f2 . d2 . . c2 . c#2 . d2 .
+                    | f2! . f2 f2 . g#2 . f2 . . b2 . a#2 . g#2 . | g2! . g2 g2 . f2 . g2 . . f2 . e2 . d#2 ." }
+            ] }
+            Track { patch: guitar_hard(), gain: 0.5, low: 45.0, step: 1, gate: 0.7, wide: 9.0, parts: [
+                Part { of: 'A', text: "*! - . *, . . * - . . *, . *! - . ." }
+                Part { of: 'B', text: "*! - - - - - - - * - - - * - - -" }
+                Part { of: 'C', text: "*! - - . . . . . . . . . *! - . ." }
+            ] }
+            Track { patch: brass(), gain: 0.78, low: 60.0, wide: 7.0, parts: [
+                Part { of: 'A', text: r"d4 - - d4 f4 - d4 - | a4 - - g4 f4 - d4 - | d#4 - - d#4 g4 - a#4 - | a4 - - - - - . .
+                    | d5 - - c5 a4 - f4 - | a4 - - g4 f4 - d4 - | d#4 - g4 - a#4 - d#5 - | c5 - - - g4 - e4 -" }
+                Part { of: 'B', text: r"d5 - - - a#4 - d5 - | e5 - - - c5 - g4 - | f5 - - e5 d5 - a4 - | d5 - - - - - . .
+                    | f5 - - - d5 - a#4 - | g5 - - - e5 - c5 - | f#5 - - - a5 - f#5 - | e5 - - - c#5 - a4 -" }
+            ] }
+            Track { patch: choir(), gain: 0.5, low: 57.0, step: 16, wide: 8.0, parts: [
+                Part { of: 'B', text: "*" }
+                Part { of: 'C', text: "*, *, *, *" }
+            ] }
+        ]
+    }
+}
+
+/// The glacier: bells, thin air and a light beat in E.
+priv fn glacier() -> Score {
+    Score {
+        bpm: 142.0, gain: 0.78, form: "ABACBC"
+        sections: [
+            Section { name: 'A', bars: 8, chords: "Emaj7|F#/E|G#m7|Amaj7|Emaj7|F#/E|C#m7|Amaj7" }
+            Section { name: 'B', bars: 8, chords: "C#m7|B|Amaj7|E|C#m7|G#m7|Amaj7|B" }
+            Section { name: 'C', bars: 8, chords: "A|B|G#m7|C#m7|A|B|E|Eadd9" }
+        ]
+        tracks: [
+            Track { patch: kick(), gain: 0.75, low: 33.0, drum: 1, parts: [
+                Part { of: 'A', text: "X.........x....." }
+                Part { of: 'B', text: "X.....x...x....." }
+                Part { of: 'C', text: "X...X...X...X..." }
+            ] }
+            Track { patch: clap(), gain: 0.55, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "........X......." }
+                Part { of: 'B', text: "........X......." }
+                Part { of: 'C', text: "....X.......X..." }
+            ] }
+            Track { patch: hat(), gain: 0.36, pan: 0.25, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "x.o.X.o.x.o.X.oo" }
+                Part { of: 'B', text: "x.o.X.o.x.o.X.oo" }
+                Part { of: 'C', text: "x.o.X.o.x.o.X.oo" }
+            ] }
+            Track { patch: hat_open(), gain: 0.3, pan: -0.25, low: 60.0, drum: 1, parts: [Part { of: 'C', text: "..x...x...x...x." }] }
+            Track { patch: shaker(), gain: 0.3, pan: -0.4, low: 60.0, drum: 1, parts: [
+                Part { of: 'B', text: "oxxoxxoxoxxoxxox" }
+                Part { of: 'C', text: "xoxoxoxo" }
+            ] }
+            Track { patch: bass_round(), gain: 0.62, low: 28.0, parts: [
+                Part { of: 'A', text: "1 - - - - 1 - ." }
+                Part { of: 'B', text: "1 - - 1 - 1 3 -" }
+                Part { of: 'C', text: "1 . 1 1' . 1 3 ." }
+            ] }
+            Track { patch: pad(), gain: 0.66, low: 56.0, step: 16, gate: 1.0, wide: 10.0, parts: [
+                Part { of: 'A', text: "*" }
+                Part { of: 'B', text: "*" }
+                Part { of: 'C', text: "*" }
+            ] }
+            Track { patch: glass(), gain: 0.42, pan: -0.35, low: 64.0, step: 1, parts: [
+                Part { of: 'A', text: "1 . 3 . 5 . 3 . 4 . 3 . 5 . 2 ." }
+                Part { of: 'B', text: "1 2 3 5 3 2 4 3 1 2 3 5 6 5 3 2" }
+                Part { of: 'C', text: "1 . 3 5 . 3 6 . 5 . 3 5 . 3 2 ." }
+            ] }
+            Track { patch: marimba(), gain: 0.42, pan: 0.35, low: 52.0, step: 1, parts: [
+                Part { of: 'B', text: ". . 1 . . 3 . . 2 . . 3 . . 4 ." }
+                Part { of: 'C', text: "1 . . 3 . . 2 . 1 . . 3 . . 4 ." }
+            ] }
+            Track { patch: bell(), gain: 0.6, low: 60.0, wide: 3.0, parts: [
+                Part { of: 'A', text: r"b4 - - e5 - - f#5 - | g#5 - - - f#5 - e5 - | d#5 - - - b4 - - - | c#5 - - e5 - - - -
+                    | b4 - - e5 - - g#5 - | a#5 - - - g#5 - f#5 - | g#5 - - - d#5 - - - | e5 - - - c#5 - - -" }
+                Part { of: 'B', text: r"e5 - d#5 - c#5 - g#4 - | f#5 - - - d#5 - b4 - | c#5 - e5 - a5 - g#5 - | g#5 - - - - - . .
+                    | e5 - d#5 - c#5 - g#4 - | b5 - - - f#5 - d#5 - | e5 - c#5 - a4 - c#5 - | d#5 - - - f#5 - - -" }
+            ] }
+            Track { patch: flute(), gain: 0.7, low: 60.0, wide: 5.0, parts: [
+                Part { of: 'C', text: r"c#5 - - e5 - - a5 - | b5 - - - a5 - f#5 - | g#5 - - - b4 - d#5 - | e5 - - - - - . .
+                    | c#5 - - e5 - - a5 - | f#5 - - - g#5 - a5 - | b5 - - - g#5 - e5 - | e5 - - - - - . ." }
+            ] }
+        ]
+    }
+}
+
+/// The skyline: house in C minor that pumps with the kick.
+priv fn skyline() -> Score {
+    Score {
+        bpm: 130.0, pump: 0.62, gain: 0.94, form: "AABACB"
+        sections: [
+            Section { name: 'A', bars: 8, chords: "Cm9|Cm9|Abmaj7|Bb|Cm9|Cm9|Abmaj7|Gm7" }
+            Section { name: 'B', bars: 8, chords: "Fm9|Gm7|Abmaj7|Bb|Fm9|Gm7|Cm7|Cm7" }
+            Section { name: 'C', bars: 8, chords: "Abmaj7|Bb|Cm7|Gm7|Abmaj7|Bb|G7sus4|G7" }
+        ]
+        tracks: [
+            Track { patch: kick_hard(), gain: 0.62, low: 32.0, drum: 2, parts: [
+                Part { of: 'A', text: "X...X...X...X..." }
+                Part { of: 'B', text: "X...X...X...X..." }
+                Part { of: 'C', text: "................................................................X...X...X...X...X...X...X.X.XXXX" }
+            ] }
+            Track { patch: clap(), gain: 0.5, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "....X.......X..." }
+                Part { of: 'B', text: "....X.......X..o" }
+                Part { of: 'C', text: "............X..." }
+            ] }
+            Track { patch: hat(), gain: 0.42, pan: 0.15, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "oox.oox.oox.ooxo" }
+                Part { of: 'B', text: "oox.oox.oox.ooxo" }
+                Part { of: 'C', text: "x.x.x.x.x.x.x.xx" }
+            ] }
+            Track { patch: hat_open(), gain: 0.4, pan: -0.15, low: 60.0, drum: 1, parts: [
+                Part { of: 'A', text: "..X...X...X...X." }
+                Part { of: 'B', text: "..X...X...X...X." }
+            ] }
+            Track { patch: crash(), gain: 0.36, low: 60.0, drum: 1, parts: [
+                Part { of: 'B', text: "X..............................................................." }
+                Part { of: 'C', text: "X..............................................................." }
+            ] }
+            Track { patch: bass_synth(), gain: 0.62, low: 29.0, step: 1, gate: 0.75, parts: [
+                Part { of: 'A', text: ". . 1 1 . . 1 . . 1 1 . . . 1' 1" }
+                Part { of: 'B', text: ". . 1 1 . . 1 1' . . 1 1 . 3 1' 1" }
+                Part { of: 'C', text: "1 - - - - - - - - - - - 1' - 3 -" }
+            ] }
+            Track { patch: stab(), gain: 0.62, low: 57.0, step: 1, gate: 0.8, wide: 11.0, parts: [
+                Part { of: 'A', text: "*! - . * - . * - . . * - . . . ." }
+                Part { of: 'B', text: "*! - . * - . * - . . * - . * - ." }
+            ] }
+            Track { patch: pad(), gain: 0.5, low: 55.0, step: 16, gate: 1.0, wide: 12.0, parts: [
+                Part { of: 'B', text: "*" }
+                Part { of: 'C', text: "*" }
+            ] }
+            Track { patch: pluck(), gain: 0.44, pan: 0.25, low: 60.0, step: 1, parts: [
+                Part { of: 'A', text: ". . . . . . . . 5 . 3 . 4 . 2 ." }
+                Part { of: 'B', text: "1 3 5 3 4 3 5 3 1 3 5 3 6 5 4 3" }
+                Part { of: 'C', text: "1 3 4 5 3 4 5 6 4 5 6 5 4 3 4 2" }
+            ] }
+            Track { patch: chip(), gain: 0.66, low: 60.0, wide: 5.0, parts: [
+                Part { of: 'A', text: r"c5 - . d#5 - . f5 g5 | - - d#5 - c5 - a#4 - | c5 - . d#5 - . g5 g#5 | - - g5 - f5 - d5 -
+                    | c5 - . d#5 - . f5 g5 | - - a#5 - g5 - f5 - | d#5 - . c5 - . d#5 f5 | - - d5 - a#4 - - -" }
+                Part { of: 'B', text: r"g#5 - - g5 - - f5 - | g5 - - f5 - - d5 - | d#5 - - f5 - - g5 - | f5 - - - d5 - a#4 -
+                    | g#5 - - g5 - - f5 - | g5 - - a#5 - - g5 - | c6 - - - a#5 - g5 - | d#5 - - - c5 - - -" }
+            ] }
+        ]
+    }
+}

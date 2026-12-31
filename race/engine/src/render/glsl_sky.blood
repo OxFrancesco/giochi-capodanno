@@ -1,0 +1,123 @@
+/// Shaders that make the sky once per course, turn it into light, and draw it behind everything.
+namespace engine
+
+/// `uFace` holds the two directions across a cube face and its middle; `at` covers the face.
+priv const GLSL_FACE: str = """
+in vec2 at;
+uniform vec4 uFace[3];
+vec3 facing() { vec2 q = at * 2. - 1.; return normalize(uFace[0].xyz * q.x + uFace[1].xyz * q.y + uFace[2].xyz); }
+"""
+
+/// Draws one face of the sky: from the course's panorama, or painted from its light.
+priv const GLSL_SKY_MAKE_FS: str = """
+uniform sampler2D uPicture;
+uniform sampler2D uNoise;
+uniform vec4 uSeed;
+out vec4 oColor;
+
+float puff(vec2 p) {
+  float s = 0., a = .5;
+  for (int i = 0; i < 7; i++) { s += a * texture(uNoise, p).r; p = mat2(1.62, 1.18, -1.18, 1.62) * p + .37; a *= .52; }
+  return s;
+}
+// How thick the clouds are here, 0 to about 1. Heaps with flat gaps between them.
+float cover(vec2 p) {
+  float big = texture(uNoise, p * .043 + uSeed.x).r;
+  vec2 w = vec2(texture(uNoise, p * .31).r, texture(uNoise, p.yx * .31 + .5).r) - .5;
+  return max(puff(p * .125 + w * .045) - .515 + (big - .5) * .70, 0.) * 3.8;
+}
+void main() {
+  vec3 d = facing();
+  if (uSunDir.w > .5) {
+    vec2 uv = vec2(atan(d.x, -d.z) / 6.2831853 + .5, acos(clamp(d.y, -1., 1.)) / 3.14159265);
+    oColor = vec4(min(textureLod(uPicture, uv, 0.).rgb, vec3(60.)), 1.);
+    return;
+  }
+  float up = max(d.y, 0.), s = max(dot(d, uSunDir.xyz), 0.);
+  vec3 haze = uFog.rgb, zenith = uAmbient.rgb * vec3(.34, .66, 1.18);
+  vec3 c = mix(haze, uAmbient.rgb * vec3(.72, .98, 1.22), 1. - exp(-up * 9.));
+  c = mix(c, zenith, smoothstep(.04, .75, up));
+  // the sky brightens around the sun
+  c += uSun.rgb * (.022 * pow(s, 4.) + .09 * pow(s, 40.) + .32 * pow(s, 420.));
+  if (d.y > .005) {
+    // clouds on a flat ceiling, lit from the sun's side
+    vec2 p = d.xz / (d.y + .13) * 1.55 + uSeed.xy * 17.;
+    vec2 toSun = normalize(uSunDir.xz + 1e-4);
+    float a = cover(p), shade_ = 0.;
+    for (int i = 1; i <= 4; i++) shade_ += cover(p + toSun * float(i) * float(i) * .035);
+    float light = exp(-shade_ * .62), body_ = 1. - exp(-a * 3.4), edge = smoothstep(0., .30, a);
+    vec3 bright = uSun.rgb * .46 + haze * .42, dark = mix(uAmbient.rgb * vec3(.92, .96, 1.), haze, .35) * .88;
+    vec3 cloud = mix(dark, bright, light * mix(1., .72, smoothstep(.5, 1.6, a)));
+    cloud += uSun.rgb * pow(s, 8.) * .45 * (1. - body_ * .7);
+    float fade = smoothstep(.02, .20, d.y);
+    cloud = mix(haze, cloud, fade * .8 + .2);
+    // thin veils high above
+    float wisp = smoothstep(.50, .80, puff(p * vec2(.035, .11) + 4.)) * .34 * fade;
+    c = mix(c, uSun.rgb * .26 + haze * .55, wisp);
+    c = mix(c, cloud, edge * mix(.6, 1., body_) * smoothstep(.01, .10, d.y));
+  }
+  if (d.y < 0.) c = mix(haze, haze * vec3(.50, .54, .55), smoothstep(0., -.35, d.y));
+  oColor = vec4(c, 1.);
+}
+"""
+
+/// One mip of the reflection cube: the sky seen in a surface of this roughness.
+priv const GLSL_SKY_BLUR_FS: str = """
+uniform samplerCube uSky;
+uniform vec4 uRough; // roughness, side of the source, soft: 1 gathers the whole half sphere
+out vec4 oColor;
+void main() {
+  vec3 n = facing(), up = abs(n.y) < .99 ? vec3(0., 1., 0.) : vec3(1., 0., 0.), t = normalize(cross(up, n)), b = cross(n, t);
+  float a = uRough.x * uRough.x;
+  vec3 sum = vec3(0.); float weight = 0.;
+  const int N = 64;
+  for (int i = 0; i < N; i++) {
+    float u = (float(i) + .5) / float(N), phi = float(i) * 2.3999632;
+    vec3 l; float w, spread;
+    if (uRough.z > .5) {
+      float r = sqrt(u), z = sqrt(1. - u);
+      l = t * r * cos(phi) + b * r * sin(phi) + n * z; w = 1.; spread = .5;
+    } else {
+      float z = sqrt((1. - u) / (1. + (a * a - 1.) * u)), r = sqrt(max(1. - z * z, 0.));
+      vec3 h = t * r * cos(phi) + b * r * sin(phi) + n * z;
+      l = reflect(-n, h); w = max(dot(n, l), 0.);
+      spread = sqrt(u) * a * 1.4 + .02;
+    }
+    float lod = log2(max(spread * uRough.y / sqrt(float(N)) * 2.2, 1.));
+    if (w > 0.) { sum += min(textureLod(uSky, l, lod).rgb, vec3(24.)) * w; weight += w; }
+  }
+  oColor = vec4(sum / max(weight, 1e-3), 1.);
+}
+"""
+
+priv const GLSL_SKY_VS: str = """
+out vec2 vAt;
+void main() {
+  vAt = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2. - 1.;
+  gl_Position = vec4(vAt, 1., 1.);
+}
+"""
+
+priv const GLSL_SKY_FS: str = """
+in vec2 vAt;
+uniform sampler2D uPicture;
+uniform samplerCube uSky;
+uniform vec4 uColor;   // brightness of the fine picture, when there is one
+out vec4 oColor;
+void main() {
+  vec4 q = uBack * vec4(vAt, 1., 1.);
+  vec3 d = normalize(q.xyz / q.w);
+  vec3 c;
+  if (uSunDir.w > .5) {
+    vec2 uv = vec2(atan(d.x, -d.z) / 6.2831853 + .5, acos(clamp(d.y, -1., 1.)) / 3.14159265);
+    c = textureLod(uPicture, uv, 0.).rgb * mix(vec3(1.), uColor.rgb, uColor.a);
+  } else c = textureLod(uSky, d, 0.).rgb;
+  c += uSun.rgb * smoothstep(.99955, .99975, dot(d, uSunDir.xyz)) * 9.;
+  // the horizon melts into the same colour as the fog on the land
+  vec3 far = mix(textureLod(uEnv, normalize(vec3(d.x, max(d.y, 0.) * .6 + .035, d.z)), 2.).rgb, uFog.rgb, .35);
+  float s = max(dot(d, uSunDir.xyz), 0.);
+  far += uSun.rgb * (pow(s, 24.) * .10 + pow(s, 5.) * .035);
+  c = mix(c, far, (1. - smoothstep(-.01, .075, d.y)) * .9);
+  oColor = vec4(c, 1.);
+}
+"""

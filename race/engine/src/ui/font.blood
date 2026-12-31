@@ -1,0 +1,133 @@
+/// Text from an atlas of distance fields, so one small texture is sharp at every size.
+namespace engine
+
+/// The font ids in a pack.
+pub const FONT_TEXT: u32 = 1
+pub const FONT_DISPLAY: u32 = 2
+
+// The font tool hides four measures in glyphs that no text has: how high a capital is, the widest digit, how many texels the
+// distance covers, and how many one em takes.
+pub const GLYPH_CAP: u32 = 1
+pub const GLYPH_DIGIT: u32 = 2
+pub const GLYPH_FIELD: u32 = 3
+pub const GLYPH_EM: u32 = 4
+
+/// Before the font has arrived: every letter is a small bar, so that a screen keeps its shape.
+pub fn Font.plain() -> Font { Font { texture: NO_TEXTURE, line: 1.2, glyphs: [] } }
+
+pub fn Font.glyph(f: Font, code: u32) -> Option<Glyph> {
+    let lo: u64 = 0
+    let hi = f.glyphs.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let g = f.glyphs[mid]
+        if g.code == code { return .Some(g) }
+        if g.code < code { lo = mid + 1 } else { hi = mid }
+    }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Align { Left, Center, Right }
+
+/// How a piece of text looks. `size` is the em size in points, like CSS `font-size`.
+@derive(Copy)
+pub struct TextStyle {
+    pub size: f32 = 16.0
+    /// sRGB as on a web page, see `engine.hex`.
+    pub color: math.Vec4 = math.Vec4 { x: 1.0, y: 1.0, z: 1.0, w: 1.0 }
+    pub align: Align = .Left
+    /// Every digit takes the same room. For timers and anything that counts.
+    pub even: bool = false
+    /// Extra room between letters, for a size of 1. Large titles want about -0.02.
+    pub track: f32 = 0.0
+    /// An outline of this many points inside `outline_color`, and 0 for none.
+    pub outline: f32 = 0.0
+    pub outline_color: math.Vec4 = math.Vec4 { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    /// Text wider than this gets smaller until it fits. 0 is no limit.
+    pub fit: f32 = 0.0
+}
+
+/// How wide `s` is.
+pub fn Font.width(f: Font, s: str, style: TextStyle) -> f32 {
+    let x: f32 = 0.0
+    let n: u64 = 0
+    let digit = ui.measure(f, GLYPH_DIGIT, 0.6)
+    for c in s.chars() {
+        x += ui.step(f, c, style.even, digit)
+        n += 1
+    }
+    if n == 0 { return 0.0 }
+    (x + style.track * (n - 1).to_f32()) * style.size
+}
+
+/// One line of text. `y` is the middle of the capitals, so text sits in the middle of a button at `rect.mid_y()`.
+pub fn text(mut quads: Vec<Quad>, f: Font, s: str, x: f32, y: f32, style: TextStyle) {
+    let size = style.size
+    let wide = f.width(s, style)
+    if style.fit > 0.0 && wide > style.fit {
+        size = size * style.fit / wide
+        wide = style.fit
+    }
+    let pen = match style.align { .Left => x, .Center => x - wide * 0.5, .Right => x - wide }
+    let cap = ui.measure(f, GLYPH_CAP, 0.72)
+    let digit = ui.measure(f, GLYPH_DIGIT, 0.6)
+    let field = ui.measure(f, GLYPH_FIELD, 0.0)
+    let base = y + cap * size * 0.5
+    if style.outline > 0.0 && field > 0.0 {
+        // All outlines first, so that no letter covers the one before it. Past the distance field there is nothing to draw.
+        let most = (field * 0.5 - 0.8) * size / ui.measure(f, GLYPH_EM, 48.0)
+        ui.letters(mut quads, f, s, pen, base, size, style, digit, field, std.f32.min(style.outline, most))
+    }
+    ui.letters(mut quads, f, s, pen, base, size, style, digit, field, 0.0)
+}
+
+/// Text inside a box: in the middle of its height, at the left, middle or right, and never wider than the box.
+pub fn text_in(mut quads: Vec<Quad>, f: Font, s: str, r: Rect, style: TextStyle) {
+    let x = match style.align { .Left => r.x, .Center => r.mid_x(), .Right => r.right() }
+    text(mut quads, f, s, x, r.mid_y(), TextStyle { fit: if style.fit > 0.0 { std.f32.min(style.fit, r.w) } else { r.w }, ..style })
+}
+
+namespace engine.ui
+
+pub fn measure(f: engine.Font, code: u32, otherwise: f32) -> f32 {
+    if f.glyph(code) is .Some(g) { g.advance } else { otherwise }
+}
+
+/// How far the pen moves after `c`, for a size of 1.
+pub fn step(f: engine.Font, c: u32, even: bool, digit: f32) -> f32 {
+    if even && c >= '0' && c <= '9' { return digit }
+    if f.glyph(c) is .Some(g) { g.advance } else { if c == ' ' { 0.28 } else { 0.6 } }
+}
+
+/// The quads of one line. With an `outline` everything has its colour, letters included.
+pub fn letters(mut quads: Vec<engine.Quad>, f: engine.Font, s: str, x: f32, base: f32, size: f32, style: engine.TextStyle, digit: f32, field: f32, outline: f32) {
+    let color = if outline > 0.0 { style.outline_color } else { style.color }
+    let pen = x
+    for c in s.chars() {
+        let room = step(f, c, style.even, digit)
+        if f.glyph(c) is .Some(g) {
+            if g.x1 > g.x0 {
+                let shift = if style.even && c >= '0' && c <= '9' { (room - g.advance) * 0.5 } else { 0.0 }
+                quads.push(engine.Quad {
+                    rect: math.Vec4.new(pen + (g.x0 + shift) * size, base + g.y0 * size, (g.x1 - g.x0) * size, (g.y1 - g.y0) * size)
+                    uv: math.Vec4.new(g.u0, g.v0, g.u1, g.v1)
+                    color
+                    color_low: color
+                    border_color: color
+                    border: outline
+                    field
+                    texture: f.texture
+                })
+            }
+        } else if f.glyphs.is_empty() && c > ' ' {
+            quads.push(engine.Quad {
+                rect: math.Vec4.new(pen + size * 0.06, base - 0.72 * size, room * size - size * 0.12, 0.72 * size)
+                color
+                color_low: color
+                radius: size * 0.12
+            })
+        }
+        pen += (room + style.track) * size
+    }
+}

@@ -1,0 +1,293 @@
+/// Sockets: one slot for each, bytes in, bytes out, and the frames of a WebSocket.
+namespace server
+
+@derive(Copy, Eq)
+pub enum Kind { Free, Http, Socket }
+
+/// A file on its way out: which one, whether the packed copy, and how far it got.
+@derive(Copy)
+pub struct Sending { file: u64, packed: bool, at: u64 }
+
+pub struct Conn {
+    fd: i32
+    /// Goes up when the slot gets a new connection, so an old event cannot reach the new one.
+    pub turn: u32
+    pub kind: Kind
+    rx: std.bytes.Bytes
+    scan: u64
+    tx: std.bytes.Bytes
+    sent: u64
+    sending: Option<Sending>
+    /// Close once everything is out.
+    closing: bool
+    waits_to_write: bool
+    address: u64
+    pub room: Option<u64>
+    pub seat: u64
+    /// Milliseconds: opened, or the last request answered; the last byte that came in; the last byte that went out.
+    since: u64
+    heard: u64
+    moved: u64
+    /// When the frame that is half here began, 0 for none.
+    half: u64
+    asked: bool
+    messages: Bucket
+    hellos: u64
+}
+
+fn Conn.empty(turn: u32) -> Conn {
+    Conn {
+        fd: -1, turn, kind: .Free, rx: std.bytes.Bytes.new(), scan: 0, tx: std.bytes.Bytes.new(), sent: 0, sending: .None
+        closing: false, waits_to_write: false, address: 0, room: .None, seat: 0, since: 0, heard: 0, moved: 0, half: 0
+        asked: false, messages: Bucket.full(1, 0), hellos: 0
+    }
+}
+
+fn Conn.waiting(c: Conn) -> bool { c.sent < c.tx.len() || c.sending is .Some(_) }
+
+const LISTENER: u64 = 0xFFFF_FFFF_0000_0000
+const SIGNALS: u64 = 0xFFFF_FFFF_0000_0001
+
+fn tag(i: u64, turn: u32) -> std.sys.Token { std.sys.Token { raw: (turn.to_u64() << 32) | i } }
+
+fn close_fd(fd: i32) needs { std.sys.Net } {
+    std.sys.Net.close_quiet(move std.os.from_raw(fd))
+}
+
+/// Takes every connection that waits, up to a limit for one turn of the loop.
+fn Server.accept(mut s: Server, listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    for _ in 0..64 {
+        let got = try std.sys.Net.accept_nonblocking(listener)
+        match move got {
+            .Ok(fd) => {
+                let from = std.os.peer_addr(fd) ?? 0
+                s.admit(std.os.into_raw(move fd), from.to_u64())
+            }
+            .Err(e) => {
+                if e.kind is .WouldBlock { return }
+                // Out of descriptors: the listener would stay readable and the loop would spin, so stop listening until the next sweep.
+                if e.kind is .Other(code) && (code == std.os.EMFILE || code == std.os.ENFILE || code == std.os.ENOBUFS || code == std.os.ENOMEM) {
+                    s.deaf = true
+                    let _ = try std.sys.Poll.deregister_fd(mut s.poll, listener.borrow())
+                    return
+                }
+            }
+        }
+    }
+}
+
+fn Server.admit(mut s: Server, fd: i32, address: u64) needs { std.sys.Net, std.sys.Poll } {
+    let open = s.conns.len() - s.free.len()
+    // Behind a proxy every socket has the proxy's address, so the limit waits for the request's header.
+    let who = if s.options.proxy.is_empty() { address } else { 0 }
+    let crowded = who != 0 && s.guests.get(who, s.now).conns >= s.guests.per_address + 16
+    if open >= MAX_CONNS || crowded { close_fd(fd); return }
+    let i = s.free.pop() ?? {
+        s.conns.push(Conn.empty(0))
+        s.conns.len() - 1
+    }
+    let turn = (s.conns[i].turn + 1) & 0x7FFF_FFFF
+    let watched = try std.sys.Poll.register(mut s.poll, fd, tag(i, turn), std.sys.Interest.of(.Readable))
+    if watched.is_err() {
+        s.free.push(i)
+        close_fd(fd)
+        return
+    }
+    let c = Conn.empty(turn)
+    c.fd = fd
+    c.kind = .Http
+    c.address = who
+    c.since = s.now
+    c.heard = s.now
+    c.moved = s.now
+    s.conns[i] = c
+    if who != 0 { s.guests.opened(who, s.now) }
+}
+
+/// Closes it now. A person in it keeps the seat for a while.
+fn Server.drop(mut s: Server, i: u64) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    if s.conns[i].kind is .Free { return }
+    let fd = s.conns[i].fd
+    let socket = s.conns[i].kind is .Socket
+    let address = s.conns[i].address
+    let room = s.conns[i].room
+    let seat = s.conns[i].seat
+    s.conns[i] = Conn.empty(s.conns[i].turn)
+    s.free.push(i)
+    let _ = try std.sys.Poll.deregister(mut s.poll, fd)
+    close_fd(fd)
+    if socket { s.sockets -= 1 }
+    if address != 0 { s.guests.closed(address, socket, s.now) }
+    if room is .Some(r) { s.went(r, seat) }
+}
+
+fn Server.is_open(s: Server, i: u64, turn: u32) -> bool { s.conns[i].turn == turn && !(s.conns[i].kind is .Free) }
+
+/// Sends what waits, as much as the socket takes. False when the connection is gone.
+fn Server.flush(mut s: Server, i: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    for _ in 0..4 {
+        if !s.conns[i].waiting() { break }
+        let head = s.conns[i].tx.len() - s.conns[i].sent
+        let fd = std.os.from_raw(s.conns[i].fd)
+        let none: [u8] = []
+        let tx = s.conns[i].tx.view_of()[s.conns[i].sent..]
+        let went = if s.conns[i].sending is .Some(f) {
+            let body: [u8] = if f.packed { s.files.all[f.file].packed } else { s.files.all[f.file].plain }
+            let end = std.num.min<u64>(body.len(), f.at + 262_144)
+            try std.sys.Net.send_vectored2(fd, tx, body[f.at..end])
+        } else {
+            try std.sys.Net.send_vectored2(fd, tx, none)
+        }
+        let _ = std.os.into_raw(move fd)
+        match went {
+            .Ok(n) => {
+                s.conns[i].moved = s.now
+                let of_head = std.num.min<u64>(n, head)
+                s.conns[i].sent += of_head
+                if s.conns[i].sent == s.conns[i].tx.len() { s.conns[i].tx.clear(); s.conns[i].sent = 0 }
+                if s.conns[i].sending is .Some(f) {
+                    let size = if f.packed { s.files.all[f.file].packed.len() } else { s.files.all[f.file].plain.len() }
+                    let at = f.at + (n - of_head)
+                    s.conns[i].sending = if at >= size { .None } else { .Some(Sending { at, ..f }) }
+                }
+            }
+            .Err(e) => {
+                if e.kind is .WouldBlock { break }
+                s.drop(i)
+                return false
+            }
+        }
+    }
+    let waits = s.conns[i].waiting()
+    if !waits && s.conns[i].closing { s.drop(i); return false }
+    if waits != s.conns[i].waits_to_write {
+        // Somebody who does not take the answer does not get to ask more either.
+        let want = std.sys.Interest.of(.Readable)
+        if waits { want = if s.conns[i].kind is .Http { std.sys.Interest.of(.Writable) } else { want.with(.Writable) } }
+        let set = try std.sys.Poll.modify(mut s.poll, s.conns[i].fd, tag(i, s.conns[i].turn), want)
+        if set.is_err() { s.drop(i); return false }
+        s.conns[i].waits_to_write = waits
+        s.conns[i].moved = s.now
+    }
+    true
+}
+
+fn Server.readable(mut s: Server, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Random, std.os.Libc } {
+    let fd = std.os.from_raw(s.conns[i].fd)
+    let got = try std.sys.Net.recv_upto(fd, mut s.conns[i].rx, READ_STEP)
+    let _ = std.os.into_raw(move fd)
+    match got {
+        .Ok(n) => {
+            if n == 0 { s.drop(i); return }
+            s.conns[i].heard = s.now
+            s.conns[i].asked = false
+        }
+        .Err(e) => {
+            if !(e.kind is .WouldBlock) { s.drop(i) }
+            return
+        }
+    }
+    if s.conns[i].closing { s.conns[i].rx.clear(); return }
+    if s.conns[i].kind is .Socket { s.frames(i) } else { s.requests(i) }
+}
+
+/// Every whole frame that is here.
+fn Server.frames(mut s: Server, i: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let turn = s.conns[i].turn
+    let at: u64 = 0
+    loop {
+        let step = http.ws_decode_frame(s.conns[i].rx.view_of()[at..], MAX_MESSAGE)
+        match step {
+            .Incomplete => break,
+            .TooLarge { .. } => { s.goodbye(i, 1009); return }
+            .Malformed => { s.goodbye(i, 1002); return }
+            .Frame { frame, consumed } => {
+                at += consumed
+                if !frame.masked { s.goodbye(i, 1002); return }
+                if !s.conns[i].messages.take(s.now, 7200, 240) { s.goodbye(i, 1008); return }
+                match frame.opcode {
+                    http.WS_OPCODE_BINARY => {
+                        if !frame.fin { s.goodbye(i, 1003); return }
+                        let read = try rules.ToServer.decode(frame.payload)
+                        match move read {
+                            .Ok(m) => s.hear(i, move m),
+                            .Err(_) => { s.goodbye(i, 1007); return }
+                        }
+                    }
+                    http.WS_OPCODE_PING => {
+                        http.ws_encode_frame_into(mut s.conns[i].tx, true, http.WS_OPCODE_PONG, frame.payload, .None)
+                        let _ = s.flush(i)
+                    }
+                    http.WS_OPCODE_PONG => {}
+                    http.WS_OPCODE_CLOSE => {
+                        // 1000 is somebody who leaves. Everything else may come back: a reload, a lost network.
+                        let p = frame.payload.view_of()
+                        if p.len() >= 2 && p[0] == 3 && p[1] == 232 && s.conns[i].room is .Some(r) { s.leaves(r, s.conns[i].seat) }
+                        s.goodbye(i, 1000)
+                        return
+                    }
+                    _ => { s.goodbye(i, 1003); return }
+                }
+                if !s.is_open(i, turn) || s.conns[i].closing { return }
+                if s.conns[i].tx.len() > MAX_WAITING { s.drop(i); return }
+            }
+        }
+    }
+    s.conns[i].rx.consume(at)
+    let half = s.conns[i].rx.len() > 0
+    s.conns[i].half = if !half { 0 } else if at > 0 || s.conns[i].half == 0 { s.now } else { s.conns[i].half }
+}
+
+/// A close frame, and then the end.
+fn Server.goodbye(mut s: Server, i: u64, why: u16) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    if s.conns[i].kind is .Free { return }
+    let code: [u8; 2] = [(why >> 8).to_u8(), (why & 255).to_u8()]
+    http.ws_encode_frame_into(mut s.conns[i].tx, true, http.WS_OPCODE_CLOSE, code, .None)
+    s.conns[i].closing = true
+    if s.flush(i) { s.drop(i) }
+}
+
+/// Sends one message.
+fn Server.say(mut s: Server, i: u64, m: rules.ToClient) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    if s.conns[i].closing || !(s.conns[i].kind is .Socket) { return }
+    s.scratch.clear()
+    m.encode(mut s.scratch)
+    http.ws_encode_frame_into(mut s.conns[i].tx, true, http.WS_OPCODE_BINARY, s.scratch, .None)
+    if s.conns[i].tx.len() > MAX_WAITING { s.drop(i); return }
+    let _ = s.flush(i)
+}
+
+/// Bytes the kernel still holds for this phone: sent and not confirmed, or not sent yet.
+fn in_flight(fd: i32) -> u64 needs { std.os.Libc } {
+    let v = std.os.SockValue { bytes: [0; 128] }
+    let asked = try std.os.Libc.ioctl(fd, std.os.TIOCOUTQ, mut v)
+    if asked.is_err() { return 0 }
+    let n = std.os.SockValue.load_u32_le(v, 0)
+    if n > 0x7FFF_FFFF { 0 } else { n.to_u64() }
+}
+
+/// Once a second: whoever is too slow, too quiet or gone is closed.
+fn Server.sweep(mut s: Server) needs { std.sys.Net, std.sys.Poll, std.os.Libc } {
+    let now = s.now
+    for i in 0..s.conns.len() {
+        let kind = s.conns[i].kind
+        if kind is .Free { continue }
+        if s.conns[i].waiting() {
+            if now.saturating_sub(s.conns[i].moved) > 20_000 { s.drop(i) }
+            continue
+        }
+        if kind is .Http {
+            if now.saturating_sub(s.conns[i].since) > 10_000 { s.drop(i) }
+            continue
+        }
+        let half = s.conns[i].half
+        if (half != 0 && now.saturating_sub(half) > 10_000) || (s.conns[i].room is .None && now.saturating_sub(s.conns[i].since) > 20_000) { s.goodbye(i, 1008); continue }
+        let quiet = now.saturating_sub(s.conns[i].heard)
+        if quiet > 25_000 { s.drop(i); continue }
+        if quiet > 8_000 && !s.conns[i].asked {
+            let nothing: [u8] = []
+            http.ws_encode_frame_into(mut s.conns[i].tx, true, http.WS_OPCODE_PING, nothing, .None)
+            if s.flush(i) { s.conns[i].asked = true }
+        }
+    }
+}

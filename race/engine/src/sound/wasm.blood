@@ -1,0 +1,20 @@
+/// The mixer behind a number, for the functions that the audio worklet calls. A wrong number does nothing.
+namespace engine
+
+/// 0 when there is no room for another one.
+pub fn Mixer.open(rate: f32) -> u64 {
+    match std.hot.try_box_new<Mixer>(Mixer.new(rate)) { .Ok(h) => h, .Err(_) => 0 }
+}
+
+pub fn Mixer.tell(handle: u64, b: [u8]) { let _ = std.hot.try_with_box_mut<Mixer, bool>(handle) { m => m.command(b) } }
+
+/// Interleaved stereo. Silence when the number is wrong.
+pub fn Mixer.fill(handle: u64, mut out: [f32]) {
+    match move std.hot.try_box_take<Mixer>(handle) {
+        .Some(m) => {
+            m.render(mut out)
+            let _ = std.hot.try_box_put<Mixer>(handle, move m)
+        },
+        .None => { for i in 0..out.len() { out[i] = 0.0 } },
+    }
+}

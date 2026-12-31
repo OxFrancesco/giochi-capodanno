@@ -1,0 +1,172 @@
+namespace engine
+
+priv fn finger(phase: u8, id: u32, x: f32, y: f32) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    for n in [3u8, phase, 1, 0] { b.push_byte(n) }
+    b.push_u32_le(id)
+    b.push_u32_le(x.to_bits())
+    b.push_u32_le(y.to_bits())
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn key(kind: u8, code: str) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(kind)
+    b.push_byte(0)
+    b.push_str(code)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn near_to(a: f32, b: f32) -> bool { (a - b).abs() < 0.01 }
+
+test "three fingers steer, drift and throw, and each one lets go of its own" {
+    let i = Input.new(844.0, 390.0)
+    i.racing(true)
+    let p = i.pads()
+    i.event(finger(0, 7, 200.0, 300.0))
+    i.event(finger(0, 8, p.drift.mid_x(), p.drift.mid_y()))
+    i.event(finger(1, 7, 256.0, 300.0))
+    i.frame(0.016)
+    assert near_to(i.drive().steer, 1.0) && i.drive().drift && !i.drive().item && i.drive().gas == 1.0
+    // A third finger throws while the other two stay. It throws when it leaves, forwards.
+    i.event(finger(0, 9, p.item.mid_x(), p.item.mid_y()))
+    i.frame(0.016)
+    assert !i.drive().item && i.pads().aiming
+    i.event(finger(2, 9, p.item.mid_x(), p.item.mid_y()))
+    i.frame(0.016)
+    assert i.drive().item && !i.drive().back && i.drive().drift
+    // The thumb goes far too far and comes back a little: that already steers the other way.
+    i.event(finger(1, 7, 400.0, 300.0))
+    i.event(finger(1, 7, 300.0, 300.0))
+    i.frame(0.1)
+    i.frame(0.1)
+    assert i.drive().steer < -0.7 && !i.drive().item
+    // The drifting finger leaves first, on the left half, where it slid to.
+    i.event(finger(1, 8, 100.0, 100.0))
+    i.frame(0.1)
+    assert i.drive().drift
+    i.event(finger(2, 8, 100.0, 100.0))
+    i.frame(0.1)
+    assert !i.drive().drift && i.drive().steer < -0.7
+    i.event(finger(3, 7, 300.0, 300.0))
+    i.frame(0.1)
+    assert i.drive().steer == 0.0
+    assert i.taps().len() == 0
+}
+
+test "an item pulled down goes backwards" {
+    let i = Input.new(844.0, 390.0)
+    i.racing(true)
+    let p = i.pads()
+    i.event(finger(0, 1, p.item.mid_x(), p.item.mid_y()))
+    i.event(finger(1, 1, p.item.mid_x(), p.item.mid_y() + 60.0))
+    i.frame(0.016)
+    assert i.pads().behind && !i.drive().item
+    i.event(finger(2, 1, p.item.mid_x(), p.item.mid_y() + 60.0))
+    i.frame(0.016)
+    assert i.drive().item && i.drive().back
+}
+
+test "nothing stays pressed when the page loses focus or a finger is forgotten" {
+    let i = Input.new(844.0, 390.0)
+    i.racing(true)
+    i.event(finger(0, 1, 100.0, 300.0))
+    i.event(finger(1, 1, 160.0, 300.0))
+    i.event(key(1, "Space"))
+    i.event([6])
+    i.frame(0.016)
+    let d = i.drive()
+    assert d.steer == 0.0 && !d.drift
+    // The browser never said that finger 1 left. The next one with that number starts fresh, on the other side.
+    i.event(finger(0, 1, 100.0, 300.0))
+    i.event(finger(0, 1, i.pads().drift.mid_x(), i.pads().drift.mid_y()))
+    i.frame(0.1)
+    assert i.drive().drift && i.drive().steer == 0.0
+    // A move of a finger nobody knows is nothing.
+    i.event(finger(1, 55, 10.0, 10.0))
+    i.event(finger(2, 55, 10.0, 10.0))
+    i.frame(0.1)
+    assert i.taps().len() == 0
+}
+
+test "a press shorter than a frame still counts, once" {
+    let i = Input.new(844.0, 390.0)
+    i.racing(true)
+    i.event(key(1, "KeyE"))
+    i.event(key(2, "KeyE"))
+    i.frame(0.016)
+    assert i.drive().item
+    i.frame(0.016)
+    i.frame(0.016)
+    i.frame(0.016)
+    i.frame(0.016)
+    assert !i.drive().item
+}
+
+test "both keys for one side are independent" {
+    let i = Input.new(844.0, 390.0)
+    i.racing(true)
+    i.event(key(1, "ArrowLeft"))
+    i.event(key(1, "KeyA"))
+    i.event(key(2, "KeyA"))
+    for _ in 0..30 { i.frame(0.016) }
+    assert i.drive().steer == -1.0 && i.device() is .Keys
+}
+
+test "a button takes a finger away from the steering, and only a tap that began on it counts" {
+    let i = Input.new(844.0, 390.0)
+    let p = Presses.new()
+    i.racing(true)
+    let r = Rect.new(20.0, 20.0, 60.0, 40.0)
+    let _ = p.button(mut i, 1, r)
+    i.frame(0.016)
+    p.frame(0.016)
+    let _ = p.button(mut i, 1, r)
+    i.event(finger(0, 1, 40.0, 40.0))
+    i.frame(0.016)
+    p.frame(0.016)
+    let b = p.button(mut i, 1, r)
+    assert b.down && b.push > 0.0 && !b.hit && i.drive().steer == 0.0
+    i.event(finger(2, 1, 60.0, 50.0))
+    i.frame(0.016)
+    p.frame(0.016)
+    assert p.button(mut i, 1, r).hit
+    i.frame(0.016)
+    p.frame(0.016)
+    assert !p.button(mut i, 1, r).hit
+    // Down elsewhere, up on the button.
+    i.racing(false)
+    i.event(finger(0, 2, 400.0, 300.0))
+    i.event(finger(2, 2, 40.0, 40.0))
+    i.frame(0.016)
+    p.frame(0.016)
+    assert !p.button(mut i, 1, r).hit
+}
+
+test "a phone held sideways steers like a wheel, both ways up" {
+    // Landscape, 45 degrees towards the face, the page turned by 90: gamma is -45. 
+    let flat = input.lean_of(0.0, -45.0, 90.0)
+    assert flat.abs() < 0.001
+    // The top of the phone is at the left hand, so raising it (beta) turns the wheel to the right.
+    let right = input.lean_of(20.0, -45.0, 90.0)
+    let left = input.lean_of(-20.0, -45.0, 90.0)
+    let other = input.lean_of(-20.0, 45.0, 270.0)
+    assert right > 0.3 && near_to(left, -right) && near_to(other, right)
+    // Upright: gamma is the wheel.
+    assert input.lean_of(40.0, 20.0, 0.0) > 0.2
+}
+
+test "damaged events change nothing" (seed: u64) {
+    let i = Input.new(844.0, 390.0)
+    i.racing(true)
+    let s = (seed.to_u32() + 1) * 77777
+    for _ in 0..4000 {
+        let b: Vec<u8> = []
+        let n = ((sound.hiss(mut s) + 1.0) * 16.0).to_u64()
+        for k in 0..n { b.push(if k == 0 { ((sound.hiss(mut s) + 1.0) * 5.0).to_u8() } else { ((sound.hiss(mut s) + 1.0) * 127.0).to_u8() }) }
+        i.event(b)
+        i.frame(0.016)
+        let d = i.drive()
+        assert d.steer >= -1.0 && d.steer <= 1.0 && d.gas >= -1.0 && d.gas <= 1.0
+    }
+}

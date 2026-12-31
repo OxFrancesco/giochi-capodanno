@@ -1,0 +1,125 @@
+/// Everybody else, drawn a little in the past where two snapshots say where they were.
+namespace client
+
+const KEEP: u64 = 16
+/// How far behind the newest snapshot the others are drawn, in ticks. 6 is 100 ms.
+const BEHIND: f64 = 6.0
+/// How long to guess on when snapshots stop coming, in ticks.
+const GUESS: f64 = 15.0
+
+pub struct Past { pub tick: u32, pub karts: Vec<rules.Kart>, pub flying: Vec<rules.Flying> }
+
+/// The server's tick, judged from when its snapshots arrive.
+@derive(Copy)
+pub struct Clock {
+    pub known: bool = false
+    pub base: f64 = 0.0
+    /// How uneven the arrivals are, in ticks.
+    pub jitter: f64 = 0.0
+    /// There and back, in milliseconds.
+    pub trip: f64 = 80.0
+}
+
+/// A message sent at `tick` got here at `ms`.
+pub fn Clock.heard(mut c: Clock, tick: u32, ms: f64) {
+    let base = tick.to_f64() - ms * 0.06
+    if !c.known || (base - c.base).abs() > 90.0 {
+        c.base = base
+        c.known = true
+        return
+    }
+    let late = c.base - base
+    c.jitter = std.f64.max(late, c.jitter * 0.97)
+    // The earliest arrivals are the honest ones, so go up to them quickly and down only slowly.
+    c.base += (base - c.base) * (if late < 0.0 { 0.3 } else { 0.015 })
+}
+
+pub fn Clock.pong(mut c: Clock, trip: f64) {
+    let t = std.f64.clamp(trip, 0.0, 2000.0)
+    c.trip += (t - c.trip) * (if t < c.trip { 0.5 } else { 0.15 })
+}
+
+/// The tick the newest message should be about.
+pub fn Clock.newest(c: Clock, ms: f64) -> f64 { ms * 0.06 + c.base }
+
+/// The tick at which the server will use what you press now.
+pub fn Clock.used_at(c: Clock, ms: f64) -> f64 { c.newest(ms) + c.trip * 0.06 }
+
+pub struct Others {
+    pub past: Vec<Past>
+    pub shown: Vec<rules.Kart>
+    pub flying: Vec<rules.Flying>
+    pub late: f64 = 0.0
+}
+
+pub fn Others.new() -> Others {
+    Others { past: Vec.with_capacity<Past>(KEEP + 1), shown: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), flying: Vec.with_capacity<rules.Flying>(32) }
+}
+
+pub fn Others.clear(mut o: Others) {
+    o.past.clear()
+    o.shown.clear()
+    o.flying.clear()
+}
+
+pub fn Others.add(mut o: Others, tick: u32, move karts: Vec<rules.Kart>, move flying: Vec<rules.Flying>) {
+    let n = o.past.len()
+    if n > 0 && o.past[n - 1].tick >= tick { return }
+    if n >= KEEP {
+        // The oldest one goes to the end and is written over.
+        for i in 0..n - 1 { o.past.swap(i, i + 1) }
+        o.past[n - 1] = Past { tick, karts: move karts, flying: move flying }
+        return
+    }
+    o.past.push(Past { tick, karts: move karts, flying: move flying })
+}
+
+/// Fills `shown` and `flying` for this moment.
+pub fn Others.look(mut o: Others, clock: Clock, ms: f64, dt: f32) {
+    let n = o.past.len()
+    if n == 0 { return }
+    let behind = BEHIND + std.f64.min(clock.jitter, 9.0)
+    o.late += (behind - o.late) * std.f64.min(dt.to_f64() * (if behind > o.late { 4.0 } else { 0.5 }), 1.0)
+    let at = clock.newest(ms) - o.late
+    let hi: u64 = 0
+    while hi < n - 1 && o.past[hi].tick.to_f64() < at { hi += 1 }
+    let lo = if hi == 0 { 0 } else { hi - 1 }
+    let a_tick = o.past[lo].tick.to_f64()
+    let b_tick = o.past[hi].tick.to_f64()
+    let part: f32 = if hi == lo { 1.0 } else { std.f64.clamp((at - a_tick) / (b_tick - a_tick), 0.0, 1.0).to_f32() }
+    let guess: f32 = (std.f64.clamp(at - b_tick, 0.0, GUESS) / 60.0).to_f32()
+    let count = o.past[hi].karts.len()
+    let fresh = o.shown.len() != count
+    if fresh { o.shown.clear() }
+    for i in 0..count {
+        let b = o.past[hi].karts[i]
+        let k = if i < o.past[lo].karts.len() { between(o.past[lo].karts[i], b, part) } else { b }
+        if guess > 0.0 {
+            // Straight on, slowing down: a wrong guess is worse than a late one.
+            let far = guess * (1.0 - guess * 1.2)
+            k.at = k.at.add(k.vel.scale(far))
+            k.yaw += k.yaw_rate * far
+        }
+        if fresh {
+            o.shown.push(k)
+            continue
+        }
+        // After a guess the truth comes in as a slide, not as a jump.
+        let moved = o.shown[i].at.add(k.vel.scale(dt))
+        let off = moved.sub(k.at)
+        if off.length_sq() < 64.0 { k.at = k.at.add(off.scale(std.f32.exp(-16.0 * dt))) }
+        k.yaw = turn(k.yaw, o.shown[i].yaw + k.yaw_rate * dt, std.f32.exp(-18.0 * dt))
+        o.shown[i] = k
+    }
+    o.flying.clear()
+    for i in 0..o.past[hi].flying.len() {
+        let f = o.past[hi].flying[i]
+        for old in o.past[lo].flying {
+            if old.id == f.id && old.at.distance_sq(f.at) < 400.0 {
+                f.at = old.at.lerp(f.at, part + guess * 20.0)
+                f.yaw = turn(old.yaw, f.yaw, part)
+            }
+        }
+        o.flying.push(f)
+    }
+}

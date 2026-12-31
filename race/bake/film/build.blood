@@ -1,0 +1,129 @@
+/// Walls, windows, roofs, crowns and rocks, made of few triangles, for scenery that stands around by the hundred.
+namespace bloodshot.race
+
+/// A number from 0 to 1 that depends on n alone.
+pub fn dice(n: u64) -> f32 { std.f32.fract(sin(n.to_f32() * 12.9898 + 4.1414) * 4375.85).abs() }
+
+/// One flat face. Corners counter-clockwise, seen from outside.
+pub fn face(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, c: bloodshot.V3, d: bloodshot.V3) {
+    let o = m.positions.len(); let n = b.sub(a).cross(d.sub(a)); let n2 = if n.length() < 1.0e-6 { c.sub(b).cross(d.sub(b)) } else { n }; let u = n2.unit()
+    m.vertex(a, u, 0.0, 0.0); m.vertex(b, u, 1.0, 0.0); m.vertex(c, u, 1.0, 1.0); m.vertex(d, u, 0.0, 1.0)
+    m.triangle(o, o + 1, o + 2); m.triangle(o, o + 2, o + 3)
+}
+pub fn spike(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, c: bloodshot.V3) {
+    let o = m.positions.len(); let u = b.sub(a).cross(c.sub(a)).unit()
+    m.vertex(a, u, 0.0, 0.0); m.vertex(b, u, 1.0, 0.0); m.vertex(c, u, 0.5, 1.0); m.triangle(o, o + 1, o + 2)
+}
+/// Four walls from y0 to y1 without top and bottom, cut into bands so that shade at the foot has somewhere to go. `lean` narrows the top.
+pub fn walls(w: f32, d: f32, y0: f32, y1: f32, bands: u64, lean: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for k in 0..bands {
+        let t0 = k.to_f32() / bands.to_f32(); let t1 = (k + 1).to_f32() / bands.to_f32(); let a = mix(y0, y1, t0); let b = mix(y0, y1, t1)
+        let x0 = w * 0.5 * (1.0 - lean * t0); let z0 = d * 0.5 * (1.0 - lean * t0); let x1 = w * 0.5 * (1.0 - lean * t1); let z1 = d * 0.5 * (1.0 - lean * t1)
+        face(mut m, v(x0, a, -z0), v(-x0, a, -z0), v(-x1, b, -z1), v(x1, b, -z1)); face(mut m, v(-x0, a, z0), v(x0, a, z0), v(x1, b, z1), v(-x1, b, z1))
+        face(mut m, v(x0, a, z0), v(x0, a, -z0), v(x1, b, -z1), v(x1, b, z1)); face(mut m, v(-x0, a, -z0), v(-x0, a, z0), v(-x1, b, z1), v(-x1, b, -z1))
+    }
+    m
+}
+/// A block with a lid and a floor, 12 triangles.
+pub fn block(lo: bloodshot.V3, hi: bloodshot.V3) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; m.push_box(lo, hi, 1.0); m
+}
+/// A roof with four slopes that go up to a ridge along x (or a point, when w equals d). Rows of tiles overlap a little.
+pub fn hip(w: f32, d: f32, y: f32, high: f32, rows: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; let ridge = most(w - d, 0.0) * 0.5; let step = high * 0.07
+    for k in 0..rows {
+        let t0 = k.to_f32() / rows.to_f32(); let t1 = (k + 1).to_f32() / rows.to_f32(); let lift = if k == 0 { 0.0 } else { step }
+        let x0 = mix(w * 0.5, ridge, t0); let z0 = mix(d * 0.5, 0.0, t0); let x1 = mix(w * 0.5, ridge, t1); let z1 = mix(d * 0.5, 0.0, t1); let a = y + high * t0 + lift; let b = y + high * t1
+        face(mut m, v(x0, a, -z0), v(-x0, a, -z0), v(-x1, b, -z1), v(x1, b, -z1)); face(mut m, v(-x0, a, z0), v(x0, a, z0), v(x1, b, z1), v(-x1, b, z1))
+        face(mut m, v(x0, a, z0), v(x0, a, -z0), v(x1, b, -z1), v(x1, b, z1)); face(mut m, v(-x0, a, -z0), v(-x0, a, z0), v(-x1, b, z1), v(-x1, b, -z1))
+        if k > 0 { let c = a - lift
+            face(mut m, v(x0, c, -z0), v(-x0, c, -z0), v(-x0, a, -z0), v(x0, a, -z0)); face(mut m, v(-x0, c, z0), v(x0, c, z0), v(x0, a, z0), v(-x0, a, z0))
+            face(mut m, v(x0, c, z0), v(x0, c, -z0), v(x0, a, -z0), v(x0, a, z0)); face(mut m, v(-x0, c, -z0), v(-x0, c, z0), v(-x0, a, z0), v(-x0, a, -z0)) }
+    }
+    face(mut m, v(-w * 0.5, y, -d * 0.5), v(w * 0.5, y, -d * 0.5), v(w * 0.5, y, d * 0.5), v(-w * 0.5, y, d * 0.5))
+    m
+}
+/// The middle of side k (0 front, 1 right, 2 back, 3 left) of a house, with +Z out of the wall and +X along it, at height y.
+pub fn side(k: u64, w: f32, d: f32, x: f32, y: f32) -> bloodshot.Transform3D {
+    match k {
+        0 => bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), z: v(0.0, 0.0, -1.0), origin: v(-x, y, -d * 0.5) }
+        1 => bloodshot.Transform3D { x: v(0.0, 0.0, -1.0), z: v(1.0, 0.0, 0.0), origin: v(w * 0.5, y, -x) }
+        2 => bloodshot.Transform3D { origin: v(x, y, d * 0.5) }
+        _ => bloodshot.Transform3D { x: v(0.0, 0.0, 1.0), z: v(-1.0, 0.0, 0.0), origin: v(-w * 0.5, y, x) }
+    }
+}
+/// A flat shape a little in front of a wall. Every corner has to be in sight of the middle.
+pub fn sheet_of(line: [(f32, f32)], out: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}; let n = line.len; let cx: f32 = 0.0; let cy: f32 = 0.0
+    for p in line { cx += p.0 / n.to_f32(); cy += p.1 / n.to_f32() }
+    m.vertex(v(cx, cy, out), v(0.0, 0.0, 1.0), 0.5, 0.5)
+    for p in line { m.vertex(v(p.0, p.1, out), v(0.0, 0.0, 1.0), p.0, p.1) }
+    for i in 0..n { m.triangle(0, i + 1, (i + 1) % n + 1) }
+    m
+}
+pub fn oblong(w: f32, h: f32) -> Vec<(f32, f32)> { [(-w * 0.5, 0.0), (w * 0.5, 0.0), (w * 0.5, h), (-w * 0.5, h)] }
+/// A window with a top: `point` 0 is round, 1 is the pointed arch of Venice.
+pub fn arch(w: f32, h: f32, point: f32) -> Vec<(f32, f32)> {
+    let r = w * 0.5; let y = h - r * (1.0 + point * 0.5)
+    [(-r, 0.0), (r, 0.0), (r, y), (r * mix(0.71, 0.62, point), y + r * mix(0.71, 0.80, point)), (0.0, h), (-r * mix(0.71, 0.62, point), y + r * mix(0.71, 0.80, point))]
+}
+/// A leafy crown: lumpy balls with tufts that break up the outline. Its normals point away from the middle, so it shades as one soft shape.
+pub fn crown(mut m: Model, balls: [(bloodshot.V3, bloodshot.V3)], around: u64, up: u64, tufts: u64, size: f32, low: u32, high: u32, seed: u64) {
+    let out = bloodshot.Mesh3D {}; let n = seed * 977
+    for b in balls {
+        let one = orb(v(0.0, 0.0, 0.0), b.1, around, up); let row = around + 1
+        for i in 0..one.positions.len() {
+            let j = i / row; let k = i % row % around
+            let q = 1.0 + (dice(n + j * 31 + (if j == 0 || j == up { 0 } else { k })) - 0.5) * 0.42
+            one.positions[i] = one.positions[i].mul(q)
+        }
+        out.push_mesh(one, bloodshot.Transform3D.at(b.0)); n += 101
+    }
+    for i in 0..tufts * 2 {
+        let b = balls[i % balls.len]; let y = 1.0 - dice(n + i * 7) * 1.75; let a = dice(n + i * 7 + 1) * TAU; let q = most(1.0 - y * y, 0.0).sqrt(); let d = v(cos(a) * q, y, sin(a) * q)
+        let p = b.0.add(v(d.x * b.1.x, d.y * b.1.y, d.z * b.1.z).mul(0.93)); let t = d.cross(v(0.3, 1.0, 0.2)).unit(); let r = d.cross(t); let spin = dice(n + i * 7 + 2) * TAU; let e = t.mul(cos(spin)).add(r.mul(sin(spin)))
+        let s = size * (0.35 + 0.5 * dice(n + i * 7 + 3)); let tip = p.add(d.mul(s * 0.55)).add(e.mul(s * 1.1)); let f = d.cross(e).unit().mul(s * 0.55)
+        let o = out.positions.len(); let u = d.add(e.mul(0.3)).unit()
+        out.vertex(p.add(f), u, 0.0, 0.0); out.vertex(p.sub(f), u, 0.0, 0.0); out.vertex(tip, u, 0.0, 1.0); out.triangle(o, o + 1, o + 2)
+    }
+    let lo: f32 = 1.0e9; let hi: f32 = -1.0e9
+    for p in out.positions { lo = least(lo, p.y); hi = most(hi, p.y) }
+    m.add(move out, matt(low))
+    let s0 = seed
+    m.repaint { p, u, s => { let t = unit01((p.y - lo) / (hi - lo) * 0.75 + u.y * 0.25 + (std.f32.fract(sin(p.x * 13.0 + p.z * 17.0 + s0.to_f32()) * 43.0).abs() - 0.5) * 0.35); Stuff { color: hue(low).lerp(hue(high), t), ..s } } }
+}
+/// Rough stone: a ball pushed in and out, with hard edges.
+pub fn stone(size: bloodshot.V3, steps: u32, rough: f32, seed: u64, crease: f32) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D.icosphere(1.0, steps).welded(0.0001)
+    for i in 0..m.positions.len() {
+        let p = m.positions[i]; let k: f32 = 1.0
+        // flat cuts at random angles
+        for c in 0..14u64 { let y = dice(seed * 71 + c * 3) * 2.0 - 1.0; let a = dice(seed * 71 + c * 3 + 1) * TAU; let q = (1.0 - y * y).sqrt(); let d = p.dot(v(cos(a) * q, y, sin(a) * q)); let cut = 1.0 - rough * (0.35 + 0.65 * dice(seed * 71 + c * 3 + 2)); if d > 0.0 && d * k > cut { k = cut / d } }
+        m.positions[i] = v(p.x * size.x * k, p.y * size.y * k, p.z * size.z * k)
+    }
+    m.creased_normals(crease)
+}
+/// Every face flat, for things with few sides.
+pub fn hard(m: bloodshot.Mesh3D) -> bloodshot.Mesh3D { m.creased_normals(28.0) }
+/// Hot cracks: thin bars along the edges of a stone, wandering from corner to corner.
+pub fn cracks(m: bloodshot.Mesh3D, walks: u64, steps: u64, thick: f32, seed: u64) -> bloodshot.Mesh3D {
+    let w = m.welded(0.001); let out = bloodshot.Mesh3D {}
+    for k in 0..walks {
+        let now = w.indices[(dice(seed + k * 7) * (w.indices.len() - 1).to_f32()).to_u64()]; let before = now
+        for s in 0..steps {
+            let best: f32 = -9.0; let next = now
+            for i in 0..w.indices.len() / 3 { for j in 0..3u64 {
+                let a = w.indices[i * 3 + j]; let b = w.indices[i * 3 + (j + 1) % 3]
+                if a != now || b == before { continue }
+                let wish = dice(seed + k * 31 + s * 5 + b.to_u64()) + (if before == now { 0.0 } else { w.positions[now.to_u64()].sub(w.positions[before.to_u64()]).unit().dot(w.positions[b.to_u64()].sub(w.positions[now.to_u64()]).unit()) })
+                if wish > best { best = wish; next = b }
+            } }
+            if next == now { break }
+            let t = s.to_f32() / steps.to_f32(); let r = thick * (1.0 - 0.75 * (t * 2.0 - 1.0).abs())
+            out.push_mesh(bar(w.positions[now.to_u64()], w.positions[next.to_u64()], r, r, 4), bloodshot.Transform3D {})
+            before = now; now = next
+        }
+    }
+    out
+}

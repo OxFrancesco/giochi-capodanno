@@ -1,0 +1,80 @@
+namespace rules
+
+/// Models that stand across the road, with their legs outside.
+priv fn is_arch(m: u16) -> bool { m == 118 || m == 127 || m == 149 || m == 166 }
+
+test "every course has what it needs, and its road is good to drive on" {
+    let all = plans()
+    assert all.len() == 4
+    for p in move all {
+        let c = Course.build(move p)
+        assert c.length() > 1800.0 && c.length() < 2700.0
+        assert c.it.size >= 1000.0 && c.it.size <= 2000.0
+        assert c.it.branches.len() >= 1 && c.it.ramps.len() >= 2 && c.it.boosts.len() >= 2
+        assert c.it.boxes.len() >= 4 && c.it.boxes.len() <= 6 && c.boxes() <= 64
+        assert c.it.props.len() >= 300
+        for i in 0..c.all.len() {
+            let a = c.all[i]
+            assert a.ahead.is_finite() && a.right.is_finite() && a.half > 3.0
+            assert (a.right.dot(a.ahead)).abs() < 0.01 && a.up.y > 0.85
+            // Steep only where karts fly.
+            if !c.hole_ahead(c.s_of(i, 0.0) - 100.0, 130.0) { assert a.ahead.y.abs() < 0.3 }
+        }
+        for b in c.bends { assert b.abs() < 1.0 / 22.0 }
+    }
+}
+
+test "roads cross only with room for a kart between them" {
+    for p in move plans() {
+        let c = Course.build(move p)
+        let n = c.roads[0].count
+        for i in 0..n {
+            for j in i + 25..n {
+                if n - j + i < 25 { continue }
+                let a = c.all[i]
+                let b = c.all[j]
+                if a.surface is .Void || b.surface is .Void { continue }
+                if flat_gap(a.at, b.at) < a.half + b.half + 1.0 { assert (a.at.y - b.at.y).abs() > 6.0 }
+            }
+        }
+    }
+}
+
+test "the land never covers a road, and no prop stands on or over one" {
+    for p in move plans() {
+        let c = Course.build(move p)
+        for a in c.all {
+            if a.surface is .Void { continue }
+            for m in 0..9 {
+                let q = a.at.add(a.right.scale((m.to_f32() / 4.0 - 1.0) * a.half))
+                assert c.land(q.x, q.z) < q.y
+            }
+        }
+        for o in c.it.props {
+            if is_arch(o.model) { continue }
+            for a in c.all { assert flat_gap(a.at, o.at) > a.half }
+        }
+        for o in c.it.solids {
+            for a in c.all { assert flat_gap(a.at, o.at) > a.half + o.radius }
+        }
+    }
+}
+
+test "ground finds the bridge from above and the street from below" {
+    let c = Course.build(skyline())
+    let up = c.spot(637.0)
+    let g = c.ground(up.at.add(math.Vec3.new(0.0, 0.5, 0.0)))
+    assert g.surface is .Road && (g.y - up.at.y).abs() < 0.3 && (g.s - 637.0).abs() < 3.0
+    let below = c.ground(math.Vec3.new(up.at.x, 1.0, up.at.z))
+    assert below.y < 2.0
+    // Everywhere on the main road, `ground` gives back the place it was asked about.
+    let s: f32 = 0.0
+    while s < c.length() {
+        let me = c.spot(s)
+        if !(me.surface is .Void) {
+            let q = c.ground(me.at.add(me.right.scale(2.0)).add(math.Vec3.new(0.0, 0.4, 0.0)))
+            if q.road == 0 { assert (q.x - 2.0).abs() < 0.2 && wrap_half(q.s - s, c.length()).abs() < 1.0 }
+        }
+        s += 7.3
+    }
+}

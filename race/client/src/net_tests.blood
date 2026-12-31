@@ -1,0 +1,41 @@
+namespace client
+
+test "a drive message is what the rules would write" {
+    let last: Vec<rules.Controls> = [
+        rules.Controls { steer: -127, gas: 127, drift: true }
+        rules.Controls { steer: 64, gas: -30, item: true, back: true }
+    ]
+    let a = std.bytes.Bytes.new()
+    let b = std.bytes.Bytes.new()
+    push_drive(mut a, 70000, last)
+    rules.ToServer.encode(.Drive { seq: 70000, last: last.clone() }, mut b)
+    assert a.view_of() == b.view_of()
+}
+
+/// Drives a kart here and on a pretend server that answers 9 ticks late, which also pushes the kart 1 m aside once, as a rival would.
+test "a late server and a push from a rival never make the kart jump" {
+    let plans = rules.plans()
+    let c = rules.Course.build(plans.swap_remove(0)?)
+    let p = Predictor.new(c.grid(0))
+    let server = c.grid(0)
+    let truth: Vec<rules.Kart> = []
+    let out: Vec<rules.Happening> = []
+    let shown = p.kart.at
+    let worst: f32 = 0.0
+    for t in 0..600u64 {
+        let want = rules.Controls { gas: 127, steer: if (t / 40) % 3 == 0 { 90 } else { -30 } }
+        p.tick(c, want, true, mut out)
+        if t == 300 { server.at = server.at.add(math.Vec3.new(1.0, 0.0, 0.0)) }
+        rules.drive(c, mut server, want, mut out)
+        truth.push(server)
+        if t >= 9 && t % 3 == 0 { p.correct(c, truth[t - 9], (t - 8).to_u32(), true) }
+        if t == 299 { assert p.worst < 0.01 }
+        let k = p.look(1.0, rules.DT)
+        let moved = k.at.sub(shown).sub(p.kart.at.sub(p.was.at))
+        worst = std.f32.max(worst, moved.length())
+        shown = k.at
+    }
+    assert p.worst > 0.5
+    assert worst < 0.2
+    assert shown.distance(server.at) < 0.05
+}

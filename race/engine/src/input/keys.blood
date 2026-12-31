@@ -1,0 +1,89 @@
+/// Which key does what, and the curves between a hand and the wheel.
+namespace engine.input
+
+@derive(Copy, Eq)
+pub enum Role { Menu, Steer, Drift, Item, Nothing }
+
+@derive(Copy)
+pub struct Touch { pub id: u32, pub role: Role, pub x: f32, pub y: f32, pub from_x: f32, pub from_y: f32 }
+
+/// `KeyboardEvent.code`, so the keys are in the same place on every keyboard. The place in this list is the key's bit.
+pub const CODES: [str; 17] = [
+    "ArrowLeft", "KeyA", "ArrowRight", "KeyD", "ArrowUp", "KeyW", "ArrowDown", "KeyS",
+    "Space", "ShiftLeft", "ShiftRight", "KeyE", "Enter", "NumpadEnter", "KeyQ", "Escape", "Backspace",
+]
+pub const NO_KEY: u32 = 99
+
+pub const LEFT: u32 = 0x3
+pub const RIGHT: u32 = 0xc
+pub const UP: u32 = 0x30
+pub const DOWN: u32 = 0xc0
+pub const DRIFT: u32 = 0x700
+pub const ITEM: u32 = 0x3800
+/// Q throws backwards without holding anything else.
+pub const ITEM_BACK: u32 = 0x4000
+pub const LEAVE: u32 = 0x1_8000
+/// Space, E and the two Enters.
+pub const PICK: u32 = 0x3900
+
+/// Right shoulder.
+pub const PAD_DRIFT: u32 = 0x20
+/// Left, top and left shoulder.
+pub const PAD_ITEM: u32 = 0x1c
+
+/// Seconds a press counts at least, so that the game never misses one between two ticks.
+pub const SHORTEST: f32 = 0.05
+/// How far the thumb goes for full lock, in CSS pixels.
+pub const REACH: f32 = 56.0
+/// How far down an item is pulled to throw it backwards, and the steering thumb to brake.
+pub const PULL: f32 = 26.0
+pub const BRAKE_PULL: f32 = 84.0
+
+pub fn key_of(code: [u8]) -> u32 {
+    for i in 0..CODES.len() {
+        let c: [u8] = CODES[i]
+        if c.eq(code) { return i.to_u32() }
+    }
+    NO_KEY
+}
+
+pub fn u32_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) | (b[at + 2].to_u32() << 16) | (b[at + 3].to_u32() << 24) }
+pub fn f32_at(b: [u8], at: u64) -> f32 { std.f32.from_bits(u32_at(b, at)) }
+
+/// A stick rests a little off its middle. Small moves are finer than large ones.
+pub fn stick(x: f32) -> f32 {
+    let a = std.f32.min(x.abs(), 1.0)
+    if !(a > 0.16) { return 0.0 }
+    std.f32.copysign(std.f32.pow((a - 0.16) / 0.8, 1.35), x).clamp(-1.0, 1.0)
+}
+
+/// Pixels of a thumb to steering.
+pub fn thumb(dx: f32) -> f32 {
+    let a = std.f32.min(dx.abs() / REACH, 1.0)
+    if a < 0.05 { return 0.0 }
+    std.f32.copysign(std.f32.pow((a - 0.05) / 0.95, 1.25), dx)
+}
+
+/// Radians of lean to steering: 24 degrees is full lock.
+pub fn tilt_steer(lean: f32) -> f32 {
+    let a = lean.abs()
+    if a < 0.03 { return 0.0 }
+    std.f32.copysign(std.f32.pow(std.f32.min((a - 0.03) / 0.39, 1.0), 1.15), lean)
+}
+
+/// How far the phone is turned like a wheel, right side down is positive. `beta` and `gamma` are the browser's angles in
+/// degrees, `angle` is how far the page is turned on the phone.
+pub fn lean_of(beta: f32, gamma: f32, angle: f32) -> f32 {
+    let rad = std.f32.PI / 180.0
+    let (sb, cb) = std.f32.sin_cos(beta * rad)
+    let (sa, ca) = std.f32.sin_cos(angle * rad)
+    let x = -cb * (gamma * rad).sin()
+    std.f32.asin(std.f32.clamp(sb * sa - x * ca, -1.0, 1.0))
+}
+
+/// How near a point is to a round button, where 1 is on its edge.
+pub fn near(r: engine.Rect, x: f32, y: f32) -> f32 {
+    let dx = x - r.mid_x()
+    let dy = y - r.mid_y()
+    (dx * dx + dy * dy).sqrt() / std.f32.max(r.w * 0.5, 1.0)
+}

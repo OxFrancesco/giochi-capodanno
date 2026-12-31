@@ -1,0 +1,68 @@
+namespace engine
+
+priv fn small_pack() -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str("TSP1")
+    b.push_u32_le(2)
+    // a mesh: 3 corners and 1 triangle, 8 + 120 + 12 bytes from 48
+    for x in [1u32, 7, 48, 140, 2, 3, 192, 32] { b.push_u32_le(x) }
+    b.push_u32_le(0)
+    b.push_u32_le(0)
+    b.push_u32_le(3)
+    b.push_u32_le(3)
+    for i in 0..3u32 {
+        for k in 0..8u32 { b.push_u32_le(std.f32.to_bits((i * 8 + k).to_f32())) }
+        b.push_u32_le(0xff00_00ff)
+        b.push_u32_le(i)
+    }
+    for i in 0..3u32 { b.push_u32_le(i) }
+    b.push_u32_le(0)
+    // a texture of 2 by 2
+    for x in [2u32, 2, 0, 1, 1, 2, 3, 4] { b.push_u32_le(x) }
+    b
+}
+
+/// Reads everything in a file, the way the renderer does.
+priv fn read_all(b: [u8]) -> u64 fails { BadPack } {
+    let n: u64 = 0
+    for e in pack_entries(b)? {
+        match e.kind {
+            PACK_MESH => { n += pack_mesh(b, e)?.verts.len() }
+            PACK_TEXTURE => { n += pack_image(b, e)?.width.to_u64() }
+            PACK_MATERIAL => { n += pack_material(b, e)?.flags.to_u64() & 1 }
+            PACK_MODEL => { n += pack_model(b, e)?.len() }
+            PACK_FONT => { n += pack_font(b, e)?.glyphs.len() }
+            _ => ()
+        }
+    }
+    n
+}
+
+test "a pack gives back what went in" {
+    let b = small_pack()
+    let all = pack_entries(b)?
+    assert all.len() == 2
+    let m = pack_mesh(b, all[0])?
+    assert m.verts.len() == 3 && m.index.len() == 3
+    assert m.verts[2].pos.x == 16.0 && m.verts[2].uv.y == 23.0
+    assert m.verts[1].color == 0xff00_00ff && m.verts[2].mat == 2
+    let t = pack_image(b, all[1])?
+    assert t.width == 2 && t.size == 16 && b.view_of()[t.from.to_u64()] == 1
+}
+
+test "a damaged pack is refused or read, never a crash" {
+    let good = small_pack()
+    let n = good.len()
+    // cut off anywhere
+    for i in 0..n { assert (try read_all(good.view_of()[0..i])).is_err() || i >= n - 0 }
+    // every byte changed to several values, which also makes every length and offset wrong once
+    let refused: u64 = 0
+    for i in 0..n {
+        for v in [0u8, 1, 127, 128, 255] {
+            let b: Vec<u8> = Vec.with_capacity<u8>(n)
+            for k in 0..n { b.push(if k == i { v } else { good.view_of()[k] }) }
+            if (try read_all(b)).is_err() { refused += 1 }
+        }
+    }
+    assert refused > 100
+}

@@ -1,0 +1,106 @@
+/// A city on the water in the last hour of sun: narrow streets, arched bridges, a square, and a beach.
+namespace rules
+
+pub fn lagoon() -> Plan {
+    Plan {
+        name: "Lagoon"
+        knots: [
+            at(-29.0, 3.0, 248.0).wide(9.0)
+            at(86.0, 3.0, 253.0).wide(9.0)
+            at(194.0, 3.0, 238.0).wide(8.0)
+            at(274.0, 3.5, 180.0)
+            at(310.0, 6.0, 94.0).over()
+            at(338.0, 6.0, 7.0).over()
+            at(360.0, 4.0, -79.0)
+            at(338.0, 4.0, -166.0).walls(.Both)
+            at(266.0, 6.0, -194.0).over()
+            at(194.0, 4.0, -166.0).walls(.Both)
+            at(166.0, 3.5, -94.0).walls(.Both)
+            at(180.0, 4.0, -14.0).over()
+            at(142.0, 7.5, 40.0).over()
+            at(70.0, 5.0, 40.0).walls(.Both)
+            at(29.0, 3.5, -29.0).walls(.Both)
+            at(43.0, 3.5, -108.0).walls(.Both)
+            at(7.0, 4.5, -173.0).walls(.Both)
+            at(-43.0, 8.5, -189.0).over()
+            at(-86.0, 8.0, -189.0).over()
+            at(-137.0, 4.0, -202.0).walls(.Both)
+            at(-209.0, 3.5, -173.0).walls(.Both)
+            at(-238.0, 3.5, -101.0).walls(.Both)
+            at(-194.0, 3.5, -43.0).walls(.Both)
+            at(-122.0, 3.5, -43.0).wide(9.0)
+            at(-86.0, 3.5, 14.0).wide(9.0)
+            at(-130.0, 3.5, 79.0).walls(.Both)
+            at(-223.0, 4.0, 79.0).walls(.Both)
+            at(-288.0, 6.0, 130.0).over()
+            at(-288.0, 4.0, 202.0)
+            at(-216.0, 2.5, 252.0).wide(8.0)
+            at(-115.0, 2.5, 245.0).wide(9.0)
+        ]
+        branches: [
+            // An alley between the houses, instead of the long way around the block.
+            Branch { from_s: 1530.0, to_s: 1765.0, knots: [at(-152.0, 3.8, -172.0).wide(4.4), at(-165.0, 3.5, -125.0).wide(4.0), at(-176.0, 3.5, -82.0).wide(4.4)] }
+        ]
+        boosts: [Strip { s: 60.0, x: -3.5, half_wide: 1.9, long: 7.0 }, Strip { s: 455.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 900.0, x: 2.5, half_wide: 1.9, long: 7.0 }, Strip { s: 1450.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 1880.0, x: 4.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2195.0, x: 0.0, half_wide: 1.9, long: 7.0 }, Strip { s: 2400.0, x: 3.5, half_wide: 1.9, long: 7.0 }]
+        ramps: [Strip { s: 250.0, x: 3.5, half_wide: 3.2, long: 9.0 }, Strip { s: 2345.0, x: -4.0, half_wide: 3.2, long: 9.0 }]
+        boxes: [150.0, 640.0, 1190.0, 1660.0, 2120.0]
+        props: []
+        solids: []
+        mood: Mood {
+            sun_dir: math.Vec3.new(0.62, 0.24, 0.75)
+            sun: math.Vec3.new(9.5, 5.6, 2.6)
+            ambient: math.Vec3.new(0.52, 0.56, 0.82)
+            fog: math.Vec3.new(1.0, 0.68, 0.46)
+            fog_far: 900.0
+        }
+        seed: 11
+        size: 1100.0
+        sea: 0.0
+        wild: Wild { base: -5.0, rough: 1.2, wide: 140.0, surface: .Dirt, shore: .Sand, shore_high: 1.3, steep: .Dirt }
+        land: [
+            // The city, then the beach island, then the lighthouse island.
+            Lay { ax: -170.0, az: -100.0, bx: 130.0, bz: -100.0, radius: 118.0, soft: 14.0, level: 3.0 }
+            Lay { ax: -170.0, az: 20.0, bx: 130.0, bz: 0.0, radius: 82.0, soft: 14.0, level: 3.0 }
+            Lay { ax: -300.0, az: 262.0, bx: 230.0, bz: 262.0, radius: 40.0, soft: 46.0, level: 2.4, ragged: 14.0 }
+            Lay { ax: 366.0, az: -90.0, bx: 372.0, bz: -130.0, radius: 44.0, soft: 26.0, level: 3.6, ragged: 12.0 }
+            Lay { ax: -420.0, az: -330.0, bx: -330.0, bz: -400.0, radius: 40.0, soft: 40.0, level: 3.0, ragged: 18.0 }
+            Lay { ax: 60.0, az: -420.0, bx: 160.0, bz: -400.0, radius: 28.0, soft: 40.0, level: 3.0, ragged: 18.0 }
+            Lay { ax: 420.0, az: 330.0, bx: 440.0, bz: 380.0, radius: 30.0, soft: 40.0, level: 3.0, ragged: 18.0 }
+            // Canals.
+            Lay { ax: -64.0, az: -260.0, bx: -64.0, bz: -120.0, radius: 11.0, soft: 5.0, level: -4.0 }
+            Lay { ax: -64.0, az: -120.0, bx: -20.0, bz: -30.0, radius: 11.0, soft: 5.0, level: -4.0 }
+            Lay { ax: -20.0, az: -30.0, bx: 0.0, bz: 160.0, radius: 11.0, soft: 5.0, level: -4.0 }
+            Lay { ax: 88.0, az: -240.0, bx: 104.0, bz: -30.0, radius: 7.0, soft: 4.0, level: -4.0 }
+            Lay { ax: 104.0, az: -30.0, bx: 112.0, bz: 130.0, radius: 7.0, soft: 4.0, level: -4.0 }
+            Lay { ax: -330.0, az: -60.0, bx: -215.0, bz: -72.0, radius: 6.0, soft: 4.0, level: -4.0 }
+        ]
+        scatter: [
+            // Landmarks first, so the houses leave room for them.
+            one(108, -146.0, 6.0, 9.0, 4.6, 52.0)
+            one(109, -186.0, 26.0, 36.0, 16.0, 30.0)
+            one(116, 398.0, -112.0, 9.0, 4.2, 30.0)
+            // Streets of houses, and more behind them.
+            Scatter { model: 104, how: .Rows, every: 12.0, near: 2.5, far: 3.5, chance: 0.6, small: 0.9, large: 1.15, wide: 9.0, solid: 4.6, tall: 14.0, low: 1.8, from_s: 850.0, to_s: 2080.0 }
+            Scatter { model: 105, how: .Rows, every: 17.0, near: 2.5, far: 3.5, chance: 0.7, small: 0.9, large: 1.1, wide: 14.0, solid: 6.0, tall: 10.0, low: 1.8, from_s: 850.0, to_s: 2100.0 }
+            Scatter { model: 110, how: .Rows, every: 26.0, near: 0.6, far: 0.8, wide: 0.8, solid: 0.3, tall: 4.4, low: 1.5 }
+            Scatter { model: 107, every: 64.0, near: 3.0, chance: 0.6, small: 0.9, large: 1.1, wide: 24.0, solid: 11.0, tall: 18.0, low: 2.4, steep: 0.25, square: true, x: -20.0, z: -60.0, radius: 270.0 }
+            Scatter { model: 105, every: 21.0, near: 3.0, chance: 0.8, small: 0.9, large: 1.2, wide: 14.0, solid: 6.2, tall: 10.0, low: 2.4, steep: 0.25, square: true, x: -20.0, z: -50.0, radius: 300.0 }
+            Scatter { model: 104, every: 15.0, near: 3.0, chance: 0.7, small: 0.85, large: 1.3, wide: 9.0, solid: 4.6, tall: 14.0, low: 2.4, steep: 0.25, square: true, x: -20.0, z: -50.0, radius: 300.0 }
+            Scatter { model: 106, every: 15.0, near: 4.0, chance: 0.6, small: 0.9, large: 1.2, wide: 7.0, solid: 3.6, tall: 7.0, low: 2.2, steep: 0.3, square: true, x: 300.0, z: -110.0, radius: 160.0 }
+            Scatter { model: 106, every: 17.0, near: 4.0, chance: 0.7, small: 0.9, large: 1.2, wide: 7.0, solid: 3.6, tall: 7.0, low: 1.9, steep: 0.3, square: true, x: -370.0, z: -370.0, radius: 110.0 }
+            Scatter { model: 106, every: 17.0, near: 4.0, chance: 0.6, small: 0.9, large: 1.2, wide: 7.0, solid: 3.6, tall: 7.0, low: 1.9, steep: 0.3, square: true, x: 110.0, z: -410.0, radius: 100.0 }
+            // The beach.
+            Scatter { model: 114, every: 12.0, near: 3.0, far: 24.0, chance: 0.5, wide: 3.0, solid: 0.5, tall: 2.6, low: 0.7, high: 2.3, x: -30.0, z: 310.0, radius: 270.0 }
+            Scatter { model: 100, every: 20.0, near: 2.0, chance: 0.6, small: 0.8, large: 1.3, wide: 1.4, solid: 0.4, tall: 9.0, low: 1.2, x: -20.0, z: 262.0, radius: 340.0 }
+            Scatter { model: 117, how: .Rows, every: 13.0, near: 1.5, far: 2.5, chance: 0.5, wide: 4.0, solid: 1.8, tall: 3.0, low: 1.5, from_s: 1690.0, to_s: 1850.0 }
+            Scatter { model: 101, every: 34.0, near: 3.0, chance: 0.5, small: 0.8, large: 1.2, wide: 2.4, solid: 0.5, tall: 11.0, low: 2.0 }
+            Scatter { model: 102, every: 30.0, near: 2.0, chance: 0.35, small: 0.8, large: 1.2, wide: 2.4, solid: 0.7, tall: 10.0, low: 2.2 }
+            Scatter { model: 103, every: 24.0, near: 1.5, chance: 0.4, small: 0.7, large: 1.3, wide: 2.4, low: 1.8 }
+            // On the water.
+            Scatter { model: 111, every: 17.0, near: 2.0, far: 34.0, chance: 0.35, wide: 0.4, low: -4.6, high: -2.4 }
+            Scatter { model: 112, every: 26.0, near: 1.0, far: 30.0, chance: 0.4, wide: 3.0, high: -2.6, float: true }
+            Scatter { model: 113, every: 95.0, near: 12.0, chance: 0.55, small: 0.9, large: 1.6, wide: 12.0, high: -3.4, float: true }
+            Scatter { model: 118, how: .Over, every: 46.0, from_s: 880.0, to_s: 1150.0 }
+        ]
+    }
+}

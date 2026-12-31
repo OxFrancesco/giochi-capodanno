@@ -1,0 +1,343 @@
+/// The screens around a race: who you are, how to play together, and the room.
+namespace client
+
+const COURSES: u8 = 4
+
+pub fn course_name(l: Lang, course: u8) -> str {
+    if l is .It { match course { 0 => "Laguna", 1 => "Vulcano", 2 => "Ghiacciaio", _ => "Skyline" } }
+    else { match course { 0 => "Lagoon", 1 => "Volcano", 2 => "Glacier", _ => "Skyline" } }
+}
+
+/// Everybody who is here stands on the grid, with the camera in front of them.
+pub fn Game.show_room(mut g: Game) {
+    let front = g.stage[0].course.grid(0)
+    let go = ahead(front.yaw)
+    let right = math.Vec3.new(-go.z, 0.0, go.x)
+    let up = g.page.upright()
+    let crowd = g.screen is .Setup && !g.alone
+    if !crowd {
+        let k = front
+        // The turntable: a slow turn that a finger can push.
+        k.yaw += g.f.time * 0.5
+        let r = if g.racers.len() > 0 { g.racers[0] } else { Racer {} }
+        r.body.step(k, 0.0, g.dt)
+        r.body.roll = 0.0
+        if g.racers.len() == 0 { g.racers.push(r) } else { g.racers[0] = r }
+        g.r.kart(mut g.f, r.body.pose(k, g.look))
+        let near: f32 = if up { 5.4 } else { 4.6 }
+        let at = front.at.add(go.scale(near)).add(math.Vec3.new(0.0, 1.7, 0.0))
+        let look = front.at.add(math.Vec3.new(0.0, if up { -0.15 } else { 0.55 }, 0.0))
+        // Beside the panel instead of behind it. Looking back at the kart, its right is the picture's left.
+        let aside: f32 = if up { 0.0 } else { -1.35 }
+        g.eye.stand(at.add(right.scale(aside)), look.add(right.scale(aside)), 0.8, g.dt)
+        return
+    }
+    let n = std.num.max(g.players.len(), 1)
+    for i in 0..g.players.len() {
+        let k = g.stage[0].course.grid(i)
+        let r = if i < g.racers.len() { g.racers[i] } else { Racer {} }
+        r.body.step(k, 0.0, g.dt)
+        if i < g.racers.len() { g.racers[i] = r } else { g.racers.push(r) }
+        g.r.kart(mut g.f, r.body.pose(k, g.players[i].look))
+    }
+    let deep = (n / 3).to_f32() * 3.0
+    let mid = front.at.sub(go.scale(2.0 + deep * 0.5))
+    let sway = std.f32.sin(g.f.time * 0.25) * 1.6
+    // On a wide page the choices are on the right and the names above, so the grid goes to the lower left.
+    let aside = right.scale(if up { 0.0 } else { -2.6 })
+    let at = front.at.add(go.scale(7.5 + deep * 0.4)).add(right.scale(3.4 + sway)).add(aside).add(math.Vec3.new(0.0, 3.4 + deep * 0.12, 0.0))
+    g.eye.stand(at, mid.add(aside).add(math.Vec3.new(0.0, if up { -1.6 } else { 1.7 }, 0.0)), 0.9, g.dt)
+}
+
+pub fn Game.menu(mut g: Game) needs { engine.Host } {
+    g.read_typing()
+    let q0 = g.f.quads.len()
+    match g.screen {
+        .Home => g.home()
+        .Code => g.code_screen()
+        .Setup => g.setup()
+        .Race => ()
+    }
+    // Every screen comes in with the same short rise.
+    let come = ease_out(g.since * 5.0)
+    if come < 1.0 { engine.shift(mut g.f.quads, q0, come, 0.0, (1.0 - come) * 12.0, 1.0, 0.0, 0.0) }
+}
+
+/// The column that holds the controls: the bottom of a tall page, the right side of a wide one.
+priv fn Game.column(g: Game, high: f32) -> engine.Rect {
+    let page = g.page.safe(16.0)
+    if g.page.upright() { return page.place(0.5, 1.0, std.f32.min(page.w, 460.0), std.f32.min(high, page.h)) }
+    page.place(1.0, 0.5, std.f32.min(page.w * 0.46, 420.0), std.f32.min(high, page.h))
+}
+
+priv fn Game.title(mut g: Game) {
+    let page = g.page.safe(16.0)
+    let up = g.page.upright()
+    let size: f32 = if up { 46.0 } else { 40.0 }
+    let st = engine.TextStyle { size, align: if up { .Center } else { .Left }, track: -0.02, outline: 3.0, outline_color: engine.hex(INK, 0.8), fit: page.w }
+    engine.text(mut g.f.quads, g.ui.big, "Turbo Spritz", if up { page.mid_x() } else { page.x }, page.y + size * 0.7, st)
+}
+
+/// One text field. A tap opens the keyboard.
+priv fn Game.field(mut g: Game, id: u32, r: engine.Rect, value: str, empty: Word) {
+    let p = g.ui.press(mut g.f.quads, mut g.input, id, r)
+    let edge = if g.typing { engine.hex(CORAL, 1.0) } else { engine.hex(LINE, 1.0) }
+    engine.box_line(mut g.f.quads, p.at, engine.hex(DARK, 0.92), CORNER, if g.typing { 2.0 } else { 1.0 }, edge)
+    let inner = p.at.inset(14.0)
+    if value.is_empty() {
+        g.ui.label(mut g.f.quads, inner, say(g.lang, empty), 18.0, QUIET, .Left)
+    } else {
+        g.ui.label(mut g.f.quads, inner, value, 18.0, TEXT, .Left)
+    }
+    if g.typing && std.f32.fract(g.now.to_f32() * 0.001) < 0.55 {
+        let wide = std.f32.min(g.ui.font.width(value, style(18.0, TEXT, .Left)), inner.w)
+        engine.box(mut g.f.quads, engine.Rect.new(inner.x + (if value.is_empty() { -2.0 } else { wide + 2.0 }), inner.mid_y() - 11.0, 2.0, 22.0), engine.hex(CORAL, 1.0), 1.0)
+    }
+    g.hot.push(Hot { at: r.inset(-6.0), act: .Name })
+    if p.hit { g.typing = true }
+}
+
+priv fn Game.read_typing(mut g: Game) needs { engine.Host } {
+    if g.input.typed() is .Some(s) {
+        if g.screen is .Code {
+            g.code = capitals(s.text)
+            if g.code.len() == 4 { engine.Host.host_type_end(); g.typing = false }
+        } else {
+            g.name = s.text.clone()
+            save("name", g.name)
+        }
+        if s.done { g.typing = false }
+    }
+}
+
+/// Room codes are four capital letters.
+priv fn capitals(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if out.len() >= 4 { break }
+        if c >= 'a' && c <= 'z' { out.push_byte((c - 32).to_u8()) } else if c >= 'A' && c <= 'Z' { out.push_byte(c.to_u8()) }
+    }
+    out
+}
+
+priv fn Game.home(mut g: Game) needs { engine.Host } {
+    g.title()
+    let invited = g.code.len() == 4
+    let col = g.column(230.0)
+    // Driver and kart: the turntable shows what the arrows change.
+    let pick = col.cut_top(48.0)
+    let gap: f32 = 10.0
+    let left = pick.column(0, 2, gap)
+    let right = pick.column(1, 2, gap)
+    let driver = driver_of(g.look)
+    let kart = kart_of(g.look)
+    let d = g.chooser(10, left, DRIVERS[driver.to_u64()])
+    let k = g.chooser(12, right, KARTS[kart.to_u64()])
+    if d != 0 || k != 0 {
+        g.look = look_of(((driver.to_i32() + d + 8) % 8).to_u8(), ((kart.to_i32() + k + 8) % 8).to_u8())
+        let one: [u8; 1] = [g.look]
+        save("look", std.text.from_utf8_slice(one) ?? "")
+        if g.racers.len() > 0 { g.racers[0].body.tall.v = -3.0; g.racers[0].body.cheer(1.6) }
+    }
+    let _ = col.cut_top(gap)
+    let name = g.name.clone()
+    g.field(1, col.cut_top(50.0), name, .YourName)
+    let _ = col.cut_top(gap)
+    let first = col.cut_top(52.0)
+    let _ = col.cut_top(gap)
+    if invited {
+        g.scratch.clear()
+        g.scratch.push(say(g.lang, .EnterRoom))
+        g.scratch.push(" ")
+        g.scratch.push(g.code)
+        let s = g.scratch.clone()
+        if g.button(2, first, s, .Main) { g.enter(g.code.clone()) }
+    } else if g.button(2, first, say(g.lang, .OpenRoom), .Main) {
+        g.enter("")
+    }
+    let second = col.cut_top(50.0)
+    let a = second.column(0, 2, gap)
+    let b = second.column(1, 2, gap)
+    if !invited { g.hot.push(Hot { at: a.inset(-6.0), act: .Code }) }
+    if g.button(3, a, say(g.lang, if invited { .OpenRoom } else { .JoinRoom }), .Plain) {
+        if invited { g.enter("") } else {
+            g.go(.Code)
+            g.code = ""
+            g.typing = true
+        }
+    }
+    if g.button(4, b, say(g.lang, .PlayAlone), .Plain) {
+        g.alone = true
+        g.go(.Setup)
+    }
+}
+
+priv fn Game.enter(mut g: Game, move room: str) needs { engine.Host } {
+    engine.Host.host_type_end()
+    g.typing = false
+    if g.link is .Off { g.join(move room) }
+}
+
+priv fn Game.button(mut g: Game, id: u32, r: engine.Rect, s: str, kind: Kind) -> bool {
+    g.ui.button(mut g.f.quads, mut g.input, id, r, s, kind)
+}
+
+/// Two arrows with what they change between them.
+priv fn Game.chooser(mut g: Game, id: u32, r: engine.Rect, name: str) -> i32 {
+    engine.box(mut g.f.quads, r, engine.hex(CARD, 0.9), CORNER)
+    let out: i32 = 0
+    if g.ui.icon(mut g.f.quads, mut g.input, id, engine.Rect.new(r.x + 4.0, r.y + 4.0, 40.0, r.h - 8.0), 2, true) { out = -1 }
+    if g.ui.icon(mut g.f.quads, mut g.input, id + 1, engine.Rect.new(r.right() - 44.0, r.y + 4.0, 40.0, r.h - 8.0), 3, true) { out = 1 }
+    g.ui.label(mut g.f.quads, engine.Rect.new(r.x + 48.0, r.y, r.w - 96.0, r.h), name, 16.0, TEXT, .Center)
+    out
+}
+
+priv fn Game.back(mut g: Game) -> bool {
+    let page = g.page.safe(12.0)
+    g.ui.icon(mut g.f.quads, mut g.input, 99, engine.Rect.new(page.x, page.y, 46.0, 44.0), 0, true) || g.ui.leave
+}
+
+priv fn Game.code_screen(mut g: Game) needs { engine.Host } {
+    if g.back() {
+        engine.Host.host_type_end()
+        g.code = ""
+        g.go(.Home)
+        return
+    }
+    // High on the page: the keyboard covers the lower half.
+    let page = g.page.safe(16.0)
+    let box = page.place(0.5, if g.page.upright() { 0.16 } else { 0.1 }, std.f32.min(page.w, 360.0), 130.0)
+    let field = box.cut_top(66.0)
+    let p = g.ui.press(mut g.f.quads, mut g.input, 1, field)
+    g.hot.push(Hot { at: field.inset(-6.0), act: .Code })
+    if p.hit { g.typing = true; g.code = "" }
+    for i in 0..4u64 {
+        let r = field.column(i, 4, 10.0)
+        let next = i == g.code.len() && g.typing
+        engine.box_line(mut g.f.quads, r, engine.hex(DARK, 0.92), CORNER, if next { 2.0 } else { 1.0 }, engine.hex(if next { CORAL } else { LINE }, 1.0))
+        if i < g.code.len() { g.ui.label(mut g.f.quads, r, g.code[i..i + 1], 34.0, TEXT, .Center) }
+    }
+    let _ = box.cut_top(12.0)
+    if g.code.len() == 4 {
+        if g.button(2, box.cut_top(52.0), say(g.lang, .Enter), .Main) { g.enter(g.code.clone()) }
+    }
+}
+
+/// The room, or the same choices for a race alone.
+priv fn Game.setup(mut g: Game) needs { engine.Host } {
+    let gone = g.back()
+    if gone {
+        if !g.alone { g.leave_room() }
+        g.racers.clear()
+        g.go(.Home)
+        return
+    }
+    let mine = g.alone || g.host == g.id
+    let up = g.page.upright()
+    let page = g.page.safe(12.0)
+    if !g.alone { g.room_code(page, up) }
+    let col = g.column(4.0 * 48.0 + 16.0 + 62.0)
+    let foot = col.cut_bottom(52.0)
+    let _ = col.cut_bottom(10.0)
+    panel(mut g.f.quads, col)
+    let box = col.inset(8.0)
+    box.x += 8.0
+    box.w -= 8.0
+    let row = box.h / 4.0
+    let s = g.settings
+    let set = s
+    let c = g.step_row(20, box.row(0, row, 0.0), say(g.lang, .Course), course_name(g.lang, s.course), true, true, mine)
+    set.course = ((s.course.to_i32() + c + COURSES.to_i32()) % COURSES.to_i32()).to_u8()
+    set.laps = (s.laps.to_i32() + g.step_row(22, box.row(1, row, 0.0), say(g.lang, .Laps), digits(s.laps), s.laps > 1, s.laps < 9, mine)).to_u8()
+    let people: u8 = 0
+    for p in g.players { if !p.bot { people += 1 } }
+    let room = 12 - (if g.alone { 1 } else { std.num.max(people, 1) })
+    let bots = std.num.min(s.bots, room)
+    set.bots = (bots.to_i32() + g.step_row(24, box.row(2, row, 0.0), say(g.lang, .Bots), digits(bots), bots > 0, bots < room, mine)).to_u8()
+    if bots == set.bots { set.bots = s.bots }
+    if bots > 0 {
+        set.level = (s.level.to_i32() + g.step_row(26, box.row(3, row, 0.0), say(g.lang, .Level), level_name(g.lang, s.level), s.level > 0, s.level < 2, mine)).to_u8()
+    }
+    if set != s {
+        if set.course != s.course { g.since = std.f32.max(0.3, 0.0) }
+        g.settings = set
+        g.since_set = 0.0
+        if !g.alone { g.send(.Set { settings: set }) }
+    }
+    g.since_set += g.dt
+    if mine {
+        if g.button(30, foot, say(g.lang, .Start), .Main) {
+            if g.alone { g.racers.clear(); g.start_alone() } else { g.send(.Start) }
+        }
+    } else if g.id.to_u64() < g.players.len() {
+        let ready = g.players[g.id.to_u64()].ready
+        if g.button(31, foot, say(g.lang, .ImReady), if ready { .Plain } else { .Main }) { g.send(.Ready { ready: !ready }) }
+    }
+}
+
+priv fn Game.step_row(mut g: Game, id: u32, r: engine.Rect, name: str, value: str, less: bool, more: bool, mine: bool) -> i32 {
+    if id > 20 { rule(mut g.f.quads, r.moved(0.0, -r.h)) }
+    g.ui.stepper(mut g.f.quads, mut g.input, id, r, name, value, less, more, mine)
+}
+
+priv fn digits(n: u8) -> str {
+    let s = ""
+    s.push_u64(n.to_u64())
+    s
+}
+
+/// The code to shout across the room, the link to send, and who is here.
+priv fn Game.room_code(mut g: Game, page: engine.Rect, up: bool) {
+    let half = if up { page } else { engine.Rect.new(page.x, page.y, page.w * 0.5 - 8.0, page.h) }
+    let top = half.cut_top(44.0)
+    let share = top.cut_right(if up { 46.0 } else { 46.0 })
+    g.hot.push(Hot { at: share.inset(-6.0), act: .Share })
+    let _ = g.ui.icon(mut g.f.quads, mut g.input, 40, share, 1, true)
+    let st = engine.TextStyle { size: 38.0, align: .Center, track: 0.08, outline: 3.0, outline_color: engine.hex(INK, 0.8) }
+    engine.text_in(mut g.f.quads, g.ui.big, g.room, engine.Rect.new(top.x + 46.0, top.y, top.w - 46.0, top.h), st)
+    let _ = half.cut_top(10.0)
+    // Only people: how many bots there are is one of the choices.
+    let n: u64 = 0
+    for p in g.players { if !p.bot { n += 1 } }
+    if n == 0 { return }
+    let cols: u64 = if n > 4 { 2 } else { 1 }
+    let rows = (n + cols - 1) / cols
+    let high: f32 = 38.0
+    let list = half.cut_top(rows.to_f32() * high + 12.0)
+    if cols == 1 { list = list.place(0.5, 0.0, std.f32.min(list.w, 380.0), list.h) }
+    panel(mut g.f.quads, list)
+    let inner = list.inset(6.0)
+    let at: u64 = 0
+    for i in 0..g.players.len() {
+        if g.players[i].bot { continue }
+        let r = inner.column(at / rows, cols, 10.0).row(at % rows, high, 0.0)
+        at += 1
+        r.x += 8.0
+        r.w -= 16.0
+        let dot = r.cut_left(22.0).place(0.0, 0.5, 12.0, 12.0)
+        engine.box(mut g.f.quads, dot, paint(g.players[i].look), 6.0)
+        let state = if !g.players[i].online { say(g.lang, .Away) } else if g.players[i].ready { say(g.lang, .Ready) } else { "" }
+        if !state.is_empty() { g.ui.label(mut g.f.quads, r.cut_right(74.0), state, 15.0, QUIET, .Right) }
+        g.ui.label(mut g.f.quads, r, g.players[i].name, 17.0, TEXT, .Left)
+    }
+}
+
+/// While a course is being built.
+pub fn Game.loading(mut g: Game) {
+    engine.box(mut g.f.quads, g.page.all(), engine.hex(DARK, 1.0), 0.0)
+    g.ui.label(mut g.f.quads, g.page.all().inset(24.0), say(g.lang, .Loading), 20.0, TEXT, .Center)
+}
+
+/// Why something did not work, or that the line is down.
+pub fn Game.notice(mut g: Game) {
+    let word: Option<Word> = g.note
+    if !g.alone && g.link is .Lost | .Opening && g.link_down > 0.7 { word = .Some(if g.players.is_empty() { .Connecting } else { .Reconnecting }) }
+    g.link_down = if g.link is .Lost | .Opening { g.link_down + g.dt } else { 0.0 }
+    let .Some(w) = word else { return }
+    let s = say(g.lang, w)
+    let page = g.page.safe(14.0)
+    let wide = std.f32.min(g.ui.font.width(s, style(16.0, TEXT, .Center)) + 36.0, page.w)
+    let r = page.place(0.5, 0.0, wide, 44.0).moved(0.0, if g.page.upright() { 74.0 } else { 0.0 })
+    panel(mut g.f.quads, r)
+    g.ui.label(mut g.f.quads, r.inset(8.0), s, 16.0, TEXT, .Center)
+}

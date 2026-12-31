@@ -1,0 +1,87 @@
+namespace engine
+
+priv fn seen_from_origin(m: Material, rows: [Instance], meshes: [MeshState], texel: f32) -> Seen {
+    let e = Eye.of(Camera { at: math.Vec3.ZERO, look: math.Vec3.NEG_Z }, 1.5)
+    let s = Seen { rows: [], batches: [], far: [], picked: [] }
+    gather(mut s, meshes, m, 1, 0, rows, [], e.planes, e.at, texel)
+    settle_far(mut s)
+    s
+}
+
+priv fn some_meshes() -> Vec<MeshState> {
+    let none = MeshState { array: 0, verts: 0, index: 0, count: 0, centre: math.Vec3.ZERO, radius: 0.0 }
+    let fine = MeshState { array: 1, verts: 1, index: 1, count: 300, centre: math.Vec3.new(0.0, 1.0, 0.0), radius: 1.0, next: 2, from: 50.0 }
+    let rough = MeshState { array: 2, verts: 2, index: 2, count: 30, centre: math.Vec3.new(0.0, 1.0, 0.0), radius: 1.0 }
+    [none, fine, rough]
+}
+
+test "copies out of sight are dropped and far ones use the rougher mesh" {
+    let rows: Vec<Instance> = []
+    for z in [-10.0f32, -100.0, 10.0, -20.0, -300.0] { rows.push(Instance.at(math.Vec3.new(0.0, 0.0, z), 0.0, 1.0)) }
+    // beside the view, but so large that it reaches in
+    rows.push(Instance.at(math.Vec3.new(30.0, 0.0, -10.0), 1.0, 25.0))
+    let s = seen_from_origin(Material {}, rows, some_meshes(), 0.0)
+    assert s.batches.len() == 2
+    assert s.batches[0].mesh == 1 && s.batches[0].count == 3
+    assert s.batches[1].mesh == 2 && s.batches[1].count == 2
+    assert s.batches[1].first == 3 && s.rows.len() == 5
+    assert s.rows[3].row2.w == -100.0
+}
+
+test "see-through copies are drawn from far to near, and throw no shadow" {
+    let rows: Vec<Instance> = []
+    for z in [-10.0f32, -40.0, -5.0, -25.0] { rows.push(Instance.at(math.Vec3.new(0.0, 0.0, z), 0.0, 1.0)) }
+    let glass = Material { flags: FLAG_BLEND }
+    let s = seen_from_origin(glass, rows, some_meshes(), 0.0)
+    assert s.rows.len() == 4 && s.batches.len() == 1
+    for i in 1..4 { assert s.rows[i].row2.w > s.rows[i - 1].row2.w }
+    assert seen_from_origin(glass, rows, some_meshes(), 0.1).rows.len() == 0
+}
+
+test "a warm frame gathers without asking for memory" {
+    let rows: Vec<Instance> = []
+    for i in 0..200 { rows.push(Instance.at(math.Vec3.new(i.to_f32() - 100.0, 0.0, -60.0), 0.0, 1.0)) }
+    let meshes = some_meshes()
+    let e = Eye.of(Camera { at: math.Vec3.ZERO, look: math.Vec3.NEG_Z }, 1.5)
+    let s = Seen { rows: [], batches: [], far: [], picked: [] }
+    let before: u64 = 0
+    for turn in 0..3 {
+        if turn == 1 { before = std.perf.heap_allocs() }
+        s.rows.clear()
+        s.batches.clear()
+        s.far.clear()
+        gather(mut s, meshes, Material {}, 1, 0, rows, [], e.planes, e.at, 0.0)
+        gather(mut s, meshes, Material { flags: FLAG_BLEND }, 1, 0, rows, [], e.planes, e.at, 0.0)
+        settle_far(mut s)
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+/// Plays `seconds` of pictures that take `ms` each and adds up the answers.
+priv fn play(mut p: Pace, mut now: f64, ms: f64, seconds: f64) -> i32 {
+    // start with an empty half second, so that phases do not mix
+    p.sum = 0.0
+    p.count = 0
+    let stats = Stats {}
+    let sum: i32 = 0
+    let end = now + seconds * 1000.0
+    while now < end {
+        now += ms
+        sum += p.tick(now, mut stats)
+    }
+    sum
+}
+
+test "slow pictures lose pixels at once, and get them back only after a calm while" {
+    let p = Pace {}
+    let now: f64 = 1000.0
+    assert play(mut p, mut now, 16.7, 3.0) == 0
+    assert play(mut p, mut now, 28.0, 1.2) == -2
+    assert play(mut p, mut now, 16.7, 4.0) == 0
+    assert play(mut p, mut now, 16.7, 2.0) == 1
+    // more pixels were too many: the next try comes later than the first
+    assert play(mut p, mut now, 24.0, 1.0) < 0
+    assert play(mut p, mut now, 16.7, 8.0) == 0
+    // a loading screen or a hidden page is not slowness
+    assert play(mut p, mut now, 900.0, 5.0) == 0
+}

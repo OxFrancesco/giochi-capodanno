@@ -1,0 +1,142 @@
+/// Every line people read, in Italian and English.
+namespace client
+
+@derive(Copy, Eq)
+pub enum Lang { It, En }
+
+@derive(Copy, Eq)
+pub enum Word {
+    YourName, EnterRoom, OpenRoom, JoinRoom, PlayAlone, Enter
+    Course, Laps, Bots, Level, Start, ImReady, Ready, Away
+    Lap, WrongWay, LastLap, Go, Again, Leave, NoTime, StillRacing
+    Loading, Connecting, Reconnecting, Elsewhere, NoRoom, FullRoom, OldPage, RaceOn, NoServer
+    HowTouch, HowKeys, HowPad
+    GoOn, Music, Sounds, Tilt, On, Off
+}
+
+pub fn say(l: Lang, w: Word) -> str { if l is .It { italian(w) } else { english(w) } }
+
+priv fn italian(w: Word) -> str {
+    match w {
+        .EnterRoom => "Entra in"
+        .Lap => "Giro"
+        .Connecting => "Mi collego"
+        .Elsewhere => "La gara è aperta in un'altra pagina"
+        .YourName => "Il tuo nome"
+        .OpenRoom => "Crea una stanza"
+        .JoinRoom => "Entra con il codice"
+        .PlayAlone => "Gioca da solo"
+        .Enter => "Entra"
+        .Course => "Pista"
+        .Laps => "Giri"
+        .Bots => "Bot"
+        .Level => "Livello dei bot"
+        .Start => "Inizia la gara"
+        .ImReady => "Ci sono"
+        .Ready => "Ok"
+        .Away => "Fuori rete"
+        .WrongWay => "Contromano"
+        .LastLap => "Ultimo giro"
+        .Go => "Via!"
+        .Again => "Rigioca"
+        .Leave => "Esci"
+        .NoTime => "Non al traguardo"
+        .StillRacing => "In gara"
+        .Loading => "Carico la pista"
+        .Reconnecting => "Mi ricollego"
+        .NoRoom => "Questa stanza non esiste"
+        .FullRoom => "La stanza è piena"
+        .OldPage => "C'è una versione nuova, ricarica la pagina"
+        .RaceOn => "La gara è già partita"
+        .NoServer => "Il server non risponde"
+        .GoOn => "Continua"
+        .Music => "Musica"
+        .Sounds => "Suoni"
+        .Tilt => "Inclina per sterzare"
+        .On => "Sì"
+        .Off => "No"
+        .HowTouch => "Sterza a sinistra, derapa a destra"
+        .HowKeys => "Frecce per guidare, spazio per derapare, E per l'oggetto"
+        .HowPad => "Levetta e A per guidare, RB per derapare, X per l'oggetto"
+    }
+}
+
+priv fn english(w: Word) -> str {
+    match w {
+        .EnterRoom => "Join"
+        .Lap => "Lap"
+        .Connecting => "Connecting"
+        .Elsewhere => "The race is open on another page"
+        .YourName => "Your name"
+        .OpenRoom => "Open a room"
+        .JoinRoom => "Join with a code"
+        .PlayAlone => "Play alone"
+        .Enter => "Join"
+        .Course => "Course"
+        .Laps => "Laps"
+        .Bots => "Bots"
+        .Level => "Bot level"
+        .Start => "Start the race"
+        .ImReady => "I'm ready"
+        .Ready => "Ready"
+        .Away => "Offline"
+        .WrongWay => "Wrong way"
+        .LastLap => "Last lap"
+        .Go => "Go!"
+        .Again => "Race again"
+        .Leave => "Leave"
+        .NoTime => "Did not finish"
+        .StillRacing => "Racing"
+        .Loading => "Loading the course"
+        .Reconnecting => "Reconnecting"
+        .NoRoom => "This room doesn't exist"
+        .FullRoom => "The room is full"
+        .OldPage => "There is a new version, reload the page"
+        .RaceOn => "The race has already started"
+        .NoServer => "The server doesn't answer"
+        .GoOn => "Continue"
+        .Music => "Music"
+        .Sounds => "Sounds"
+        .Tilt => "Tilt to steer"
+        .On => "On"
+        .Off => "Off"
+        .HowTouch => "Steer on the left, drift on the right"
+        .HowKeys => "Arrows to drive, space to drift, E for the item"
+        .HowPad => "Stick and A to drive, RB to drift, X for the item"
+    }
+}
+
+/// The names of the drivers and the karts are the same in both languages.
+pub const DRIVERS: [str; 8] = ["Fetta", "Cubetto", "Oliva", "Ananas", "Uva", "Ciliegia", "Goccia", "Nocciolina"]
+pub const KARTS: [str; 8] = ["Spritz", "Bottiglia", "Shaker", "Secchiello", "Botte", "Martini", "Tiki", "Sifone"]
+
+pub fn level_name(l: Lang, level: u8) -> str {
+    if l is .It { match level { 0 => "Facile", 1 => "Medio", _ => "Difficile" } } else { match level { 0 => "Easy", 1 => "Medium", _ => "Hard" } }
+}
+
+/// 1 becomes "1°" or "1st".
+pub fn place_name(l: Lang, place: u8, mut out: str) {
+    out.push_u64(place.to_u64())
+    out.push(place_end(l, place))
+}
+
+pub fn place_end(l: Lang, place: u8) -> str {
+    if l is .It { return "°" }
+    let ten = place % 10
+    if place / 10 == 1 { return "th" }
+    match ten { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" }
+}
+
+/// 83456 ms becomes "1:23.456".
+pub fn time_name(ms: u32, mut out: str) {
+    let secs = ms / 1000
+    out.push_u64((secs / 60).to_u64())
+    out.push(":")
+    if secs % 60 < 10 { out.push("0") }
+    out.push_u64((secs % 60).to_u64())
+    out.push(".")
+    let rest = ms % 1000
+    if rest < 100 { out.push("0") }
+    if rest < 10 { out.push("0") }
+    out.push_u64(rest.to_u64())
+}

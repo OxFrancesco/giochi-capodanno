@@ -1,0 +1,14 @@
+/// Shows what the engine draws without the game: `race/web/demo.html`. Not part of the game.
+Package {
+    name: "demo"
+    src: "src"
+    deps: [
+        Dep { name: "engine", caps: [], allow_ffi: true }
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "noise", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["demo_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

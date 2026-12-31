@@ -1,0 +1,265 @@
+/// Roads as meshes: the surface with its kerbs, what holds it up, and barriers.
+namespace engine
+
+/// Spots per piece, so that what is out of sight is not drawn.
+priv const PIECE: u64 = 24
+
+priv struct RoadPiece { top: MeshData, sides: MeshData }
+
+/// How much kerb a spot gets: 0 on straights, 1 in bends.
+priv fn bend_at(spots: [RoadSpot], i: u64, closed: bool) -> f32 {
+    let n = spots.len()
+    let reach: u64 = 5
+    let a = if i >= reach { i - reach } else if closed { i + n - reach } else { 0 }
+    let b = if i + reach < n { i + reach } else if closed { i + reach - n } else { n - 1 }
+    if a >= n || b >= n { return 0.0 }
+    let gone = std.f32.max(spots[a].at.distance(spots[i].at) + spots[i].at.distance(spots[b].at), 1.0)
+    let turn = spots[a].ahead.cross(spots[b].ahead).length()
+    std.f32.smoothstep(0.006, 0.014, turn / gone)
+}
+
+/// The road cut into pieces. `closed` joins the end to the start.
+priv fn road_pieces(spots: [RoadSpot], closed: bool) -> Vec<RoadPiece> {
+    let out: Vec<RoadPiece> = []
+    let n = spots.len()
+    if n < 2 { return out }
+    let kerb: Vec<f32> = Vec.with_capacity<f32>(n)
+    for i in 0..n { kerb.push(if spots[i].look == .Asphalt { bend_at(spots, i, closed) } else { 0.0 }) }
+    let last = if closed { n } else { n - 1 }
+    let along: f32 = 0.0
+    let i: u64 = 0
+    while i < last {
+        // one piece has one kind of surface, so that kinds do not run into each other
+        let to = i + 1
+        while to < std.num.min(i + PIECE, last) && spots[to % n].look == spots[i].look { to += 1 }
+        let p = RoadPiece { top: MeshData.new(), sides: MeshData.new() }
+        for k in i..to + 1 {
+            let s = RoadSpot { look: spots[i].look, ..spots[k % n] }
+            let soft = (kerb[k % n] + kerb[(k + 1) % n] + kerb[(k + n - 1) % n]) / 3.0
+            road_row(mut p.top, s, along, soft, closed)
+            side_row(mut p.sides, s, along, soft)
+            if k < to {
+                let next = spots[(k + 1) % n]
+                if s.look != .Gap {
+                    let first = ((k - i) * TOP_ROW).to_u32()
+                    // the kerbs have their own corners: 0 1 | 2 3 4 | 5 6
+                    let lanes: [u32; 4] = [0, 2, 3, 5]
+                    for c in 0..4 {
+                        let a = first + lanes[c]
+                        p.top.tri(a, a + 1, a + TOP_ROW.to_u32() + 1)
+                        p.top.tri(a, a + TOP_ROW.to_u32() + 1, a + TOP_ROW.to_u32())
+                    }
+                    let low = ((k - i) * SIDE_ROW).to_u32()
+                    for c in 0..3 {
+                        let a = low + c.to_u32() * 2
+                        p.sides.tri(a, a + 1, a + SIDE_ROW.to_u32() + 1)
+                        p.sides.tri(a, a + SIDE_ROW.to_u32() + 1, a + SIDE_ROW.to_u32())
+                    }
+                }
+                along += s.at.distance(next.at)
+            }
+        }
+        barriers(mut p.sides, spots, i, to, kerb)
+        pillars(mut p.sides, spots, i, to)
+        out.push(move p)
+        i = to
+    }
+    out
+}
+
+priv const TOP_ROW: u64 = 7
+priv const SIDE_ROW: u64 = 6
+pub const KERB_WIDE: f32 = 1.15
+
+/// From left to right: kerb outside and inside, road left, middle, right, kerb inside and outside.
+priv fn road_row(mut m: MeshData, s: RoadSpot, along: f32, kerb: f32, closed: bool) {
+    let wide = kerb * KERB_WIDE
+    let kind: f32 = match s.look { .Asphalt | .Gap => 0.0, .Dirt => 1.0, .Sand => 2.0, .Snow => 3.0, .Ice => 4.0 }
+    let start: f32 = if closed && along < 8.0 { 0.0 } else { 1.0 }
+    let road = Paint { color: rgba(0.0, s.half / 32.0, kind / 8.0, start), mat: 0 }
+    // without a kerb the last hand's width is road as well
+    let edge = Paint { color: rgba(if kerb > 0.04 { 1.0 } else { 0.0 }, s.half / 32.0, kind / 8.0, start), mat: 0 }
+    let left = s.up.scale(0.94).sub(s.right.scale(0.22)).normalize_or_zero()
+    let right = s.up.scale(0.94).add(s.right.scale(0.22)).normalize_or_zero()
+    let rise = 0.07 * kerb
+    let _ = m.corner(spot_at(s, -s.half - wide, 0.01), left, math.Vec2.new(-s.half - wide, along), edge)
+    let _ = m.corner(spot_at(s, -s.half + 0.04, rise + 0.012), left, math.Vec2.new(-s.half, along), edge)
+    let _ = m.corner(spot_at(s, -s.half, 0.0), s.up, math.Vec2.new(-s.half, along), road)
+    let _ = m.corner(spot_at(s, 0.0, 0.0), s.up, math.Vec2.new(0.0, along), road)
+    let _ = m.corner(spot_at(s, s.half, 0.0), s.up, math.Vec2.new(s.half, along), road)
+    let _ = m.corner(spot_at(s, s.half - 0.04, rise + 0.012), right, math.Vec2.new(s.half, along), edge)
+    let _ = m.corner(spot_at(s, s.half + wide, 0.01), right, math.Vec2.new(s.half + wide, along), edge)
+}
+
+priv fn spot_at(s: RoadSpot, x: f32, up: f32) -> math.Vec3 { s.at.add(s.right.scale(x)).add(s.up.scale(up)) }
+
+/// The two sides down, and the underside.
+priv fn side_row(mut m: MeshData, s: RoadSpot, along: f32, kerb: f32) {
+    let wide = s.half + kerb * KERB_WIDE
+    let deep: f32 = if s.bridge { 1.1 } else { 0.9 }
+    let out: f32 = if s.bridge { 0.0 } else { 0.7 }
+    let p = match s.look {
+        .Dirt => paint(0.24, 0.16, 0.09, 0.95, 0.0, 0.0)
+        .Sand => paint(0.62, 0.46, 0.26, 0.95, 0.0, 0.0)
+        .Snow => paint(0.74, 0.79, 0.86, 0.8, 0.0, 0.0)
+        .Ice => paint(0.36, 0.56, 0.68, 0.3, 0.0, 0.0)
+        _ => if s.bridge { paint(0.52, 0.50, 0.47, 0.8, 0.0, 0.0) } else { paint(0.17, 0.155, 0.14, 0.95, 0.0, 0.0) }
+    }
+    let uv = math.Vec2.new(0.0, along)
+    let left = s.right.neg().add(s.up.scale(out)).normalize_or_zero()
+    let right = s.right.add(s.up.scale(out)).normalize_or_zero()
+    let _ = m.corner(spot_at(s, -wide - out, -deep), left, uv, p)
+    let _ = m.corner(spot_at(s, -wide, 0.005), left, uv, p)
+    let _ = m.corner(spot_at(s, wide, 0.005), right, uv, p)
+    let _ = m.corner(spot_at(s, wide + out, -deep), right, uv, p)
+    let _ = m.corner(spot_at(s, wide + out, -deep), s.up.neg(), uv, p)
+    let _ = m.corner(spot_at(s, -wide - out, -deep), s.up.neg(), uv, p)
+}
+
+/// A low wall with a coloured band and a rail on top.
+priv fn barriers(mut m: MeshData, spots: [RoadSpot], from: u64, to: u64, kerb: [f32]) {
+    let n = spots.len()
+    let wall = paint(0.62, 0.61, 0.58, 0.75, 0.0, 0.0)
+    let red = paint(0.80, 0.045, 0.03, 0.45, 0.0, 0.0)
+    let white = paint(0.82, 0.82, 0.80, 0.45, 0.0, 0.0)
+    let rail = paint(0.66, 0.68, 0.72, 0.28, 0.9, 0.0)
+    for k in from..to {
+        let a = spots[k % n]
+        let b = spots[(k + 1) % n]
+        if a.look == .Gap { continue }
+        for side in 0..2 {
+            let on = if side == 0 { a.wall_left && b.wall_left } else { a.wall_right && b.wall_right }
+            if !on { continue }
+            let w: f32 = if side == 0 { -1.0 } else { 1.0 }
+            let xa = w * (a.half + 0.05)
+            let xb = w * (b.half + 0.05)
+            let band = if (k / 2) % 2 == 0 { red } else { white }
+            // inside from the bottom up, over the top, and down the outside
+            wall_strip(mut m, a, b, xa, xb, w, 0.0, 0.0, 0.0, 0.30, wall)
+            wall_strip(mut m, a, b, xa, xb, w, 0.0, 0.30, 0.04, 0.72, band)
+            wall_strip(mut m, a, b, xa, xb, w, 0.04, 0.72, 0.09, 0.78, wall)
+            wall_strip(mut m, a, b, xa, xb, w, 0.09, 0.78, 0.30, 0.78, wall)
+            wall_strip(mut m, a, b, xa, xb, w, 0.30, 0.78, 0.36, -1.0, wall)
+            // the rail, three sides are enough
+            wall_strip(mut m, a, b, xa, xb, w, 0.15, 0.98, 0.15, 1.07, rail)
+            wall_strip(mut m, a, b, xa, xb, w, 0.15, 1.07, 0.24, 1.07, rail)
+            wall_strip(mut m, a, b, xa, xb, w, 0.24, 1.07, 0.24, 0.98, rail)
+            wall_strip(mut m, a, b, xa, xb, w, 0.24, 0.98, 0.15, 0.98, rail)
+            if k % 2 == 0 { m.bar(spot_at(a, xa + w * 0.195, 0.76), spot_at(a, xa + w * 0.195, 1.0), 0.035, 0.035, 5, rail) }
+        }
+    }
+}
+
+/// One face of a barrier between two spots: from (`o0`, `h0`) to (`o1`, `h1`), outwards and up.
+priv fn wall_strip(mut m: MeshData, a: RoadSpot, b: RoadSpot, xa: f32, xb: f32, w: f32, o0: f32, h0: f32, o1: f32, h1: f32, p: Paint) {
+    let a0 = spot_at(a, xa + w * o0, h0)
+    let a1 = spot_at(a, xa + w * o1, h1)
+    let b0 = spot_at(b, xb + w * o0, h0)
+    let b1 = spot_at(b, xb + w * o1, h1)
+    if w > 0.0 { m.quad(a0, b0, b1, a1, p) } else { m.quad(b0, a0, a1, b1, p) }
+}
+
+/// Pairs of columns under a bridge. They go down far enough to end in the ground or the water.
+priv fn pillars(mut m: MeshData, spots: [RoadSpot], from: u64, to: u64) {
+    let n = spots.len()
+    let stone = paint(0.50, 0.48, 0.45, 0.85, 0.0, 0.0)
+    for k in from..to {
+        let s = spots[k % n]
+        if !s.bridge || s.look == .Gap || k % 12 != 6 { continue }
+        for side in 0..2 {
+            let x = (if side == 0 { -0.62 } else { 0.62 }) * s.half
+            let top = spot_at(s, x, -1.0)
+            m.bar(math.Vec3.new(top.x, top.y - 26.0, top.z), top, 0.75, 0.62, 12, stone)
+            m.bar(math.Vec3.new(top.x, top.y - 0.7, top.z), math.Vec3.new(top.x, top.y + 0.2, top.z), 0.7, 1.25, 12, stone)
+        }
+    }
+}
+
+/// The spot `s` metres along, between two samples.
+priv fn spot_along(spots: [RoadSpot], s: f32) -> RoadSpot {
+    let n = spots.len()
+    let left = s
+    for i in 0..n {
+        let next = spots[(i + 1) % n]
+        let d = spots[i].at.distance(next.at)
+        if left <= d || i + 1 == n {
+            let t = std.f32.clamp(left / std.f32.max(d, 0.001), 0.0, 1.0)
+            return RoadSpot {
+                at: spots[i].at.lerp(next.at, t)
+                ahead: spots[i].ahead.lerp(next.ahead, t).normalize_or_zero()
+                right: spots[i].right.lerp(next.right, t).normalize_or_zero()
+                up: spots[i].up.lerp(next.up, t).normalize_or_zero()
+                half: std.f32.lerp(spots[i].half, next.half, t)
+                ..spots[i]
+            }
+        }
+        left -= d
+    }
+    spots[0]
+}
+
+/// A strip that lies on the road, a hand above it. uv: -1 to 1 across, metres along.
+priv fn strip_mesh(spots: [RoadSpot], s: f32, x: f32, half_wide: f32, long: f32) -> MeshData {
+    let m = MeshData.new()
+    let steps = std.f32.ceil(long / 1.5).to_u32()
+    let p = Paint { color: 0xffff_ffff, mat: 0 }
+    for i in 0..steps + 1 {
+        let y = long * i.to_f32() / steps.to_f32()
+        let at = spot_along(spots, s + y)
+        let _ = m.corner(spot_at(at, x - half_wide, 0.035), at.up, math.Vec2.new(-1.0, y), p)
+        let _ = m.corner(spot_at(at, x + half_wide, 0.035), at.up, math.Vec2.new(1.0, y), p)
+        if i > 0 {
+            let a = i * 2 - 2
+            m.tri(a, a + 1, a + 3)
+            m.tri(a, a + 3, a + 2)
+        }
+    }
+    m
+}
+
+/// A wedge that rises along the road: a dark deck, a striped edge on both sides, and arrows that point up it.
+priv fn ramp_mesh(spots: [RoadSpot], s: f32, x: f32, half_wide: f32, long: f32, tall: f32) -> MeshData {
+    let m = MeshData.new()
+    let steps = std.num.max(std.f32.ceil(long / 1.0).to_u32(), 2)
+    let deck = paint(0.055, 0.065, 0.095, 0.55, 0.0, 0.0)
+    let yellow = paint(1.0, 0.58, 0.02, 0.45, 0.0, 0.0)
+    let white = paint(0.86, 0.86, 0.84, 0.45, 0.0, 0.0)
+    let side = paint(0.60, 0.61, 0.64, 0.5, 0.0, 0.0)
+    let arrow = glowing(1.0, 0.42, 0.03, 0.12)
+    let edge = std.f32.min(0.38, half_wide * 0.2)
+    for i in 0..steps {
+        let t0 = i.to_f32() / steps.to_f32()
+        let t1 = (i + 1).to_f32() / steps.to_f32()
+        let a = spot_along(spots, s + long * t0)
+        let b = spot_along(spots, s + long * t1)
+        let ha = tall * t0 + 0.03
+        let hb = tall * t1 + 0.03
+        let band = if i % 2 == 0 { yellow } else { white }
+        let from: [f32; 4] = [-half_wide, -half_wide + edge, half_wide - edge, half_wide]
+        for k in 0..3 { m.quad(spot_at(a, x + from[k], ha), spot_at(a, x + from[k + 1], ha), spot_at(b, x + from[k + 1], hb), spot_at(b, x + from[k], hb), if k == 1 { deck } else { band }) }
+        m.quad(spot_at(a, x + half_wide, -0.2), spot_at(b, x + half_wide, -0.2), spot_at(b, x + half_wide, hb), spot_at(a, x + half_wide, ha), side)
+        m.quad(spot_at(b, x - half_wide, -0.2), spot_at(a, x - half_wide, -0.2), spot_at(a, x - half_wide, ha), spot_at(b, x - half_wide, hb), side)
+    }
+    // two arms per arrow
+    let count = std.num.max((long / 2.6).to_u32(), 1)
+    let reach = std.f32.min(half_wide * 0.5, 1.7)
+    for i in 0..count {
+        let tip = long * (i.to_f32() + 0.78) / count.to_f32()
+        for w in [-1.0f32, 1.0] {
+            let p0 = on_ramp(spots, s, tip, long, tall, x + 0.0 * w)
+            let p1 = on_ramp(spots, s, tip - 0.62, long, tall, x + 0.0 * w)
+            let p2 = on_ramp(spots, s, tip - 0.62 - reach * 0.55, long, tall, x + reach * w)
+            let p3 = on_ramp(spots, s, tip - reach * 0.55, long, tall, x + reach * w)
+            if w > 0.0 { m.quad(p1, p2, p3, p0, arrow) } else { m.quad(p2, p1, p0, p3, arrow) }
+        }
+    }
+    let e = spot_along(spots, s + long)
+    m.quad(spot_at(e, x + half_wide, -0.2), spot_at(e, x - half_wide, -0.2), spot_at(e, x - half_wide, tall + 0.03), spot_at(e, x + half_wide, tall + 0.03), side)
+    m
+}
+
+/// A point just above a ramp, `at` metres up it and `x` metres right of the middle of the road.
+priv fn on_ramp(spots: [RoadSpot], s: f32, at: f32, long: f32, tall: f32, x: f32) -> math.Vec3 {
+    let d = std.f32.clamp(at, 0.0, long)
+    spot_at(spot_along(spots, s + d), x, tall * d / long + 0.045)
+}

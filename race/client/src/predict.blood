@@ -1,0 +1,105 @@
+/// Your own kart, driven here the moment you steer and corrected when the server's word arrives.
+namespace client
+
+const PENDING: u64 = 180
+/// A correction longer than this is a respawn or a long stall, so the kart is put there instead of slid there.
+const JUMP: f32 = 9.0
+
+@derive(Copy)
+pub struct Said { pub seq: u32, pub want: rules.Controls }
+
+pub struct Predictor {
+    pub kart: rules.Kart
+    /// One tick earlier, for drawing between ticks.
+    pub was: rules.Kart
+    pub seq: u32 = 0
+    /// Inputs the server has not used yet, oldest first.
+    pub pending: Vec<Said>
+    /// What the drawing still has to give back after a correction. It fades to nothing.
+    pub slip: math.Vec3 = math.Vec3.ZERO
+    pub slip_yaw: f32 = 0.0
+    /// Size of the last correction and the largest since the race began, in metres.
+    pub fixed: f32 = 0.0
+    pub worst: f32 = 0.0
+    pub scrap: Vec<rules.Happening>
+}
+
+pub fn Predictor.new(kart: rules.Kart) -> Predictor {
+    Predictor { kart, was: kart, pending: Vec.with_capacity<Said>(PENDING), scrap: Vec.with_capacity<rules.Happening>(16) }
+}
+
+pub fn Predictor.put(mut p: Predictor, kart: rules.Kart) {
+    p.kart = kart
+    p.was = kart
+    p.slip = math.Vec3.ZERO
+    p.slip_yaw = 0.0
+    p.pending.clear()
+}
+
+/// One tick with what the driver asks for now.
+pub fn Predictor.tick(mut p: Predictor, c: rules.Course, want: rules.Controls, moving: bool, mut out: Vec<rules.Happening>) {
+    p.seq += 1
+    if p.pending.len() >= PENDING { drop_first(mut p.pending, 1) }
+    p.pending.push(Said { seq: p.seq, want })
+    p.was = p.kart
+    if moving { rules.drive(c, mut p.kart, want, mut out) }
+}
+
+/// The server's word for the tick that used input `ack`. Everything after it is driven again on top.
+pub fn Predictor.correct(mut p: Predictor, c: rules.Course, truth: rules.Kart, ack: u32, moving: bool) {
+    let before = p.kart
+    let used: u64 = 0
+    while used < p.pending.len() && p.pending[used].seq <= ack { used += 1 }
+    drop_first(mut p.pending, used)
+    let k = truth
+    if moving {
+        for said in p.pending {
+            p.scrap.clear()
+            rules.drive(c, mut k, said.want, mut p.scrap)
+        }
+    }
+    p.kart = k
+    let off = before.at.sub(k.at)
+    p.fixed = off.length()
+    if p.fixed > p.worst { p.worst = p.fixed }
+    let turned = wrap(before.yaw - k.yaw)
+    if p.fixed > JUMP || truth.respawn > 0.0 && p.fixed > 3.0 {
+        p.slip = math.Vec3.ZERO
+        p.slip_yaw = 0.0
+        p.was = k
+        return
+    }
+    // `was` moves by the same amount, so the drawing between ticks does not see the correction at all.
+    p.was.at = p.was.at.sub(off)
+    p.was.yaw -= turned
+    p.slip = p.slip.add(off)
+    p.slip_yaw = wrap(p.slip_yaw + turned)
+}
+
+/// The kart to draw `part` of the way from the last tick to the next.
+pub fn Predictor.look(mut p: Predictor, part: f32, dt: f32) -> rules.Kart {
+    // A big error goes away quickly and the last centimetres slowly, so neither is seen.
+    let rate = 5.5 + std.f32.min(p.slip.length(), 4.0) * 0.5
+    p.slip = p.slip.scale(std.f32.exp(-rate * dt))
+    p.slip_yaw *= std.f32.exp(-10.0 * dt)
+    let k = between(p.was, p.kart, part)
+    k.at = k.at.add(p.slip)
+    k.yaw += p.slip_yaw
+    k
+}
+
+/// `b`, with everything that moves taken `t` of the way from `a`.
+pub fn between(a: rules.Kart, b: rules.Kart, t: f32) -> rules.Kart {
+    let k = b
+    k.vel = a.vel.lerp(b.vel, t)
+    k.up = a.up.lerp(b.up, t).try_normalize() ?? b.up
+    k.yaw = turn(a.yaw, b.yaw, t)
+    k.yaw_rate = std.f32.lerp(a.yaw_rate, b.yaw_rate, t)
+    // Somebody who was put back on the road did not travel there.
+    k.at = if a.at.distance_sq(b.at) > 400.0 { b.at } else { a.at.lerp(b.at, t) }
+    k
+}
+
+pub fn drop_first<T: Copy>(mut v: Vec<T>, n: u64) {
+    for _ in 0..n { let _ = try v.remove(0) }
+}

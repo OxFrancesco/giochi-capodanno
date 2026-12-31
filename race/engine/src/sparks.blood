@@ -1,0 +1,107 @@
+/// A fixed pool of particles with a few ways to make them. No allocation after `Sparks.new`.
+namespace engine
+
+@derive(Copy, Eq)
+pub enum Burst { Dust, Sparks, Flame, Splash, Confetti, Smoke, Star, Ring, Snow }
+
+@derive(Copy)
+priv struct Mote {
+    at: math.Vec3
+    vel: math.Vec3
+    age: f32
+    life: f32
+    size: f32
+    grow: f32
+    spin: f32
+    turn: f32
+    fall: f32
+    slow: f32
+    color: math.Vec4
+    shape: f32
+    add: f32
+    stretch: f32
+}
+
+pub struct Sparks { all: Vec<Mote>, room: u64, seed: u32 }
+
+pub fn Sparks.new(room: u64) -> Sparks { Sparks { all: Vec.with_capacity<Mote>(room), room, seed: 1 } }
+
+pub fn Sparks.clear(mut s: Sparks) { s.all.clear() }
+
+/// 0 to 1.
+@overflow(wrap)
+priv fn Sparks.luck(mut s: Sparks) -> f32 {
+    s.seed = s.seed * 1664525 + 1013904223
+    (s.seed >> 8).to_f32() * 5.9604645e-8
+}
+
+/// -1 to 1 in each direction.
+priv fn Sparks.any_way(mut s: Sparks) -> math.Vec3 { math.Vec3.new(s.luck() * 2.0 - 1.0, s.luck() * 2.0 - 1.0, s.luck() * 2.0 - 1.0) }
+
+/// `count` of a kind from `at`, moving along `vel`. `color` multiplies the kind's own colour; its w is how solid it is.
+pub fn Sparks.burst(mut s: Sparks, kind: Burst, at: math.Vec3, vel: math.Vec3, count: u32, color: math.Vec4) {
+    for _ in 0..count {
+        let w = s.any_way()
+        let r = s.luck()
+        let q = s.luck()
+        let turn = s.luck() * 6.2831855
+        let bright: [math.Vec3; 6] = [
+            math.Vec3.new(1.0, 0.09, 0.05), math.Vec3.new(1.0, 0.62, 0.03), math.Vec3.new(0.05, 0.62, 0.22)
+            math.Vec3.new(0.05, 0.32, 1.0), math.Vec3.new(0.95, 0.12, 0.55), math.Vec3.new(0.95, 0.95, 0.92)
+        ]
+        let base = Mote { at, vel, age: 0.0, life: 1.0, size: 0.1, grow: 0.0, spin: turn, turn: 0.0, fall: 0.0, slow: 0.0, color, shape: 0.0, add: 0.0, stretch: 0.0 }
+        let one = match kind {
+            .Dust => Mote { at: at.add(w.scale(0.16)), vel: vel.add(math.Vec3.new(w.x * 1.1, 0.5 + r * 1.1, w.z * 1.1)), life: 0.55 + q * 0.6, size: 0.20 + r * 0.16, grow: 1.5, turn: w.x * 1.6, fall: -0.15, slow: 2.2, color: math.Vec4 { w: color.w * 0.62, ..color }, ..base }
+            .Smoke => Mote { at: at.add(w.scale(0.10)), vel: vel.add(math.Vec3.new(w.x * 0.7, 0.7 + r * 0.8, w.z * 0.7)), life: 0.6 + q * 0.7, size: 0.16 + r * 0.14, grow: 1.7, turn: w.x * 1.8, fall: -0.4, slow: 1.8, color: math.Vec4 { w: color.w * 0.5, ..color }, ..base }
+            .Sparks => Mote { at: at.add(w.scale(0.05)), vel: vel.add(math.Vec3.new(w.x * 3.4, 1.2 + r * 3.6, w.z * 3.4)), life: 0.22 + q * 0.34, size: 0.030 + r * 0.022, fall: 14.0, slow: 0.6, color: math.Vec4.new(color.x * 3.2, color.y * 2.4, color.z * 1.6, 1.0), shape: 1.0, add: 1.0, stretch: 0.035, ..base }
+            .Flame => Mote { at: at.add(w.scale(0.04)), vel: vel.add(w.scale(0.7)), life: 0.08 + q * 0.10, size: 0.13 + r * 0.08, grow: -0.6, slow: 1.0, stretch: 0.022, color: math.Vec4.new(color.x * 5.0, color.y * 2.2, color.z * 0.7, 1.0), shape: 2.0, add: 1.0, ..base }
+            .Splash => Mote { at: at.add(math.Vec3.new(w.x * 0.7, 0.05, w.z * 0.7)), vel: math.Vec3.new(vel.x + w.x * 3.2, vel.y * (0.35 + r * 0.75), vel.z + w.z * 3.2), life: 0.6 + q * 0.5, size: 0.05 + r * 0.09, fall: 12.0, slow: 0.4, color: math.Vec4.new(color.x * 0.75, color.y * 0.92, color.z, color.w * 0.75), shape: 3.0, add: 0.25, stretch: 0.02, ..base }
+            .Confetti => {
+                let c = bright[(r * 5.99).to_u64()]
+                Mote { at: at.add(w.scale(0.3)), vel: vel.add(math.Vec3.new(w.x * 3.8, w.y * 2.0 + 2.6, w.z * 3.8)), life: 1.3 + q * 1.2, size: 0.055 + q * 0.03, turn: 5.0 + w.x * 7.0, fall: 4.4, slow: 1.7, color: math.Vec4.new(c.x * color.x, c.y * color.y, c.z * color.z, 1.0), shape: 4.0, ..base }
+            }
+            .Star => Mote { at: at.add(w.scale(0.2)), vel: vel.add(w.scale(3.2)), life: 0.35 + q * 0.4, size: 0.10 + r * 0.10, grow: -0.4, turn: w.x * 6.0, fall: 3.0, slow: 1.4, color: math.Vec4.new(color.x * 2.6, color.y * 2.0, color.z * 0.9, 1.0), shape: 6.0, add: 0.8, ..base }
+            .Ring => Mote { life: 0.42, size: 0.5, grow: 6.0, color: math.Vec4.new(color.x * 1.7, color.y * 1.7, color.z * 1.7, 0.8), shape: 5.0, add: 1.0, ..base }
+            .Snow => Mote { at: at.add(w.scale(9.0)), vel: vel.add(math.Vec3.new(w.x * 0.8, -1.3 - r, w.z * 0.8)), life: 2.4 + q * 2.0, size: 0.022 + r * 0.03, color: math.Vec4 { w: color.w * 0.9, ..color }, shape: 3.0, ..base }
+        }
+        if s.all.len() < s.room {
+            s.all.push(one)
+        } else if s.room > 0 {
+            // full: take the place of any other
+            let k = (s.luck() * s.room.to_f32()).to_u64() % s.room
+            s.all[k] = one
+        }
+    }
+}
+
+pub fn Sparks.step(mut s: Sparks, dt: f32) {
+    let i: u64 = 0
+    while i < s.all.len() {
+        let m = s.all[i]
+        m.age += dt
+        if m.age >= m.life {
+            let last = s.all.len() - 1
+            s.all[i] = s.all[last]
+            s.all.truncate(last)
+            continue
+        }
+        m.vel.y -= m.fall * dt
+        m.vel = m.vel.scale(1.0 / (1.0 + m.slow * dt))
+        m.at = m.at.add(m.vel.scale(dt))
+        m.size = std.f32.max(m.size + m.grow * dt * (if m.shape == 5.0 { 1.0 } else { 0.5 }), 0.0)
+        m.spin += m.turn * dt
+        s.all[i] = m
+        i += 1
+    }
+}
+
+pub fn Sparks.fill(s: Sparks, mut f: Frame) {
+    for m in s.all {
+        let t = m.age / m.life
+        let fade = std.f32.min(t * 12.0, 1.0) * (1.0 - t * t)
+        f.particles.push(Particle {
+            at: m.at, size: m.size, color: math.Vec4 { w: m.color.w * fade, ..m.color }
+            stretch: m.vel.scale(m.stretch), spin: m.spin, shape: m.shape, add: m.add
+        })
+    }
+}

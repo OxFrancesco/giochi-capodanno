@@ -1,0 +1,86 @@
+/// The controls of one phone on their way into the race: one a tick, in order, with a little waiting room so that
+/// messages which arrive in bunches still give an even race.
+namespace server
+
+@derive(Copy)
+struct Press { seq: u32, want: rules.Controls }
+
+pub struct Inputs {
+    waiting: Vec<Press>
+    /// The newest one that came in, and the last one the race has used.
+    newest: u32
+    pub used: u32
+    held: rules.Controls
+    /// Ticks in a row without anything new.
+    pub dry: u64
+    filling: bool
+    /// The shortest the line has been in this second. If it never gets short, it only costs time.
+    low: u64
+    ticks: u64
+}
+
+/// How many wait before the first is used, and how many may wait at all.
+const CUSHION: u64 = 2
+const MOST: u64 = 12
+
+pub fn Inputs.new() -> Inputs {
+    Inputs { waiting: Vec.with_capacity(32), newest: 0, used: 0, held: rules.Controls {}, dry: 0, filling: true, low: MOST, ticks: 0 }
+}
+
+fn Inputs.push(mut q: Inputs, seq: u32, want: rules.Controls) {
+    // -128 has no positive twin, so it stops at -127 like everything else.
+    let c = want
+    if c.steer < -127 { c.steer = -127 }
+    if c.gas < -127 { c.gas = -127 }
+    q.waiting.push(Press { seq, want: c })
+    q.newest = seq
+}
+
+/// One message: `last` ends with the controls of tick `seq`.
+pub fn Inputs.take_in(mut q: Inputs, seq: u32, last: [rules.Controls]) {
+    // A page that was loaded again counts from the start.
+    if seq.to_u64() + 240 < q.newest.to_u64() {
+        q.waiting.clear()
+        q.newest = 0
+        q.used = 0
+    }
+    let n = last.len()
+    for k in 0..n {
+        let back = n - 1 - k
+        if seq.to_u64() < back { continue }
+        let one = (seq.to_u64() - back).to_u32()
+        if one > q.newest { q.push(one, last[k]) }
+    }
+    while q.waiting.len() > MOST { q.skip() }
+}
+
+/// Lets the oldest one go. A button it pressed stays pressed in the next.
+fn Inputs.skip(mut q: Inputs) {
+    if q.waiting.len() < 2 { return }
+    let gone = q.waiting.remove(0) ?? return
+    q.waiting[0].want.item = q.waiting[0].want.item || gone.want.item
+    q.waiting[0].want.back = q.waiting[0].want.back || (gone.want.item && gone.want.back)
+}
+
+/// The controls for this tick.
+pub fn Inputs.next(mut q: Inputs) -> rules.Controls {
+    q.ticks += 1
+    if q.waiting.len() < q.low { q.low = q.waiting.len() }
+    if q.ticks >= 60 {
+        if q.low > CUSHION { q.skip() }
+        q.low = MOST
+        q.ticks = 0
+    }
+    if q.waiting.is_empty() { q.filling = true }
+    if q.filling && q.waiting.len() < CUSHION && q.dry < 30 {
+        q.dry += 1
+        return q.held
+    }
+    if q.waiting.is_empty() { q.dry += 1; return q.held }
+    q.filling = false
+    q.dry = 0
+    let one = q.waiting.remove(0) ?? return q.held
+    q.used = one.seq
+    q.held = one.want
+    one.want
+}

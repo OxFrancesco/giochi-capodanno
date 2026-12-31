@@ -1,0 +1,387 @@
+/// What is on the screen while racing, and the results after it.
+namespace client
+
+/// As long as the rules keep a new item back.
+const ROLL: f32 = 0.75
+
+@derive(Copy)
+pub struct Hud {
+    pub place: u8 = 0
+    pub place_pop: f32 = 0.0
+    pub lap_pop: f32 = 0.0
+    /// Seconds driven against the road.
+    pub wrong: f32 = 0.0
+    /// One word in the middle for a moment.
+    pub shout: Option<Word> = .None
+    pub shout_left: f32 = 0.0
+    /// Seconds since the last box, for the roll of the item.
+    pub roll: f32 = 9.0
+    pub rolled: u8 = 0
+    /// The server has said how it ended.
+    pub all_in: bool = false
+    /// Metres to something that comes from behind, 0 for nothing, and seconds to the next warning.
+    pub behind: f32 = 0.0
+    pub beep: f32 = 0.0
+}
+
+/// White that stays readable over any ground.
+priv fn over(size: f32, align: engine.Align) -> engine.TextStyle {
+    engine.TextStyle { size, align, even: true, outline: std.f32.clamp(size * 0.07, 1.5, 4.0), outline_color: engine.hex(INK, 0.85) }
+}
+
+pub fn Game.race_screen(mut g: Game) needs { engine.Host } {
+    let page = g.page.safe(14.0)
+    let up = g.page.upright()
+    if g.phase is .Tour {
+        g.tour_screen(page)
+        return
+    }
+    if g.phase is .Done && g.over > 2.6 {
+        g.results(page)
+        return
+    }
+    g.hud.place_pop = ease(g.hud.place_pop, 0.0, 6.0, g.dt)
+    g.hud.lap_pop = ease(g.hud.lap_pop, 0.0, 4.0, g.dt)
+    if g.phase is .Done {
+        g.scratch.clear()
+        place_name(g.lang, std.num.max(g.racers[g.me].place, 1), mut g.scratch)
+        let grow = 1.0 + 0.25 * (1.0 - ease_out(g.over * 2.0))
+        engine.text(mut g.f.quads, g.ui.big, g.scratch, g.page.w * 0.5, g.page.h * (if up { 0.22 } else { 0.2 }), over(96.0 * grow, .Center))
+        return
+    }
+    g.names()
+    let q0 = g.f.quads.len()
+    // Where you are: the biggest thing on the screen.
+    let big: f32 = if up { 58.0 } else { 54.0 }
+    g.scratch.clear()
+    g.scratch.push_u64(std.num.max(g.hud.place, 1).to_u64())
+    let number = over(big * (1.0 + g.hud.place_pop * 0.35), .Left)
+    let wide = g.ui.big.width(g.scratch, number)
+    engine.text(mut g.f.quads, g.ui.big, g.scratch, page.x, page.y + big * 0.42, number)
+    engine.text(mut g.f.quads, g.ui.big, place_end(g.lang, std.num.max(g.hud.place, 1)), page.x + wide + 4.0, page.y + big * (if g.lang is .It { 0.36 } else { 0.24 }), over(big * (if g.lang is .It { 0.6 } else { 0.4 }), .Left))
+
+    let k = g.karts[g.me]
+    let lap = std.num.clamp(k.lap.to_i32() + 1, 1, g.settings.laps.to_i32())
+    g.scratch.clear()
+    g.scratch.push(say(g.lang, .Lap))
+    g.scratch.push(" ")
+    g.scratch.push_i64(lap.to_i64())
+    g.scratch.push("/")
+    g.scratch.push_u64(g.settings.laps.to_u64())
+    engine.text(mut g.f.quads, g.ui.font, g.scratch, page.x + 1.0, page.y + big + 9.0, over(17.0 * (1.0 + g.hud.lap_pop * 0.3), .Left))
+    g.scratch.clear()
+    time_name(g.race_ms(), mut g.scratch)
+    engine.text(mut g.f.quads, g.ui.font, g.scratch, page.x + 1.0, page.y + big + 33.0, over(17.0, .Left))
+
+    g.map(engine.Rect.new(page.right() - (if up { 104.0 } else { 112.0 }), page.y, if up { 104.0 } else { 112.0 }, if up { 104.0 } else { 112.0 }))
+    if !g.paused { g.slot(page, k) }
+    // The interface comes in with the chase camera, not in one frame.
+    if g.phase is .Lights { engine.shift(mut g.f.quads, q0, clamp01(g.eye.time * 2.5), 0.0, 0.0, 1.0, 0.0, 0.0) }
+
+    if g.phase is .Lights { g.lamps(page) }
+    if g.phase is .Drive {
+        let r = engine.Rect.new(page.right() - 42.0, page.y + (if up { 112.0 } else { 120.0 }), 42.0, 40.0)
+        if g.paused { g.pause(page); return }
+        if g.ui.icon(mut g.f.quads, mut g.input, 80, r, 4, true) || g.ui.leave {
+            g.paused = true
+            g.input.racing(false)
+        }
+    }
+    if g.hud.behind > 0.0 && g.phase is .Drive {
+        let beat = 0.5 + 0.5 * std.f32.cos(g.hud.beep * 30.0)
+        let r = engine.Rect.new(g.page.w * 0.5 - 27.0, page.bottom() - 58.0, 54.0, 54.0).scaled(1.0 + 0.1 * beat)
+        engine.box_line(mut g.f.quads, r, engine.hex(DARK, 0.7), r.w * 0.5, 3.0, engine.hex(0xf0607e, 1.0))
+        item_picture(mut g.f.quads, .Seeker, r.mid_x(), r.mid_y(), 32.0, 1.0)
+    }
+    let y = g.page.h * (if up { 0.27 } else { 0.24 })
+    if g.hud.wrong > 0.9 {
+        g.shout(say(g.lang, .WrongWay), y, 1.0)
+    } else if g.hud.shout_left > 0.0 {
+        g.hud.shout_left -= g.dt
+        if g.hud.shout is .Some(w) { g.shout(say(g.lang, w), y, clamp01(g.hud.shout_left * 4.0)) }
+    }
+}
+
+/// Who the other people are, over their karts. Bots go without.
+priv fn Game.names(mut g: Game) {
+    if g.alone { return }
+    let see = engine.Eye.of(g.eye.still(), g.page.w / std.f32.max(g.page.h, 1.0)).view_proj
+    for i in 0..g.racers.len() {
+        if i == g.me || i >= g.players.len() || g.players[i].bot { continue }
+        let far = g.karts[i].at.distance(g.eye.at)
+        if far > 70.0 || far < 3.0 { continue }
+        let at = g.karts[i].at.add(math.Vec3.new(0.0, 2.1, 0.0))
+        let p = see.mul_vec4(at.extend(1.0))
+        if p.w < 0.5 { continue }
+        let st = over(std.f32.clamp(230.0 / far, 12.0, 18.0), .Center)
+        st.even = false
+        st.color.w = clamp01((70.0 - far) / 20.0)
+        st.outline_color.w = 0.85 * st.color.w
+        engine.text(mut g.f.quads, g.ui.font, g.players[i].name, (p.x / p.w * 0.5 + 0.5) * g.page.w, (0.5 - p.y / p.w * 0.5) * g.page.h, st)
+    }
+}
+
+priv fn Game.shout(mut g: Game, s: str, y: f32, alpha: f32) {
+    let st = over(if g.page.upright() { 40.0 } else { 44.0 }, .Center)
+    st.color.w = alpha
+    st.outline_color.w = 0.85 * alpha
+    st.fit = g.page.w - 40.0
+    engine.text(mut g.f.quads, g.ui.big, s, g.page.w * 0.5, y, st)
+}
+
+/// How long you have been racing, frozen once you are home.
+priv fn Game.race_ms(g: Game) -> u32 {
+    if g.phase is .Done { return g.racers[g.me].ms }
+    if g.to_go > 0.0 { return 0 }
+    if g.alone { return if g.world.len() > 0 { (g.world[0].tick.to_u64() * 1000 / 60).to_u32() } else { 0 } }
+    (-g.to_go * 1000.0).to_u32()
+}
+
+priv fn Game.map(mut g: Game, r: engine.Rect) {
+    let s = g.stage[0].size
+    let big = r.w - 12.0
+    // At the right edge, so a narrow course does not float.
+    let cx = r.right() - 6.0 - s.x * big * 0.5
+    let cy = r.y + 6.0 + s.y * big * 0.5
+    let n = g.stage[0].outline.len()
+    for pass in 0..2u64 {
+        let wide: f32 = if pass == 0 { 6.5 } else { 3.2 }
+        let c = if pass == 0 { engine.hex(INK, 1.0) } else { engine.hex(TEXT, 1.0) }
+        for i in 0..n {
+            let a = g.stage[0].outline[i]
+            let b = g.stage[0].outline[(i + 1) % n]
+            engine.line(mut g.f.quads, cx + a.x * big, cy + a.y * big, cx + b.x * big, cy + b.y * big, wide, c)
+        }
+    }
+    for pass in 0..2u64 {
+        for i in 0..g.karts.len() {
+            let own = i == g.me
+            if own != (pass == 1) { continue }
+            let p = g.stage[0].on_map(g.karts[i].at)
+            let side: f32 = if own { 13.0 } else { 9.0 }
+            let at = engine.Rect.new(cx + p.x * big - side * 0.5, cy + p.y * big - side * 0.5, side, side)
+            engine.box_line(mut g.f.quads, at, paint(g.racers[i].look), side * 0.5, if own { 2.5 } else { 1.5 }, engine.hex(if own { 0xffffff } else { INK }, 1.0))
+        }
+    }
+}
+
+/// The item you hold. On a phone it is the button that throws it, so it sits under the thumb.
+priv fn Game.slot(mut g: Game, page: engine.Rect, k: rules.Kart) {
+    g.hud.roll += g.dt
+    let touch = g.touching()
+    let pads = g.input.pads()
+    let r = if touch && pads.item.w > 10.0 { pads.item } else { page.place(0.5, 0.0, 66.0, 66.0) }
+    let rolling = g.hud.roll < ROLL
+    let has = !(k.item is .None)
+    if touch && !g.paused {
+        // The thumb's circle, only while it is down.
+        let push = if pads.drifting { 1.0 } else { 0.0 }
+        let at = pads.drift.inset(6.0)
+        engine.box_line(mut g.f.quads, at, engine.hex(INK, 0.16 + 0.14 * push), at.w * 0.5, 2.0, engine.hex(TEXT, 0.35 + 0.4 * push))
+        skid_marks(mut g.f.quads, at.mid_x(), at.mid_y(), at.w / 100.0, if pads.drifting { TEXT } else { 0xb9bbc2 })
+        // How far the drift is charged, in the colour of its sparks.
+        if k.drift_side != 0 {
+            let level = rules.charge_level(k.drift_charge)
+            let part = clamp01(charge_sound(k.drift_charge) - level.to_f32())
+            let c = charge_paint(std.num.min(level + 1, 3))
+            engine.progress_ring(mut g.f.quads, at.mid_x(), at.mid_y(), at.w * 0.5, 6.0, if level > 2 { 1.0 } else { part }, engine.hex(c, 1.0), engine.hex(charge_paint(level), if level > 0 { 1.0 } else { 0.0 }))
+        }
+        if pads.held {
+            let d = g.input.drive()
+            let ring = pads.reach
+            g.f.quads.push(engine.Quad {
+                rect: math.Vec4.new(pads.x - ring, pads.y - ring, ring * 2.0, ring * 2.0), radius: ring
+                color: engine.hex(INK, 0.16), color_low: engine.hex(INK, 0.16), border: 2.0, border_color: engine.hex(TEXT, 0.45)
+            })
+            engine.box(mut g.f.quads, engine.Rect.new(pads.x + d.steer * ring * 0.7 - 24.0, pads.y - 24.0, 48.0, 48.0), engine.hex(TEXT, 0.8), 24.0)
+        }
+    }
+    if !has && !rolling {
+        if touch { engine.box_line(mut g.f.quads, r, engine.hex(INK, 0.18), r.w * 0.5, 2.0, engine.hex(TEXT, 0.3)) }
+        return
+    }
+    let pop = if rolling { 1.0 } else { 1.0 + 0.22 * std.f32.exp(-(g.hud.roll - ROLL) * 7.0) }
+    let at = r.scaled(pop)
+    let round = if touch { at.w * 0.5 } else { CORNER + 4.0 }
+    engine.box_line(mut g.f.quads, at, engine.hex(DARK, 0.62), round, 2.5, engine.hex(TEXT, 0.9))
+    let shown = k.item
+    if rolling {
+        let step = (g.hud.roll * 11.0).to_u8()
+        if step != g.hud.rolled { g.hud.rolled = step; g.ui.sound.cue(.Roll) }
+        shown = match step % 7 { 0 => .Fizz, 1 => .Cork, 2 => .Bubble, 3 => .Seeker, 4 => .Storm, 5 => .Spill, _ => .TripleFizz }
+    } else if g.hud.rolled != 99 {
+        g.hud.rolled = 99
+        g.ui.sound.cue(.Got)
+        g.ui.buzz = 20
+    }
+    // The three bottles go one at a time.
+    if shown is .TripleFizz && !rolling && k.more < 2 {
+        let side = at.w * 0.62
+        if k.more == 0 {
+            item_picture(mut g.f.quads, .Fizz, at.mid_x(), at.mid_y(), side, 1.0)
+        } else {
+            item_picture(mut g.f.quads, .Fizz, at.mid_x() - side * 0.24, at.mid_y(), side * 0.8, 1.0)
+            item_picture(mut g.f.quads, .Fizz, at.mid_x() + side * 0.24, at.mid_y(), side * 0.8, 1.0)
+        }
+        return
+    }
+    item_picture(mut g.f.quads, shown, at.mid_x(), at.mid_y(), at.w * 0.62, 1.0)
+}
+
+/// The colours of `charge_color` on the flat of the screen.
+priv fn charge_paint(level: u8) -> u32 { match level { 0 => 0xeeeff1, 1 => 0x4fe0b8, 2 => 0xf5a53a, _ => 0xf04fae } }
+
+/// Two bent tyre tracks.
+priv fn skid_marks(mut q: Vec<engine.Quad>, x: f32, y: f32, s: f32, rgb: u32) {
+    let c = engine.hex(rgb, 1.0)
+    for n in 0..2u64 {
+        let dx = (if n == 0 { -9.0 } else { 9.0 }) * s
+        engine.line(mut q, x + dx - 10.0 * s, y + 20.0 * s, x + dx - 6.0 * s, y + 5.0 * s, 6.0 * s, c)
+        engine.line(mut q, x + dx - 6.0 * s, y + 5.0 * s, x + dx + 2.0 * s, y - 8.0 * s, 6.0 * s, c)
+        engine.line(mut q, x + dx + 2.0 * s, y - 8.0 * s, x + dx + 13.0 * s, y - 18.0 * s, 6.0 * s, c)
+    }
+}
+
+/// Three lamps that come on one by one.
+priv fn Game.lamps(mut g: Game, page: engine.Rect) {
+    let side: f32 = 46.0
+    let gap: f32 = 14.0
+    let whole = side * 3.0 + gap * 4.0
+    let x = g.page.w * 0.5 - whole * 0.5
+    let y = g.page.h * (if g.page.upright() { 0.2 } else { 0.1 })
+    engine.box(mut g.f.quads, engine.Rect.new(x, y, whole, side + gap * 2.0), engine.hex(DARK, 0.72 * clamp01(g.eye.time * 3.0)), CORNER + 6.0)
+    for i in 0..3u64 {
+        let on = i < g.lit.to_u64()
+        let r = engine.Rect.new(x + gap + i.to_f32() * (side + gap), y + gap, side, side)
+        if on { engine.shadow(mut g.f.quads, r, side * 0.5, 0.0, 22.0, engine.hex(CORAL, 0.8)) }
+        engine.box(mut g.f.quads, r, if on { engine.hex(CORAL, 1.0) } else { engine.hex(GREY, 0.9) }, side * 0.5)
+    }
+}
+
+/// The name of the course while the camera flies over it, and how to drive for whoever has not raced yet.
+priv fn Game.tour_screen(mut g: Game, page: engine.Rect) {
+    let name = course_name(g.lang, g.settings.course)
+    let come = ease_out(g.eye.time * 2.2)
+    let st = over(if g.page.upright() { 46.0 } else { 52.0 }, .Center)
+    st.color.w = come
+    st.outline_color.w = come * 0.85
+    st.fit = page.w
+    engine.text(mut g.f.quads, g.ui.big, name, g.page.w * 0.5, page.y + 60.0 + (1.0 - come) * 14.0, st)
+    let how = match g.input.device() { .Keys => say(g.lang, .HowKeys), .Pad => say(g.lang, .HowPad), _ => say(g.lang, if g.mouse { .HowKeys } else { .HowTouch }) }
+    let foot = over(17.0, .Center)
+    foot.outline = 2.5
+    foot.even = false
+    foot.fit = page.w
+    engine.text(mut g.f.quads, g.ui.font, how, g.page.w * 0.5, page.bottom() - 26.0, foot)
+    if g.alone {
+        for t in g.input.taps() { if t is .At { .. } | .Pick { g.to_go = std.f32.min(g.to_go, LIGHTS + 0.3) } }
+    }
+}
+
+/// The way out, and the few things worth changing while racing.
+priv fn Game.pause(mut g: Game, page: engine.Rect) needs { engine.Host } {
+    let touch = g.touching()
+    let rows: f32 = if touch { 3.0 } else { 2.0 }
+    let whole = page.place(0.5, 0.5, std.f32.min(page.w, 380.0), rows * 50.0 + 16.0 + 62.0)
+    g.f.wash = math.Vec4.new(0.0, 0.0, 0.0, 0.45)
+    let list = whole.cut_top(rows * 50.0 + 16.0)
+    panel(mut g.f.quads, list)
+    let inner = list.inset(8.0)
+    if g.switch(81, inner.row(0, 50.0, 0.0), .Music, g.music) {
+        g.music = !g.music
+        save("music", if g.music { "1" } else { "0" })
+        g.volume()
+    }
+    if g.switch(82, inner.row(1, 50.0, 0.0), .Sounds, g.sounds) {
+        g.sounds = !g.sounds
+        save("sounds", if g.sounds { "1" } else { "0" })
+        g.volume()
+    }
+    if touch {
+        let r = inner.row(2, 50.0, 0.0)
+        g.hot.push(Hot { at: r, act: .Tilt })
+        if g.switch(83, r, .Tilt, g.tilt) {
+            g.tilt = !g.tilt
+            g.input.tilt(g.tilt)
+        }
+    }
+    let foot = whole.cut_bottom(52.0)
+    let on = foot.cut_right((foot.w - 10.0) * 0.62)
+    foot.w -= 10.0
+    let leaves = g.ui.button(mut g.f.quads, mut g.input, 91, foot, say(g.lang, .Leave), .Plain)
+    if g.ui.button(mut g.f.quads, mut g.input, 90, on, say(g.lang, .GoOn), .Main) || g.ui.leave {
+        g.paused = false
+        g.input.racing(true)
+        if g.tilt { g.input.calibrate() }
+    }
+    if leaves {
+        let room = !g.alone
+        g.leave_race()
+        if room { g.leave_room() }
+        g.go(.Home)
+    }
+}
+
+priv fn Game.switch(mut g: Game, id: u32, r: engine.Rect, what: Word, on: bool) -> bool {
+    let p = g.ui.press(mut g.f.quads, mut g.input, id, r)
+    g.ui.label(mut g.f.quads, r.inset(12.0), say(g.lang, what), 17.0, TEXT, .Left)
+    g.ui.label(mut g.f.quads, r.inset(12.0), say(g.lang, if on { .On } else { .Off }), 17.0, if on { TEXT } else { QUIET }, .Right)
+    if id > 81 { rule(mut g.f.quads, r.moved(0.0, -r.h)) }
+    p.hit
+}
+
+pub fn Game.results(mut g: Game, page: engine.Rect) needs { engine.Host } {
+    let n = g.racers.len()
+    let two = !g.page.upright() && n > 6
+    let rows = if two { (n + 1) / 2 } else { n }
+    let row: f32 = std.f32.min(44.0, (page.h - 84.0) / std.num.max(rows, 1).to_f32())
+    let wide = std.f32.min(page.w, if two { 760.0 } else { 440.0 })
+    let high = row * rows.to_f32() + 20.0
+    let come = ease_out((g.over - 2.6) * 2.4)
+    let q0 = g.f.quads.len()
+    let whole = page.place(0.5, 0.5, wide, high + 64.0)
+    let list = whole.cut_top(high)
+    panel(mut g.f.quads, list)
+    let inner = list.inset(10.0)
+    for i in 0..n {
+        // Whoever is home by place, the others by how far they are.
+        let at: u64 = 0
+        for j in 0..n { if j != i && (g.racers[j].way > g.racers[i].way || g.racers[j].way == g.racers[i].way && j < i) { at += 1 } }
+        let col = if two { inner.column(at / rows, 2, 24.0) } else { inner }
+        let r = col.row(at % rows, row, 0.0)
+        if i == g.me { engine.box(mut g.f.quads, r.inset(1.0), engine.hex(TEXT, 0.13), CORNER) }
+        let cells = r.inset(0.0)
+        let num = cells.cut_left(42.0)
+        g.scratch.clear()
+        g.scratch.push_u64(at + 1)
+        g.ui.label(mut g.f.quads, num, g.scratch, 18.0, TEXT, .Center)
+        let dot = cells.cut_left(22.0).place(0.0, 0.5, 12.0, 12.0)
+        engine.box(mut g.f.quads, dot, paint(g.racers[i].look), 6.0)
+        let time = cells.cut_right(124.0)
+        time.w -= 12.0
+        g.scratch.clear()
+        if g.racers[i].ms > 0 {
+            time_name(g.racers[i].ms, mut g.scratch)
+        } else {
+            g.scratch.push(say(g.lang, if g.hud.all_in { .NoTime } else { .StillRacing }))
+        }
+        engine.text_in(mut g.f.quads, g.ui.font, g.scratch, time, engine.TextStyle { size: 16.0, align: .Right, even: true, color: engine.hex(if g.racers[i].ms > 0 { TEXT } else { QUIET }, 1.0) })
+        if i < g.players.len() { g.ui.label(mut g.f.quads, cells, g.players[i].name, 17.0, TEXT, .Left) }
+    }
+    let foot = whole.cut_bottom(52.0)
+    let again = foot.cut_right((foot.w - 10.0) * 0.62)
+    foot.w -= 10.0
+    let leaves = g.ui.button(mut g.f.quads, mut g.input, 91, foot, say(g.lang, .Leave), .Plain) || g.ui.leave
+    // In a room everybody waits for the results first: the server only then opens the lobby again.
+    let can = g.alone || g.hud.all_in
+    let goes = if can { g.ui.button(mut g.f.quads, mut g.input, 90, again, say(g.lang, .Again), .Main) } else { false }
+    engine.shift(mut g.f.quads, q0, come, 0.0, (1.0 - come) * 26.0, 1.0, 0.0, 0.0)
+    if leaves {
+        let room = !g.alone
+        g.leave_race()
+        if room { g.leave_room() }
+        g.go(.Home)
+    } else if goes {
+        if g.alone { g.leave_race(); g.go(.Setup) } else { g.send(.Again) }
+    }
+}

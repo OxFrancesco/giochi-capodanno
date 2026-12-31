@@ -1,0 +1,256 @@
+/// Shaders for everything made of `Vertex`. `LOOK_*` picks how it is drawn, `DEPTH` makes the version for shadow maps.
+namespace engine
+
+priv const GLSL_MESH_VS: str = """
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec2 aUv;
+layout(location=3) in vec4 aColor;
+layout(location=4) in vec4 aMat;
+layout(location=5) in vec4 aRow0;
+layout(location=6) in vec4 aRow1;
+layout(location=7) in vec4 aRow2;
+layout(location=8) in vec4 aTint;
+layout(location=9) in vec4 aExtra;
+out vec3 vPos;
+out vec3 vNormal;
+out vec2 vUv;
+out vec4 vColor;
+out vec4 vMat;
+out vec3 vTint;
+out vec4 vExtra;
+out vec3 vLocal;
+#ifdef DEPTH
+uniform mat4 uLightProj;
+#endif
+void main() {
+  vec4 q = vec4(aPos, 1.);
+  vec3 p = vec3(dot(aRow0, q), dot(aRow1, q), dot(aRow2, q));
+  vec3 n = vec3(dot(aRow0.xyz, aNormal), dot(aRow1.xyz, aNormal), dot(aRow2.xyz, aNormal));
+#ifdef LOOK_LEAVES
+  // wind bends what is high above the foot of the plant
+  float t = uEye.w, up = max(aPos.y, 0.), way = dot(vec2(aRow0.w, aRow2.w), vec2(.13, .17));
+  vec2 wind = vec2(sin(t * 1.3 + way) + .5 * sin(t * 2.9 + way * 2.3 + aPos.x), cos(t * 1.1 + way * 1.4) + .4 * sin(t * 3.7 + aPos.z * 1.7));
+  p.xz += wind * up * up * .0016;
+  p += n * sin(t * 4.1 + dot(aPos, vec3(3.1, 2.3, 4.7))) * .018 * min(up, 1.);
+#endif
+  vPos = p; vNormal = n; vUv = aUv; vColor = aColor; vTint = aTint.rgb; vLocal = aPos;
+  vMat = aMat; vExtra = vec4(aExtra.xyz, dot(aMat, vec4(1.)) > 0. ? 1. : 0.);
+#ifdef DEPTH
+  gl_Position = uLightProj * vec4(p, 1.);
+#else
+  gl_Position = uViewProj * vec4(p, 1.);
+#endif
+}
+"""
+
+priv const GLSL_MESH_IN: str = """
+in vec3 vPos;
+in vec3 vNormal;
+in vec2 vUv;
+in vec4 vColor;
+in vec4 vMat;
+in vec3 vTint;
+in vec4 vExtra;
+in vec3 vLocal;
+uniform sampler2D uNoise;
+uniform sampler2D uBase;
+uniform vec4 uColor;
+"""
+
+priv const GLSL_MESH_DEPTH_FS: str = """
+uniform vec4 uKind; // x: holes in the texture
+void main() {
+  if (vExtra.y > .001 && ign(gl_FragCoord.xy) < vExtra.y) discard;
+  if (uKind.x > .5 && texture(uBase, vUv).a < .5) discard;
+}
+"""
+
+priv const GLSL_MESH_FS: str = """
+uniform sampler2D uNormal;
+uniform sampler2D uOrm;
+uniform vec4 uPbr;   // roughness, metal, emission
+uniform vec4 uKind;  // x: holes, y: has a normal map, z: seen from both sides
+out vec4 oColor;
+
+vec3 bumped(vec3 n) {
+  if (uKind.y < .5) return n;
+  vec3 dx = dFdx(vPos), dy = dFdy(vPos);
+  vec2 ux = dFdx(vUv), uy = dFdy(vUv);
+  vec3 a = cross(dy, n), b = cross(n, dx);
+  vec3 t = a * ux.x + b * uy.x, s = a * ux.y + b * uy.y;
+  float k = inversesqrt(max(max(dot(t, t), dot(s, s)), 1e-12));
+  vec3 m = texture(uNormal, vUv).xyz * 2. - 1.;
+  return normalize(t * k * m.x + s * k * m.y + n * m.z);
+}
+
+void main() {
+  if (vExtra.y > .001 && ign(gl_FragCoord.xy) < vExtra.y) discard;
+  vec4 tex = texture(uBase, vUv);
+  if (uKind.x > .5 && tex.a < .5) discard;
+#ifdef LOOK_LEAVES
+  float reach = 5.;
+#else
+  float reach = 2.8;
+#endif
+  // what stands right in front of the camera turns to dots
+  float near = distance(vPos, uEye.xyz);
+  if (near < reach && ign(gl_FragCoord.xy) > (near / reach - .3) / .7) discard;
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing && uKind.z > .5) n = -n;
+  n = bumped(n);
+#ifdef LOOK_LEAVES
+  // leaves: a noise on three sides makes tufts, ragged at the outline
+  vec3 side = abs(n); side /= side.x + side.y + side.z;
+  vec3 q = vLocal * .21;
+  vec4 tuft = texture(uNoise, q.zy) * side.x + texture(uNoise, q.xz) * side.y + texture(uNoise, q.xy) * side.z;
+  float grazing = 1. - abs(dot(normalize(uEye.xyz - vPos), n));
+  if (tuft.a < smoothstep(.42, 1., grazing) * .95 - .12) discard;
+  n = normalize(n + (tuft.rgb - .5) * vec3(1.5, .9, 1.5));
+  float tone = .62 + .72 * tuft.a;
+#endif
+  vec3 orm = texture(uOrm, vUv).rgb;
+  bool own = vExtra.w > .5;
+  Stuff s;
+  s.base = vColor.rgb * uColor.rgb * tex.rgb * mix(vec3(1.), vTint, own ? vMat.a : 1.);
+  s.rough = clamp((own ? vMat.r : uPbr.x) * orm.g, .045, 1.);
+  s.metal = (own ? vMat.g : uPbr.y) * orm.b;
+  s.ao = orm.r * vColor.a;
+  float alpha = tex.a * uColor.a;
+  s.glow = s.base * (uPbr.z + (own ? vMat.b * 10. : 0.) + vExtra.x);
+  float sun = sunlight(vPos, n), leaf = 0.;
+  vec4 facts = texture(uFacts, landUv(vPos.xz));
+  sun *= mix(.10, 1., facts.b);
+#ifdef LOOK_LEAVES
+  leaf = 1.;
+  s.base *= tone;
+#endif
+#if defined(LOOK_GLASS)
+  vec3 v = normalize(uEye.xyz - vPos);
+  float rim = pow(1. - abs(dot(n, v)), 3.);
+  vec3 c = lit(s, vPos, n, sun, 0.);
+  alpha = clamp(alpha + rim * .6, 0., 1.);
+  oColor = vec4(foggy(c, vPos) * alpha, alpha);
+#elif defined(LOOK_SHIELD)
+  vec3 v = normalize(uEye.xyz - vPos);
+  float rim = pow(1. - abs(dot(n, v)), 2.2), t = uEye.w;
+  float swirl = .5 + .5 * sin(vLocal.y * 5. + sin(vLocal.x * 3. + t * 2.) * 2. - t * 5.);
+  vec3 film = .55 + .45 * cos(vec3(0., 2.1, 4.2) + rim * 5. + vLocal.y * 1.5 + t);
+  vec3 c = s.base * film * (rim * 2.4 + swirl * .16) + textureLod(uEnv, reflect(-v, n), 0.).rgb * rim * .5;
+  float a = clamp(rim * .55 + .06, 0., 1.) * (1. - vExtra.y);
+  oColor = vec4(c * (1. - vExtra.y), a);
+#elif defined(LOOK_ITEMBOX)
+  vec3 v = normalize(uEye.xyz - vPos);
+  float rim = pow(1. - abs(dot(n, v)), 2.), t = uEye.w;
+  vec3 rainbow = .55 + .45 * cos(vec3(0., 2.1, 4.2) + (vPos.x + vPos.z) * .6 + vLocal.y * 1.6 + t * 2.2);
+  vec2 q = abs(vUv - .5);
+  float edge = smoothstep(.40, .47, max(q.x, q.y));
+  vec3 sky = textureLod(uEnv, reflect(-v, n), .5).rgb;
+  // the mark in the middle of each face
+  // upright whichever way the texture coordinates run
+  float rise = dFdx(vUv.y) * dFdx(vLocal.y) + dFdy(vUv.y) * dFdy(vLocal.y);
+  vec2 m = (vUv - .5) * vec2(1., rise > 1e-9 ? 1. : -1.);
+  float ring = abs(length(m - vec2(0., .11)) - .105) - .035;
+  float gap = (m.x < 0. && m.y < .11) ? 1. : 0.;
+  float hook = mix(ring, 1., gap);
+  float stem = max(abs(m.x) - .035, abs(m.y + .035) - .05);
+  float dot_ = length(m + vec2(0., .165)) - .045;
+  float mark = 1. - smoothstep(-.006, .006, min(min(hook, stem), dot_));
+  vec3 c = rainbow * (.30 + edge * 1.5 + rim * .9) + sky * (.25 + rim * .8) + vec3(1.8) * mark;
+  float a = clamp(.34 + edge * .6 + rim * .3 + mark, 0., 1.) * (1. - vExtra.y);
+  oColor = vec4(foggy(c, vPos) * a, a);
+#elif defined(LOOK_BOOST)
+  // arrows that run forwards. uv.x -1 to 1 across, uv.y metres along
+  float t = uEye.w, y = vUv.y * .42 - t * 2.6 + abs(vUv.x) * .55;
+  float w = fwidth(y), f = fract(y), band = smoothstep(0., w + .06, f) * (1. - smoothstep(.45, .5 + w, f));
+  float side = smoothstep(.98, .86, abs(vUv.x)), line = smoothstep(.80, .86, abs(vUv.x)) * smoothstep(1., .96, abs(vUv.x));
+  vec3 hot = mix(vec3(1., .22, .02), vec3(1., .72, .08), clamp(f * 2., 0., 1.));
+  vec3 c = vec3(.05, .02, .03) + hot * band * side * 2.1 + vec3(1., .50, .08) * line * 1.7;
+  oColor = vec4(foggy(c, vPos), 1.);
+#elif defined(LOOK_CONTACT)
+  // the dark under a kart
+  vec2 q = vUv * 2. - 1.;
+  float a = uColor.a * pow(clamp(1. - dot(q, q), 0., 1.), 1.3) * (1. - vExtra.y);
+  oColor = vec4(0., 0., 0., a);
+#else
+  vec3 c = lit(s, vPos, n, sun, leaf);
+  c = mix(c, vec3(3.), vExtra.z);
+#ifdef BLEND
+  oColor = vec4(foggy(c, vPos) * alpha, alpha);
+#else
+  oColor = vec4(foggy(c, vPos), 1.);
+#endif
+#endif
+}
+"""
+
+/// The road's own surface. uv: metres right of the middle, metres along. Colour: part, half width / 32, kind / 8, start line.
+priv const GLSL_ROAD_FS: str = """
+uniform vec4 uKind;
+out vec4 oColor;
+
+float band(float x, float a, float b, float w) { return smoothstep(a - w, a + w, x) * (1. - smoothstep(b - w, b + w, x)); }
+
+void main() {
+  float half_ = vColor.g * 32., x = vUv.x, y = vUv.y, d = distance(vPos, uEye.xyz);
+  int kind = int(vColor.b * 8. + .5);
+  vec2 w2 = fwidth(vUv);
+  float wx = max(w2.x, .004) * .75, wy = max(w2.y, .004) * .75;
+  vec4 big = texture(uNoise, vPos.xz * .013), mid = texture(uNoise, vPos.xz * .11), fine = texture(uNoise, vPos.xz * .9);
+  float close = 1. - smoothstep(14., 60., d);
+  vec3 n = normalize(vNormal);
+  Stuff s; s.metal = 0.; s.ao = 1.; s.glow = vec3(0.);
+  float grain = mix(.5, fine.b, close);
+  if (vColor.r > .5) {
+    // kerb: blocks of two colours, 2 metres each
+    float k = fract(y * .25), c = band(k, 0., .5, wy * .25);
+    c = mix(c, .5, smoothstep(.2, .6, wy));
+    s.base = mix(vec3(.78, .035, .03), vec3(.80, .79, .76), c) * (.86 + .22 * mid.r) * (.92 + .16 * grain);
+    s.rough = .42;
+    n = normalize(n + vec3(fine.r - .5, 0., fine.g - .5) * .12 * close);
+  } else if (kind == 0) {
+    vec3 tar = mix(vec3(.128, .134, .150), vec3(.205, .203, .208), big.r * .7 + mid.r * .3);
+    // darker and smoother where the wheels go
+    float lane = exp(-pow((abs(x) - half_ * .34) / 1.15, 2.)) * (.45 + .55 * big.g);
+    tar *= 1. - .26 * lane;
+    tar *= .80 + .40 * grain;
+    // repairs and joints
+    float patch_ = smoothstep(.70, .73, texture(uNoise, vec2(x * .021, y * .007)).a);
+    tar = mix(tar, tar * .80, patch_ * .6);
+    s.rough = mix(.88, .66, lane) - .10 * patch_;
+    float worn = .72 + .28 * smoothstep(.25, .6, mid.g + .25 * grain);
+    float edge = band(abs(x), half_ - .62, half_ - .34, wx);
+    float dash = band(abs(x), -.09, .09, wx) * band(fract(y / 9.), .0, .40, wy / 9.);
+    vec3 paint = vec3(.82, .82, .78);
+    float on = max(edge, dash) * worn;
+    s.base = mix(tar, paint, on);
+    s.rough = mix(s.rough, .5, on);
+    if (vColor.a < .5 && y < 4.2) {
+      // the start: chequers across, then a line
+      vec2 q = floor(vec2(x + 32., y) / .7);
+      float ch = mod(q.x + q.y, 2.);
+      float in_ = band(y, .35, 3.15, wy) * step(abs(x), half_ - .7);
+      s.base = mix(s.base, mix(vec3(.02), vec3(.85), ch), in_);
+      s.rough = mix(s.rough, .38, in_);
+    }
+    vec2 grit = texture(uNoise, vPos.xz * 2.3).bb - texture(uNoise, vPos.xz * 2.3 + vec2(.004, .0)).bb;
+    grit.y = texture(uNoise, vPos.zx * 1.7).b - .5;
+    n = normalize(n + vec3(grit.x, 0., grit.y) * .16 * (1. - smoothstep(5., 22., d)) * (1. - on * .6));
+  } else {
+    vec3 a = vec3(.30, .19, .10), b = vec3(.46, .31, .17); s.rough = .92;
+    if (kind == 2) { a = vec3(.62, .45, .25); b = vec3(.80, .64, .40); }
+    if (kind == 3) { a = vec3(.62, .70, .80); b = vec3(.88, .91, .95); s.rough = .7; }
+    if (kind == 4) { a = vec3(.26, .46, .58); b = vec3(.60, .78, .86); s.rough = .12; }
+    float rut = exp(-pow((abs(x) - 1.6) / .55, 2.)) + .7 * exp(-pow((abs(x) - half_ * .62) / .6, 2.));
+    vec3 c = mix(a, b, clamp(mid.r * .8 + big.g * .5 - .15, 0., 1.)) * (.78 + .44 * grain);
+    if (kind != 4) c *= 1. - .26 * rut * (.6 + .6 * mid.g);
+    else c = mix(c, vec3(.9, .95, 1.), smoothstep(.62, .66, mid.a) * .5);
+    s.base = c;
+    n = normalize(n + vec3(mid.r - .5 + (fine.r - .5) * close, 0., mid.g - .5 + (fine.g - .5) * close) * (kind == 4 ? .05 : .45));
+  }
+  vec4 facts = texture(uFacts, landUv(vPos.xz));
+  float sun = sunlight(vPos, n) * mix(.06, 1., facts.b);
+  vec3 c = lit(s, vPos, n, sun, 0.);
+  oColor = vec4(foggy(c, vPos), 1.);
+}
+"""

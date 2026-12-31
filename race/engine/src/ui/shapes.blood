@@ -1,0 +1,113 @@
+/// The plain shapes every screen is made of. Each one adds quads to the list.
+namespace engine
+
+/// A colour written as on a web page: `hex(0xe8654f, 1.0)`.
+pub fn hex(rgb: u32, alpha: f32) -> math.Vec4 {
+    math.Vec4.new(((rgb >> 16) & 255).to_f32() / 255.0, ((rgb >> 8) & 255).to_f32() / 255.0, (rgb & 255).to_f32() / 255.0, alpha)
+}
+
+/// The same colour with its alpha times `by`.
+pub fn faded(c: math.Vec4, by: f32) -> math.Vec4 { math.Vec4.new(c.x, c.y, c.z, c.w * by) }
+
+/// Between two colours.
+pub fn blend(a: math.Vec4, b: math.Vec4, t: f32) -> math.Vec4 {
+    math.Vec4.new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t)
+}
+
+pub fn Rect.vec(r: Rect) -> math.Vec4 { math.Vec4.new(r.x, r.y, r.w, r.h) }
+
+pub fn box(mut quads: Vec<Quad>, r: Rect, color: math.Vec4, radius: f32) {
+    quads.push(Quad { rect: r.vec(), color, color_low: color, radius })
+}
+
+/// A box that goes from one colour at the top to another at the bottom.
+pub fn box_fade(mut quads: Vec<Quad>, r: Rect, top: math.Vec4, low: math.Vec4, radius: f32) {
+    quads.push(Quad { rect: r.vec(), color: top, color_low: low, radius })
+}
+
+/// A box with a line of `wide` points inside its edge.
+pub fn box_line(mut quads: Vec<Quad>, r: Rect, color: math.Vec4, radius: f32, wide: f32, line: math.Vec4) {
+    quads.push(Quad { rect: r.vec(), color, color_low: color, radius, border: wide, border_color: line })
+}
+
+/// A soft shadow under a box, `down` points lower and blurred over `soft`.
+pub fn shadow(mut quads: Vec<Quad>, r: Rect, radius: f32, down: f32, soft: f32, color: math.Vec4) {
+    quads.push(Quad { rect: r.moved(0.0, down).vec(), color, color_low: color, radius, soft })
+}
+
+pub fn image(mut quads: Vec<Quad>, r: Rect, texture: TextureId, tint: math.Vec4, radius: f32) {
+    quads.push(Quad { rect: r.vec(), color: tint, color_low: tint, radius, texture })
+}
+
+/// Everything pushed after `from` is only seen inside `r`. `from` is `quads.len()` before drawing it.
+pub fn clip(mut quads: Vec<Quad>, from: u64, r: Rect) {
+    for i in from..quads.len() {
+        let c = quads[i].clip
+        quads[i].clip = math.Vec4.new(std.f32.max(c.x, r.x), std.f32.max(c.y, r.y), std.f32.min(c.z, r.right()), std.f32.min(c.w, r.bottom()))
+    }
+}
+
+/// Everything pushed after `from` fades by `alpha`, moves, and scales around `about_x`, `about_y`. For screens that come and go.
+pub fn shift(mut quads: Vec<Quad>, from: u64, alpha: f32, move_x: f32, move_y: f32, scale: f32, about_x: f32, about_y: f32) {
+    for i in from..quads.len() {
+        let q = quads[i]
+        q.rect = math.Vec4.new(
+            about_x + (q.rect.x - about_x) * scale + move_x,
+            about_y + (q.rect.y - about_y) * scale + move_y,
+            q.rect.z * scale,
+            q.rect.w * scale,
+        )
+        q.radius *= scale
+        q.border *= scale
+        q.color.w *= alpha
+        q.color_low.w *= alpha
+        q.border_color.w *= alpha
+        quads[i] = q
+    }
+}
+
+/// A line from one point to another, with round ends.
+pub fn line(mut quads: Vec<Quad>, x0: f32, y0: f32, x1: f32, y1: f32, wide: f32, color: math.Vec4) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let long = (dx * dx + dy * dy).sqrt() + wide
+    quads.push(Quad {
+        rect: math.Vec4.new((x0 + x1 - long) * 0.5, (y0 + y1 - wide) * 0.5, long, wide)
+        color
+        color_low: color
+        radius: wide * 0.5
+        rotate: std.f32.atan2(dy, dx)
+    })
+}
+
+/// A ring around `x`, `y` that fills clockwise from the top. `part` is 0 to 1. Use a colour without transparency: the pieces overlap.
+pub fn progress_ring(mut quads: Vec<Quad>, x: f32, y: f32, radius: f32, wide: f32, part: f32, color: math.Vec4, back: math.Vec4) {
+    if back.w > 0.0 {
+        let r = Rect.new(x - radius, y - radius, radius * 2.0, radius * 2.0)
+        quads.push(Quad {
+            rect: r.vec(), radius, border: wide, border_color: back
+            color: faded(back, 0.0), color_low: faded(back, 0.0)
+        })
+    }
+    if !(part > 0.0) { return }
+    if part >= 0.999 {
+        quads.push(Quad {
+            rect: math.Vec4.new(x - radius, y - radius, radius * 2.0, radius * 2.0), radius, border: wide, border_color: color
+            color: faded(color, 0.0), color_low: faded(color, 0.0)
+        })
+        return
+    }
+    let mid = radius - wide * 0.5
+    let whole = std.f32.clamp(mid * 1.1, 16.0, 72.0)
+    let n = std.f32.ceil(whole * part).to_u64()
+    let turn = std.f32.TAU * part / n.to_f32()
+    let (px, py) = (x, y - mid)
+    for i in 1..=n {
+        let (s, c) = std.f32.sin_cos(turn * i.to_f32())
+        let nx = x + s * mid
+        let ny = y - c * mid
+        line(mut quads, px, py, nx, ny, wide, color)
+        px = nx
+        py = ny
+    }
+}

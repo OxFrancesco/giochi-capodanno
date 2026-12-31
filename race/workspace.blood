@@ -1,5 +1,10 @@
 /// A kart race for the browser. The engine, the rules and the server are Blood.
 Workspace {
     toolchain: "0.0.26"
-    members: ["rules", "engine", "client", "server"]
+    members: ["rules", "engine", "engine/fonts", "client", "server"]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
 }

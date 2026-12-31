@@ -1,0 +1,120 @@
+/// Renders every song and every cue to WAV and prints what it measures.
+namespace fonts.sounds
+
+priv const RATE: f32 = 48000.0
+
+priv fn render(mut m: engine.Mixer, seconds: f32) -> Vec<f32> {
+    let blocks = (seconds * RATE / 128.0).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(blocks * 256)
+    let block: [f32; 256] = [0.0; 256]
+    for b in 0..blocks {
+        m.render(mut block)
+        for x in block { out.push(x) }
+    }
+    out
+}
+
+priv fn f(x: f32) -> str { audio.fmt_fixed(x, 1) }
+
+priv fn tell(name: str, b: audio.Buffer) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let q = audio.analyze_qa(b, -16.0, 1.0, -1.0)
+    std.sys.Stdio.write_out("${name}: ${f(b.frames().to_f32() / RATE)} s, ${f(q.integrated_lufs)} LUFS (loudest ${f(q.max_momentary_lufs)}), true peak ${f(q.true_peak_dbtp)} dB, sub/low/mid/high ${f(q.sub_db)} ${f(q.low_db)} ${f(q.mid_db)} ${f(q.high_db)}, dc ${audio.fmt_fixed(q.dc_offset, 5)}, clicks ${q.click_count}, clipped ${q.clipped_samples}, stereo ${f(q.stereo_correlation)}\n")?
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, audio.Error } {
+    let args = std.os.args()
+    let dir = if args.len() > 0 { args[0].clone() } else { "." }
+    let names = ["lobby", "lagoon", "volcano", "glacier", "skyline"]
+    let c = engine.Commands.new()
+    if args.len() > 1 && args[1] == "balance" {
+        for i in 0..5 {
+            for line in 0..20 {
+                let m = engine.Mixer.new(RATE)
+                if !m.solo(engine.SONG_LIST[i], line) { break }
+                c.clear()
+                c.song(engine.SONG_LIST[i])
+                let _ = m.command(c.view())
+                let q = audio.analyze_qa(audio.Buffer { sample_rate: 48000, samples: render(mut m, m.seconds(engine.SONG_LIST[i])) }, -16.0, 1.0, -1.0)
+                std.sys.Stdio.write_out("${names[i]} track ${line}: ${f(q.integrated_lufs)} LUFS, peak ${f(q.peak_dbfs)}, mid ${f(q.mid_db)}, high ${f(q.high_db)}\n")?
+            }
+        }
+        return
+    }
+    for i in 0..5 {
+        let m = engine.Mixer.new(RATE)
+        c.clear()
+        c.song(engine.SONG_LIST[i])
+        let _ = m.command(c.view())
+        let once = m.seconds(engine.SONG_LIST[i])
+        // One time through and the first seconds of the second, so the seam is in the file.
+        let samples = render(mut m, once + 8.0)
+        let b = audio.Buffer { sample_rate: 48000, samples }
+        std.sys.Fs.write("${dir}/song-${names[i]}.wav", audio.encode_wav_i16(b)?)?
+        tell("${names[i]} (stolen ${m.stolen()})", b)?
+    }
+    for i in 0..engine.CUES {
+        let m = engine.Mixer.new(RATE)
+        c.clear()
+        c.cue(engine.CUE_LIST[i])
+        let _ = m.command(c.view())
+        let b = audio.Buffer { sample_rate: 48000, samples: render(mut m, 2.6) }
+        let name = "cue-${i}-${std.text.show(engine.CUE_LIST[i])}"
+        std.sys.Fs.write("${dir}/${name}.wav", audio.encode_wav_i16(b)?)?
+        tell(name, b)?
+    }
+    race(dir, "race", true)?
+    race(dir, "motors", false)?
+}
+
+/// Twenty seconds of driving: speeding up, drifting, a boost, three others passing, and the last lap.
+priv fn race(dir: str, name: str, music: bool) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, audio.Error } {
+    let m = engine.Mixer.new(RATE)
+    let c = engine.Commands.new()
+    if music { c.song(.Skyline) }
+    let samples: Vec<f32> = []
+    let worst: u64 = 0
+    let total: u64 = 0
+    let block: [f32; 256] = [0.0; 256]
+    let blocks: u64 = 7500
+    for b in 0..blocks {
+        let t = b.to_f32() * 128.0 / RATE
+        if b % 6 == 0 {
+            let speed = if t < 4.0 { t / 4.0 } else if t > 9.0 && t < 11.0 { 1.35 } else if t > 15.0 && t < 16.0 { 0.5 } else { 1.0 }
+            let drift = t > 6.0 && t < 9.0
+            c.kart(0, engine.Hum {
+                speed, gas: if t > 14.5 && t < 15.0 { 0.0 } else { 1.0 }, boost: if t > 9.0 && t < 10.6 { 1.0 } else { 0.0 }
+                skid: if drift { 0.8 } else { 0.0 }, charge: if drift { (t - 6.0) * 1.1 } else { 0.0 }, rough: if t > 16.0 && t < 17.5 { 1.0 } else { 0.0 }
+            })
+            let ear = engine.Ear { at: math.Vec3.ZERO, right: math.Vec3.X, vel: math.Vec3.new(0.0, 0.0, -30.0) }
+            for k in 1..4 {
+                let z = (t - 3.0 - k.to_f32() * 3.0) * 14.0
+                let at = math.Vec3.new(if k == 2 { 5.0 } else { -4.0 }, 0.0, z)
+                c.kart(k.to_u8(), engine.Hum { speed: 0.9, gas: 1.0, motor: k.to_u8() * 2, heard: ear.hear(at, math.Vec3.new(0.0, 0.0, -16.0)) })
+            }
+        }
+        if b == 750 { c.cue(.Jump) }
+        if b == 1000 { c.cue(.Land) }
+        if b == 3370 { c.cue(.Boost) }
+        if b == 4200 { c.cue(.Box) }
+        if b == 4700 { c.cue(.UseCork) }
+        if b == 5600 { c.cue(.HitSeeker) }
+        if b == 6300 && music { 
+            c.cue(.LastLap)
+            c.hurry(true)
+        }
+        if !c.is_empty() {
+            let _ = m.command(c.view())
+            c.clear()
+        }
+        let start = std.perf.now_ns()
+        m.render(mut block)
+        let took = std.perf.now_ns() - start
+        total += took
+        worst = std.num.max(worst, took)
+        for x in block { samples.push(x) }
+    }
+    let b = audio.Buffer { sample_rate: 48000, samples }
+    std.sys.Fs.write("${dir}/${name}.wav", audio.encode_wav_i16(b)?)?
+    tell(name, b)?
+    std.sys.Stdio.write_out("${name}: ${total / blocks / 1000} us per block of 128 on average, ${worst / 1000} us at worst\n")?
+}

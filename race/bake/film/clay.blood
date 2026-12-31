@@ -1,0 +1,138 @@
+/// Shapes that melt into each other: a list of simple solids, folded from first to last into one distance field, then meshed,
+/// thinned out to a number of triangles and given the field's own normals. One Clay is one colour, so edges between colours stay sharp.
+namespace bloodshot.race
+
+
+pub fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+pub const PI: f32 = 3.1415927
+pub const TAU: f32 = 6.2831855
+pub fn sin(x: f32) -> f32 { std.f32.sin(x) }
+pub fn cos(x: f32) -> f32 { std.f32.cos(x) }
+pub fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+pub fn least(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn most(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn unit01(x: f32) -> f32 { std.f32.clamp(x, 0.0, 1.0) }
+pub fn step01(a: f32, b: f32, x: f32) -> f32 { let t = unit01((x - a) / (b - a)); t * t * (3.0 - 2.0 * t) }
+
+@derive(Copy, Eq)
+pub enum Form { Ball, Brick, Pill, Hoop, Can, Half }
+@derive(Copy, Eq)
+pub enum How { Add, Cut, Keep }
+
+@derive(Copy)
+pub struct Blob {
+    pub form: Form
+    pub how: How = .Add
+    /// How far it melts into what is already there, in metres.
+    pub k: f32 = 0.0
+    pub pose: bloodshot.Transform3D = bloodshot.Transform3D {}
+    /// Radii of a ball, half sizes of a brick, half height (y) and radius (x) of a can.
+    pub size: bloodshot.V3
+    pub r: f32 = 0.0
+    pub r2: f32 = 0.0
+    /// The same on the other side of x = 0.
+    pub twin: bool = false
+}
+
+pub struct Clay { pub blobs: Vec<Blob> }
+
+pub fn ball(at: bloodshot.V3, r: f32) -> Blob { egg(at, v(r, r, r)) }
+pub fn egg(at: bloodshot.V3, radii: bloodshot.V3) -> Blob { Blob { form: .Ball, pose: bloodshot.Transform3D.at(at), size: radii } }
+/// `half` includes the rounding.
+pub fn brick(at: bloodshot.V3, half: bloodshot.V3, round: f32) -> Blob { Blob { form: .Brick, pose: bloodshot.Transform3D.at(at), size: half, r: round } }
+/// A capsule from a to b whose radius goes from ra to rb.
+pub fn pill(a: bloodshot.V3, b: bloodshot.V3, ra: f32, rb: f32) -> Blob {
+    let long = b.sub(a).length()
+    Blob { form: .Pill, pose: bloodshot.Transform3D.align_y(a, b.sub(a)), size: v(most(ra, rb), long, 0.0), r: ra, r2: rb }
+}
+/// A ring around `axis`.
+pub fn hoop(at: bloodshot.V3, axis: bloodshot.V3, wide: f32, thick: f32) -> Blob { Blob { form: .Hoop, pose: bloodshot.Transform3D.align_y(at, axis), size: v(wide, 0.0, 0.0), r: thick } }
+/// A round bar from a to b with rounded edges.
+pub fn can(a: bloodshot.V3, b: bloodshot.V3, radius: f32, round: f32) -> Blob {
+    Blob { form: .Can, pose: bloodshot.Transform3D.align_y(a.add(b).mul(0.5), b.sub(a)), size: v(radius, b.sub(a).length() * 0.5, 0.0), r: round }
+}
+/// Everything behind a plane: solid where (p - at) . out is negative.
+pub fn half(at: bloodshot.V3, out: bloodshot.V3) -> Blob { Blob { form: .Half, pose: bloodshot.Transform3D.align_y(at, out), size: v(0.0, 0.0, 0.0) } }
+
+pub fn Blob.melt(b: Blob, k: f32) -> Blob { Blob { k, ..b } }
+pub fn Blob.cut(b: Blob, k: f32) -> Blob { Blob { how: .Cut, k, ..b } }
+pub fn Blob.keep(b: Blob, k: f32) -> Blob { Blob { how: .Keep, k, ..b } }
+pub fn Blob.twin(b: Blob) -> Blob { Blob { twin: true, ..b } }
+/// Turns it about its own middle.
+pub fn Blob.turn(b: Blob, axis: bloodshot.V3, angle: f32) -> Blob { Blob { pose: b.pose.rotated_about(axis, angle), ..b } }
+
+pub fn Blob.far(b: Blob, q: bloodshot.V3) -> f32 {
+    let at = if b.twin { v(std.f32.abs(q.x), q.y, q.z) } else { q }
+    let d = at.sub(b.pose.origin)
+    let p = v(d.dot(b.pose.x), d.dot(b.pose.y), d.dot(b.pose.z))
+    match b.form {
+        .Ball => {
+            let s = b.size
+            if s.x == s.y && s.y == s.z { return p.length() - s.x }
+            let k0 = v(p.x / s.x, p.y / s.y, p.z / s.z).length()
+            let k1 = v(p.x / (s.x * s.x), p.y / (s.y * s.y), p.z / (s.z * s.z)).length()
+            if k1 < 1.0e-6 { -least(s.x, least(s.y, s.z)) } else { k0 * (k0 - 1.0) / k1 }
+        }
+        .Brick => bloodshot.sdf_round_box(p, b.size, b.r)
+        .Pill => { let t = unit01(p.y / b.size.y); v(p.x, p.y - t * b.size.y, p.z).length() - mix(b.r, b.r2, t) }
+        .Hoop => { let q2 = (p.x * p.x + p.z * p.z).sqrt() - b.size.x; (q2 * q2 + p.y * p.y).sqrt() - b.r }
+        .Can => {
+            let dx = (p.x * p.x + p.z * p.z).sqrt() - b.size.x + b.r
+            let dy = std.f32.abs(p.y) - b.size.y + b.r
+            let ox = most(dx, 0.0); let oy = most(dy, 0.0)
+            least(most(dx, dy), 0.0) + (ox * ox + oy * oy).sqrt() - b.r
+        }
+        .Half => p.y
+    }
+}
+
+impl bloodshot.SdfField for Clay {
+    fn dist(c: Clay, p: bloodshot.V3) -> f32 {
+        let d: f32 = 1.0e3
+        for b in c.blobs {
+            let e = b.far(p)
+            d = match b.how {
+                .Add => if b.k > 0.0 { bloodshot.sdf_smin_quad(d, e, b.k) } else { least(d, e) }
+                .Cut => if b.k > 0.0 { bloodshot.sdf_smax_quad(d, -e, b.k) } else { most(d, -e) }
+                .Keep => if b.k > 0.0 { bloodshot.sdf_smax_quad(d, e, b.k) } else { most(d, e) }
+            }
+        }
+        d
+    }
+}
+
+priv fn Blob.reach(b: Blob) -> (bloodshot.V3, bloodshot.V3) {
+    let (lo, hi) = match b.form {
+        .Ball | .Brick => (b.size.mul(-1.0), b.size)
+        .Pill => (v(-b.size.x, -b.r, -b.size.x), v(b.size.x, b.size.y + b.r2, b.size.x))
+        .Hoop => { let w = b.size.x + b.r; (v(-w, -b.r, -w), v(w, b.r, w)) }
+        .Can => (v(-b.size.x, -b.size.y, -b.size.x), v(b.size.x, b.size.y, b.size.x))
+        .Half => (v(0.0, 0.0, 0.0), v(0.0, 0.0, 0.0))
+    }
+    let min = v(1.0e9, 1.0e9, 1.0e9); let max = v(-1.0e9, -1.0e9, -1.0e9)
+    for i in 0..8u64 {
+        let p = b.pose.point(v(if i & 1 == 0 { lo.x } else { hi.x }, if i & 2 == 0 { lo.y } else { hi.y }, if i & 4 == 0 { lo.z } else { hi.z }))
+        min = min.min(p); max = max.max(p)
+        if b.twin { let q = v(-p.x, p.y, p.z); min = min.min(q); max = max.max(q) }
+    }
+    (min, max)
+}
+
+/// `cell` is the size of the finest detail, `tris` how many triangles may stay. `crease` above 0 keeps edges sharper than that many degrees.
+pub fn Clay.mesh(c: Clay, cell: f32, tris: u32, crease: f32) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    let min = v(1.0e9, 1.0e9, 1.0e9); let max = v(-1.0e9, -1.0e9, -1.0e9)
+    for b in c.blobs { if b.how == .Add { let (lo, hi) = b.reach(); min = min.min(lo); max = max.max(hi) } }
+    let pad = v(cell * 3.0, cell * 3.0, cell * 3.0)
+    min = min.sub(pad); max = max.add(pad)
+    let s = max.sub(min)
+    let grid = bloodshot.SdfGrid {
+        min, max: min.add(v(count(s.x, cell).to_f32() * cell, count(s.y, cell).to_f32() * cell, count(s.z, cell).to_f32() * cell))
+        nx: count(s.x, cell), ny: count(s.y, cell), nz: count(s.z, cell), lipschitz: 0.0
+    }
+    let made = bloodshot.sdf_mesh_field(c, grid)?
+    let thin = made.mesh.decimated(bloodshot.DecimateSpec { target_tris: tris, crease_deg: 80.0 })
+    if crease > 0.0 { return thin.creased_normals(crease) }
+    bloodshot.sdf_recompute_normals(mut thin, c, cell * 0.5)
+    thin
+}
+priv fn count(long: f32, cell: f32) -> u32 { std.num.clamp<u32>(std.f32.ceil(long / cell).to_u32(), 4u32, 400u32) }

@@ -1,0 +1,123 @@
+/// Every browser call the engine and the client can make, and nothing else. `web/host.js` answers each one in a line or two.
+/// Handles are small numbers: `host.js` keeps the WebGL object behind each. 0 is WebGL's null. Constants are WebGL's own numbers, see `render/gl.blood`.
+namespace engine
+
+pub shareable extern service Host {
+    // drawing: programs
+    /// Compiles and links without waiting, so many programs compile at once. Ask `gl_program_log` later.
+    fn gl_program(vertex: [u8], fragment: [u8]) -> u32 = "gl_program"
+    /// 0 when it linked. Otherwise the length of the error text, cut to fit `out`.
+    fn gl_program_log(program: u32, mut out: [u8]) -> u32 = "gl_program_log"
+    /// Whether the browser has finished with it, so that asking for the log or drawing does not wait.
+    fn gl_program_done(program: u32) -> bool = "gl_program_done"
+    fn gl_use(program: u32) -> () = "gl_use"
+    /// A number for this uniform, -1 when the program does not have it. Setting -1 does nothing.
+    fn gl_uniform(program: u32, name: [u8]) -> i32 = "gl_uniform"
+    fn gl_block(program: u32, name: [u8], slot: u32) -> () = "gl_block"
+    fn gl_set_int(at: i32, v: i32) -> () = "gl_set_int"
+    /// Four floats per element of the uniform.
+    fn gl_set_vec4(at: i32, v: [f32]) -> () = "gl_set_vec4"
+    fn gl_set_mat4(at: i32, v: [f32]) -> () = "gl_set_mat4"
+
+    // drawing: buffers
+    fn gl_buffer() -> u32 = "gl_buffer"
+    fn gl_bind_buffer(target: u32, buffer: u32) -> () = "gl_bind_buffer"
+    fn gl_bind_slot(target: u32, slot: u32, buffer: u32) -> () = "gl_bind_slot"
+    /// Each `gl_put_*` fills the bound buffer.
+    fn gl_put_vertices(target: u32, data: [Vertex], usage: u32) -> () = "gl_put_vertices"
+    fn gl_put_index(target: u32, data: [u32], usage: u32) -> () = "gl_put_index"
+    fn gl_put_floats(target: u32, data: [f32], usage: u32) -> () = "gl_put_floats"
+    fn gl_put_instances(target: u32, data: [Instance], usage: u32) -> () = "gl_put_instances"
+    fn gl_put_particles(target: u32, data: [Particle], usage: u32) -> () = "gl_put_particles"
+    fn gl_vertex_array() -> u32 = "gl_vertex_array"
+    fn gl_bind_vertex_array(array: u32) -> () = "gl_bind_vertex_array"
+    fn gl_attrib(index: u32, size: u32, kind: u32, normalized: bool, stride: u32, offset: u32, divisor: u32) -> () = "gl_attrib"
+    /// Points the vec4 attributes `first` to `first + count - 1`, one after the other, at this byte of the bound buffer.
+    fn gl_attrib_rows(first: u32, count: u32, stride: u32, offset: u32) -> () = "gl_attrib_rows"
+    fn gl_put_quads(target: u32, data: [Quad], usage: u32) -> () = "gl_put_quads"
+
+    // drawing: textures
+    fn gl_texture() -> u32 = "gl_texture"
+    fn gl_bind_texture(unit: u32, target: u32, texture: u32) -> () = "gl_bind_texture"
+    fn gl_tex_storage(target: u32, levels: u32, internal: u32, w: u32, h: u32) -> () = "gl_tex_storage"
+    fn gl_tex_storage_3d(target: u32, levels: u32, internal: u32, w: u32, h: u32, d: u32) -> () = "gl_tex_storage_3d"
+    /// `kind` decides how the bytes are read: UNSIGNED_BYTE, FLOAT or UNSIGNED_INT_5_9_9_9_REV.
+    fn gl_tex_sub(target: u32, level: u32, w: u32, h: u32, format: u32, kind: u32, data: [u8]) -> () = "gl_tex_sub"
+    fn gl_tex_sub_floats(target: u32, level: u32, w: u32, h: u32, format: u32, data: [f32]) -> () = "gl_tex_sub_floats"
+    fn gl_tex_set(target: u32, name: u32, value: i32) -> () = "gl_tex_set"
+    fn gl_mipmap(target: u32) -> () = "gl_mipmap"
+    /// Hands a PNG, JPEG or WebP to the browser. It fills `texture`, with mipmaps, some frames later.
+    fn gl_tex_file(texture: u32, srgb: bool, data: [u8]) -> () = "gl_tex_file"
+
+    // drawing: targets
+    fn gl_framebuffer() -> u32 = "gl_framebuffer"
+    fn gl_bind_framebuffer(target: u32, framebuffer: u32) -> () = "gl_bind_framebuffer"
+    fn gl_attach(attachment: u32, target: u32, texture: u32, level: u32) -> () = "gl_attach"
+    fn gl_attach_layer(attachment: u32, texture: u32, level: u32, layer: u32) -> () = "gl_attach_layer"
+    fn gl_renderbuffer(samples: u32, internal: u32, w: u32, h: u32) -> u32 = "gl_renderbuffer"
+    fn gl_attach_renderbuffer(attachment: u32, renderbuffer: u32) -> () = "gl_attach_renderbuffer"
+    fn gl_no_color() -> () = "gl_no_color"
+    fn gl_complete() -> bool = "gl_complete"
+    fn gl_blit(w: u32, h: u32, to_w: u32, to_h: u32, mask: u32, filter: u32) -> () = "gl_blit"
+    /// Tells a phone's tile memory that this attachment is not needed any more.
+    fn gl_invalidate(target: u32, attachment: u32) -> () = "gl_invalidate"
+
+    // drawing: state
+    fn gl_enable(cap: u32) -> () = "gl_enable"
+    fn gl_disable(cap: u32) -> () = "gl_disable"
+    fn gl_depth_func(func: u32) -> () = "gl_depth_func"
+    fn gl_depth_mask(on: bool) -> () = "gl_depth_mask"
+    fn gl_blend(src: u32, dst: u32) -> () = "gl_blend"
+    fn gl_cull(face: u32) -> () = "gl_cull"
+    fn gl_polygon_offset(factor: f32, units: f32) -> () = "gl_polygon_offset"
+    fn gl_viewport(x: i32, y: i32, w: i32, h: i32) -> () = "gl_viewport"
+    fn gl_clear_color(r: f32, g: f32, b: f32, a: f32) -> () = "gl_clear_color"
+    fn gl_clear(mask: u32) -> () = "gl_clear"
+    fn gl_draw(mode: u32, count: u32, first: u32, instances: u32) -> () = "gl_draw"
+    fn gl_draw_arrays(mode: u32, first: u32, count: u32, instances: u32) -> () = "gl_draw_arrays"
+    /// 0 buffer, 1 texture, 2 framebuffer, 3 renderbuffer, 4 vertex array, 5 program.
+    fn gl_delete(kind: u32, id: u32) -> () = "gl_delete"
+    fn gl_extension(name: [u8]) -> bool = "gl_extension"
+
+    // the page
+    fn host_log(text: [u8]) -> () = "host_log"
+    /// Milliseconds, only good for measuring.
+    fn host_now() -> f64 = "host_now"
+    /// Fetches a file next to index.html. It comes back through `race_asset(handle, id, ptr, len)`, with length 0 when there is none.
+    fn host_fetch(id: u32, path: [u8]) -> () = "host_fetch"
+    /// Opens the socket. Messages come back through `race_net`; length 1 with byte 255 is "closed", byte 254 "open".
+    fn host_connect() -> () = "host_connect"
+    /// Closes the socket without a message back.
+    fn host_close() -> () = "host_close"
+    fn host_send(data: [u8]) -> () = "host_send"
+    /// Kept on this device. `host_load` answers the length, 0 when there is nothing.
+    fn host_save(key: [u8], value: [u8]) -> () = "host_save"
+    fn host_load(key: [u8], mut out: [u8]) -> u32 = "host_load"
+    /// The address without its origin, such as "/?r=ABCD". `host_go` changes it without a reload.
+    fn host_address(mut out: [u8]) -> u32 = "host_address"
+    fn host_go(path: [u8]) -> () = "host_go"
+    /// The language of the browser, such as "it-IT". Answers the length.
+    fn host_language(mut out: [u8]) -> u32 = "host_language"
+    /// The share sheet when there is one, the clipboard otherwise. `path` is relative to this site.
+    fn host_share(title: [u8], path: [u8]) -> () = "host_share"
+
+    // ---- sound and input: owned by engine/src/{ui,sound,input}. Add `host_*` lines below, and answer them in the same section of host.js ----
+    /// Starts the sound. Browsers only allow it inside a tap or a key press, so call it straight from `race_event`. Again does no harm.
+    fn host_sound_start() -> () = "host_sound_start"
+    /// `Commands.view` on its way to the mixer in the audio worklet.
+    fn host_sound(commands: [u8]) -> () = "host_sound"
+    /// Vibrates for some milliseconds, where the phone can. 0 stops.
+    fn host_buzz(ms: u32) -> () = "host_buzz"
+    /// Asks for the motion sensors and starts sending tilt events. Also only inside a tap.
+    fn host_tilt() -> () = "host_tilt"
+    /// Keeps the screen on.
+    fn host_awake(on: bool) -> () = "host_awake"
+    /// Only inside a tap. On phones it also turns the page sideways, where that is allowed.
+    fn host_fullscreen(on: bool) -> () = "host_fullscreen"
+    fn host_copy(text: [u8]) -> () = "host_copy"
+    /// Opens the keyboard on a hidden text field that holds `text`, for a name or a room code. Changes come as events, see `Input.typed`.
+    fn host_type(text: [u8], longest: u32) -> () = "host_type"
+    fn host_type_end() -> () = "host_type_end"
+
+    // ---- end of sound and input ----
+}

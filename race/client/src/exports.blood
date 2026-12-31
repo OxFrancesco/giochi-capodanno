@@ -1,0 +1,76 @@
+/// What the page calls. A handle names one game, or one mixer inside the sound worklet.
+namespace client
+
+@export("race_open")
+pub fn race_open(w: f32, h: f32, dpr: f32) -> u64 needs { engine.Host } { std.hot.box_new(Game.new(w, h, dpr)) }
+
+@export("race_frame")
+pub fn race_frame(handle: u64, ms: f64) needs { engine.Host } { std.hot.with_box_mut(handle) { mut g: Game => g.frame(ms) } }
+
+@export("race_resize")
+pub fn race_resize(handle: u64, w: f32, h: f32, dpr: f32) needs { engine.Host } { std.hot.with_box_mut(handle) { mut g: Game => g.resize(w, h, dpr) } }
+
+@export("race_event")
+pub fn race_event(handle: u64, data: [u8]) needs { engine.Host } {
+    std.hot.with_box_mut(handle) { mut g: Game => g.event(data) }
+}
+
+@export("race_net")
+pub fn race_net(handle: u64, data: [u8]) needs { engine.Host } { std.hot.with_box_mut(handle) { mut g: Game => g.net(data) } }
+
+@export("race_asset")
+pub fn race_asset(handle: u64, id: u32, data: [u8]) needs { engine.Host } { std.hot.with_box_mut(handle) { mut g: Game => g.asset(id, data) } }
+
+/// For the tests, which only read: place, lap, speed, metres along the lap, frame time, last and largest correction, and more.
+@export("race_probe")
+pub fn race_probe(handle: u64, mut out: [f32]) -> u32 {
+    std.hot.with_box_mut(handle) { mut g: Game =>
+        let k = if g.me < g.karts.len() { g.karts[g.me] } else { NOBODY }
+        let p = g.predictor.len() > 0
+        // How far left the road ahead is of where the kart points, near and far.
+        let turns: [f32; 2] = [0.0, 0.0]
+        if g.stage.len() > 0 && g.screen is .Race {
+            for n in 0..2u64 {
+                let to = g.stage[0].course.spot(k.s + (if n == 0 { 9.0 + k.vel.length() * 0.35 } else { 48.0 })).at.sub(k.at)
+                turns[n] = wrap(yaw_of(to) - k.yaw)
+            }
+        }
+        let all: [f32; 31] = [
+            match g.screen { .Home => 0.0, .Code => 1.0, .Setup => 2.0, .Race => 3.0 }
+            match g.phase { .Tour => 0.0, .Lights => 1.0, .Drive => 2.0, .Done => 3.0 }
+            g.hud.place.to_f32(), k.lap.to_f32(), k.vel.length(), k.s
+            g.r.stats.frame_ms, g.r.stats.cpu_ms, g.r.stats.draws.to_f32(), g.r.stats.triangles.to_f32()
+            if p { g.predictor[0].fixed } else { 0.0 }, if p { g.predictor[0].worst } else { 0.0 }
+            k.at.x, k.at.y, k.at.z, k.yaw
+            g.me.to_f32(), g.racers.len().to_f32(), g.to_go, g.clock.trip.to_f32()
+            g.eye.at.x, g.eye.at.y, g.eye.at.z, if g.hud.all_in { 1.0 } else { 0.0 }
+            (std.perf.heap_allocs() % 16000000).to_f32(), std.f32.max(g.slowest, 0.0) * 1000.0
+            turns[0], turns[1], rules.item_number(k.item).to_f32(), rules.charge_level(k.drift_charge).to_f32(), k.boost
+        ]
+        let n = std.num.min(out.len(), 31)
+        for i in 0..n { out[i] = all[i] }
+        n.to_u32()
+    }
+}
+
+/// The order of arrival as kart numbers, for the tests. 255 for somebody who is still racing.
+@export("race_order")
+pub fn race_order(handle: u64, mut out: [u8]) -> u32 {
+    std.hot.with_box_mut(handle) { mut g: Game =>
+        for i in 0..out.len() { out[i] = 255 }
+        for i in 0..g.racers.len() {
+            let p = g.racers[i].place.to_u64()
+            if p > 0 && p <= out.len() { out[p - 1] = i.to_u8() }
+        }
+        g.racers.len().to_u32()
+    }
+}
+
+@export("sound_open")
+pub fn sound_open(rate: f32) -> u64 { engine.Mixer.open(rate) }
+
+@export("sound_command")
+pub fn sound_command(handle: u64, data: [u8]) { engine.Mixer.tell(handle, data) }
+
+@export("sound_render")
+pub fn sound_render(handle: u64, mut out: [f32]) { engine.Mixer.fill(handle, mut out) }

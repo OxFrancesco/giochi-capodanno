@@ -5,6 +5,10 @@ namespace rules
 @derive(Copy, Eq, Show)
 pub enum Surface { Road, Dirt, Grass, Sand, Snow, Ice, Boost, Ramp, Water, Void }
 
+/// Which sides of the road have a wall. A kart glances off it, and can fly over it.
+@derive(Copy, Eq, Show)
+pub enum Wall { None, Left, Right, Both }
+
 /// One control point of the closed centre line. The line is a Catmull-Rom spline through them.
 @derive(Copy)
 pub struct Knot {
@@ -13,17 +17,111 @@ pub struct Knot {
     pub half: f32 = 7.0
     /// Lean into the turn, in radians. Positive lifts the right side.
     pub bank: f32 = 0.0
+    /// From this point to the next one. `.Void` leaves a hole in the road, to jump over.
     pub surface: Surface = .Road
+    /// The road stands in the air from here to the next point, and the land below stays as it is.
+    pub bridge: bool = false
+    pub wall: Wall = .None
 }
 
 /// A second road that leaves the main one and comes back: a shortcut, or the other way around a hill.
+/// Its ends on the main road are added by `Course.build`, so the knots are only the ones in between.
 pub struct Branch { pub from_s: f32, pub to_s: f32, pub knots: Vec<Knot> }
+
+/// Shapes the land: everything within `radius` of the line from a to b goes to `level`, and over `soft` more metres
+/// it blends back into what was there. With `add` it raises the land by `level` instead.
+@derive(Copy)
+pub struct Lay { pub ax: f32, pub az: f32, pub bx: f32, pub bz: f32, pub radius: f32, pub soft: f32, pub level: f32, pub add: bool = false
+    /// How many metres its edge wanders in and out.
+    pub ragged: f32 = 0.0
+    /// With straight edges and corners instead of round ends.
+    pub square: bool = false
+}
+
+/// A round lake that isn't at sea level. What it is made of is up to the course: water, or lava on the volcano.
+@derive(Copy)
+pub struct Pool { pub x: f32, pub z: f32, pub radius: f32, pub y: f32 }
+
+/// A round piece of land with its own surface, such as the ice of a lake.
+@derive(Copy)
+pub struct Patch { pub x: f32, pub z: f32, pub radius: f32, pub surface: Surface }
+
+/// How the land looks before the road is cut into it.
+@derive(Copy)
+pub struct Wild {
+    pub base: f32 = 0.0
+    /// Metres up and down, and metres from one hill to the next.
+    pub rough: f32 = 6.0
+    pub wide: f32 = 180.0
+    /// Sharp mountain ridges instead of round hills.
+    pub ridges: bool = false
+    /// Smaller hills on top of the big ones.
+    pub octaves: u32 = 4
+    pub surface: Surface = .Grass
+    /// Next to the sea, up to `shore_high` metres above it.
+    pub shore: Surface = .Sand
+    pub shore_high: f32 = 1.5
+    pub steep: Surface = .Dirt
+    /// Metres per metre from which on it counts as steep.
+    pub steep_from: f32 = 0.67
+    /// From `top_from` metres up the land is made of this instead.
+    pub top: Surface = .Dirt
+    pub top_from: f32 = 10000.0
+    /// How many metres beside a road the land needs to become wild again.
+    pub blend: f32 = 34.0
+}
+
+@derive(Copy, Eq)
+pub enum Spread {
+    /// Anywhere on the land, about `every` metres apart.
+    Field
+    /// Along the main road, one every `every` metres on each side, facing the road.
+    Rows
+    /// Over the road, such as an arch. Scaled so that its legs stand outside: at scale 1 the opening is 20 m wide.
+    Over
+}
+
+/// A rule that places many copies of one model. `Course.build` turns it into props and solids, never on or over a road.
+@derive(Copy)
+pub struct Scatter {
+    pub model: u16
+    pub how: Spread = .Field
+    pub every: f32
+    /// Metres from the edge of the nearest road to the edge of the prop.
+    pub near: f32 = 2.0
+    pub far: f32 = 400.0
+    pub chance: f32 = 1.0
+    pub small: f32 = 1.0
+    pub large: f32 = 1.0
+    /// How much room it takes at scale 1, and how much of that is solid. 0 is not solid.
+    pub wide: f32 = 1.0
+    pub solid: f32 = 0.0
+    pub tall: f32 = 3.0
+    pub low: f32 = -1000.0
+    pub high: f32 = 1000.0
+    /// The most the land may rise per metre.
+    pub steep: f32 = 0.6
+    /// Turned only in steps of 90 degrees.
+    pub square: bool = false
+    /// Which part of the lap, for `.Rows` and `.Over`. Both 0 is all of it.
+    pub from_s: f32 = 0.0
+    pub to_s: f32 = 0.0
+    /// A circle it has to stay in, for `.Field`. Radius 0 is everywhere.
+    pub x: f32 = 0.0
+    pub z: f32 = 0.0
+    pub radius: f32 = 0.0
+    /// Only where the road is a bridge, standing on its edge.
+    pub on_bridge: bool = false
+    /// On the water instead of on its bottom.
+    pub float: bool = false
+}
 
 /// Something solid, for driving into. A cylinder that stands on `at`.
 @derive(Copy)
 pub struct Solid { pub at: math.Vec3, pub radius: f32, pub height: f32 }
 
-/// A strip on the road. `s` is metres along the lap, `x` metres to the right of the middle.
+/// A strip on the main road. It starts at `s` metres along the lap and is `long` metres long. `x` is metres to the right of the middle.
+/// A ramp rises over its length by `RAMP_RISE` metres per metre.
 @derive(Copy)
 pub struct Strip { pub s: f32, pub x: f32, pub half_wide: f32, pub long: f32 }
 
@@ -61,11 +159,17 @@ pub struct Plan {
     /// Everything below is water, or a fall when `void` is true.
     pub sea: f32
     pub void: bool = false
+    pub wild: Wild = Wild {}
+    pub land: Vec<Lay> = []
+    pub pools: Vec<Pool> = []
+    pub patches: Vec<Patch> = []
+    /// Rules that add to `props` and `solids` when the course is built.
+    pub scatter: Vec<Scatter> = []
 }
 
 /// A sample of the finished centre line, evenly spaced.
 @derive(Copy)
-pub struct Spot { pub at: math.Vec3, pub ahead: math.Vec3, pub right: math.Vec3, pub up: math.Vec3, pub half: f32, pub surface: Surface }
+pub struct Spot { pub at: math.Vec3, pub ahead: math.Vec3, pub right: math.Vec3, pub up: math.Vec3, pub half: f32, pub surface: Surface, pub bridge: bool = false, pub wall: Wall = .None }
 
 /// What is under a kart.
 @derive(Copy)
@@ -76,4 +180,6 @@ pub struct Ground {
     /// Metres along the lap of the nearest piece of road, and metres to the right of its middle.
     pub s: f32
     pub x: f32
+    /// 0 for the main road, 1 for the first branch and so on.
+    pub road: u8 = 0
 }

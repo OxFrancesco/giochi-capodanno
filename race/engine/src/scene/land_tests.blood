@@ -1,0 +1,45 @@
+namespace engine
+
+priv fn hill(x: f32, z: f32) -> f32 { 30.0 * std.f32.exp(-(x * x + z * z) / 8000.0) }
+
+test "patches cover the land once, finer near the camera" {
+    let made = make_land(1024.0, 512, [], []) { x, z => hill(x, z) }
+    let g = Ground { on: true, cells: 512, size: 1024.0, bounds: made.bounds.clone(), height: 0, facts: 0, mask: 0, tall: [] }
+    // from far above, looking down: everything is in view
+    let e = Eye.of(Camera { at: math.Vec3.new(200.0, 2000.0, 100.0), look: math.Vec3.new(200.0, 0.0, 100.0), fov: 1.4 }, 1.0)
+    let out: Vec<f32> = []
+    g.pick(e, 160.0, mut out)
+    let area: f32 = 0.0
+    let least: f32 = 1.0e9
+    for i in 0..out.len() / 4 {
+        area += out[i * 4 + 2] * out[i * 4 + 2]
+        least = std.f32.min(least, out[i * 4 + 2])
+    }
+    assert (area - 1024.0 * 1024.0).abs() < 1.0
+    assert least == 32.0
+}
+
+test "the far side of a hill lies in its shade" {
+    let made = make_land(512.0, 256, [], []) { x, z => hill(x, z) * 2.0 }
+    let facts = land_facts(made.raw, 256, 2.0, math.Vec3.new(0.95, 0.15, 0.0).normalize_or_zero())
+    let lit_side = facts[(128 * 256 + 160) * 4 + 2]
+    let dark_side = facts[(128 * 256 + 70) * 4 + 2]
+    assert lit_side > 200
+    assert dark_side < 60
+}
+
+test "the land stays under a road but not under a bridge" {
+    let spots: Vec<RoadSpot> = []
+    for i in 0..40 {
+        let y: f32 = if i < 20 { 0.0 } else { 12.0 }
+        spots.push(RoadSpot { at: math.Vec3.new(0.0, y, 40.0 - i.to_f32() * 2.0), ahead: math.Vec3.NEG_Z, right: math.Vec3.X, up: math.Vec3.Y, half: 7.0 })
+    }
+    let ends: [u64; 1] = [40]
+    let made = make_land(256.0, 128, spots, ends) { _, _ => 0.0 }
+    let row: u64 = 129
+    // z = 20 is on the road, z = -30 is under the bridge
+    assert made.tall[74 * row + 64] < -0.4
+    assert made.tall[74 * row + 66] < -0.4
+    assert made.tall[74 * row + 74] == 0.0
+    assert made.tall[49 * row + 64] == 0.0
+}

@@ -1,0 +1,252 @@
+namespace rules
+
+/// What came out of one race driven by computers.
+struct Told { ticks: u32, laps: Vec<f32>, stuck: f32, falls: u64, walls: u64, hits: u64, bad: bool, finished: u64, worst_s: f32, bits: u64, bursts: u64, where_walls: Vec<i32> }
+
+@overflow(wrap)
+fn run_race(c: Course, course: u8, level: u8, racers: u8, laps: u8, seed: u32) -> Told {
+    let w = World.new(course, racers, laps, seed)
+    let n = racers.to_u64()
+    let wants: Vec<Controls> = Vec.filled(n, Controls {})
+    let out: Vec<(u8, Happening)> = Vec.with_capacity(256)
+    let since: Vec<u32> = Vec.filled(n, 0)
+    let went: Vec<f32> = Vec.filled(n, 0.0)
+    let still: Vec<u32> = Vec.filled(n, 0)
+    let t = Told { ticks: 0, laps: [], stuck: 0.0, falls: 0, walls: 0, hits: 0, bad: false, finished: 0, worst_s: 0.0, bits: 0, bursts: 0, where_walls: [] }
+    while w.tick < 60 * 60 * 8 && t.finished < n {
+        for i in 0..n { wants[i] = think(c, w, i.to_u8(), level) }
+        out.clear()
+        w.step(c, wants, mut out)
+        for h in out {
+            let i = h.0.to_u64()
+            match h.1 {
+                .Lap(l) => {
+                    if l > 0 { t.laps.push((w.tick - since[i]).to_f32() * DT) }
+                    since[i] = w.tick
+                }
+                .Finished(_) => { t.finished += 1 }
+                .Respawned => {
+                    t.falls += 1
+                }
+                .Wall => {
+                    t.walls += 1
+                    t.where_walls.push(w.karts[i].s.to_i32() / 50)
+                }
+                .Burst(_) => { t.bursts += 1 }
+                .Hit { .. } => { t.hits += 1 }
+                _ => {}
+            }
+        }
+        for i in 0..n {
+            let k = w.karts[i]
+            if !k.at.is_finite() || !k.vel.is_finite() || !std.f32.is_finite(k.yaw) { t.bad = true }
+            if w.done[i] != 0 { continue }
+            // Stuck means no new metres of the lap for a while.
+            let far = w.racers[i].far
+            if far > went[i] + 1.0 || w.tick == 1 {
+                went[i] = far
+                still[i] = 0
+            } else { still[i] += 1 }
+            let s = still[i].to_f32() * DT
+            if s > t.stuck {
+                t.stuck = s
+                t.worst_s = k.s
+            }
+            t.bits = t.bits * 31 + k.at.x.to_bits().to_u64() * 7 + k.at.z.to_bits().to_u64()
+        }
+        if t.bad { break }
+    }
+    t.ticks = w.tick
+    t
+}
+
+fn mean(xs: [f32]) -> f32 {
+    let all: f32 = 0.0
+    for x in xs { all += x }
+    if xs.is_empty() { 0.0 } else { all / xs.len().to_f32() }
+}
+
+test "twelve computers finish three laps on every course at every level" {
+    provide { std.sys.SystemStdio } {
+        let at: u8 = 0
+        for p in move plans() {
+            let c = Course.build(move p)
+            for level in 0..3u8 {
+                for seed in 1..4u32 {
+                    let t0 = std.perf.now_ns()
+                    let t = run_race(c, at, level, 12, 3, seed)
+                    let took = (std.perf.now_ns() - t0) / t.ticks.to_u64()
+                    let least: f32 = 1000.0
+                    for x in t.laps { least = std.f32.min(least, x) }
+                    std.sys.Stdio.write_out("${c.it.name} level $level seed $seed: lap ${mean(t.laps)} best $least, stuck ${t.stuck} at ${t.worst_s}, falls ${t.falls}, bursts ${t.bursts}, hits ${t.hits}, $took ns a tick, walls ${t.walls}${tally(t.where_walls)}\n")?
+                    assert !t.bad
+                    assert t.finished == 12
+                    assert t.laps.len() == 36
+                    assert t.stuck < 5.0
+                    if level == 2 { assert mean(t.laps) > 60.0 && mean(t.laps) < 90.0 }
+                }
+            }
+            at += 1
+        }
+    }
+}
+
+test "the same seed gives the same race" {
+    let c = Course.build(skyline())
+    let a = run_race(c, 3, 2, 8, 1, 9)
+    let b = run_race(Course.build(skyline()), 3, 2, 8, 1, 9)
+    let d = run_race(c, 3, 2, 8, 1, 10)
+    assert a.bits == b.bits && a.ticks == b.ticks
+    assert a.bits != d.bits
+}
+
+test "a warm race allocates nothing" {
+    let c = Course.build(lagoon())
+    let w = World.new(0, 12, 3, 4)
+    let wants: Vec<Controls> = Vec.filled(12, Controls {})
+    let out: Vec<(u8, Happening)> = Vec.with_capacity(256)
+    let extra: u64 = 0
+    while w.tick < 60 * 60 {
+        for i in 0..12 { wants[i] = think(c, w, i.to_u8(), 2) }
+        out.clear()
+        let before = std.perf.heap_allocs()
+        w.step(c, wants, mut out)
+        extra += std.perf.heap_allocs() - before
+    }
+    assert extra == 0
+    let k = c.grid(0)
+    let mine: Vec<Happening> = Vec.with_capacity(64)
+    let before = std.perf.heap_allocs()
+    for t in 0..3000u64 {
+        mine.clear()
+        drive(c, mut k, Controls { gas: 127, steer: (t % 200).to_i8(), drift: t % 90 > 30 }, mut mine)
+    }
+    assert std.perf.heap_allocs() == before
+}
+
+/// Buttons pressed at random, by somebody who only wants to break it.
+test "nobody leaves the world or breaks the numbers with random buttons" {
+    for p in move plans() {
+        let c = Course.build(move p)
+        let edge = c.it.size * 0.5
+        let w = World.new(0, 12, 9, 77)
+        let n = noise.Noise { seed: 5 }
+        let wants: Vec<Controls> = Vec.filled(12, Controls {})
+        let out: Vec<(u8, Happening)> = []
+        while w.tick < 60 * 150 {
+            let now = (w.tick / 25).to_i32()
+            for i in 0..12 {
+                let who = i.to_i32()
+                wants[i] = Controls {
+                    steer: (n.signed(who, now, 1, 0) * 127.0).to_i8(), gas: if n.signed(who, now, 2, 0) > -0.7 { 127 } else { -127 }
+                    drift: n.signed(who, now, 3, 0) > 0.0, item: n.signed(who, now, 4, 0) > 0.3, back: n.signed(who, now, 5, 0) > 0.0
+                }
+            }
+            out.clear()
+            w.step(c, wants, mut out)
+            for k in w.karts {
+                assert k.at.is_finite() && k.vel.is_finite() && k.up.is_finite() && std.f32.is_finite(k.yaw)
+                assert k.at.x.abs() < edge && k.at.z.abs() < edge && k.at.y > -120.0 && k.at.y < 200.0
+                assert k.vel.length() < 75.0
+                assert k.s >= 0.0 && k.s <= c.length() && k.gate < 16
+            }
+        }
+    }
+}
+
+test "drifting charges, and letting go gives a boost" {
+    let c = Course.build(lagoon())
+    let k = c.grid(0)
+    let out: Vec<Happening> = []
+    for t in 0..120 { drive(c, mut k, Controls { gas: 127 }, mut out) }
+    assert k.vel.length() > 25.0 && k.vel.length() < 43.0
+    k.boost = 0.0
+    out.clear()
+    for t in 0..80 { drive(c, mut k, Controls { gas: 127, steer: 60, drift: true }, mut out) }
+    assert out.contains(.Slid) && out.contains(.Charged(1))
+    assert k.drift_side == 1
+    drive(c, mut k, Controls { gas: 127 }, mut out)
+    assert k.boost > 0.6 && k.drift_side == 0
+}
+
+test "whoever drives into the water comes back on the road" {
+    let c = Course.build(lagoon())
+    let k = Kart { at: c.spot(460.0).at, yaw: 0.0, vel: math.Vec3.ZERO, up: math.Vec3.Y, s: 460.0, gate: 3, lap: 0 }
+    k.at = k.at.add(c.spot(460.0).right.scale(16.0))
+    let out: Vec<Happening> = []
+    for t in 0..400 { drive(c, mut k, Controls {}, mut out) }
+    assert out.contains(.Splash) && out.contains(.Respawned)
+    let g = c.ground(k.at)
+    assert g.surface is .Road | .Boost && g.x.abs() < 3.0 && (k.at.y - g.y).abs() < 0.1 && (k.s - 460.0).abs() < 8.0
+}
+
+test "cutting half of the lap brings you back to the gate you missed" {
+    let c = Course.build(glacier())
+    let far = c.spot(1200.0)
+    let k = Kart { at: far.at, yaw: yaw_of(far.ahead), vel: math.Vec3.ZERO, up: math.Vec3.Y, s: 100.0, gate: 1, lap: 0 }
+    let out: Vec<Happening> = []
+    for t in 0..400 { drive(c, mut k, Controls { gas: 10 }, mut out) }
+    assert out.contains(.Respawned) && k.gate <= 2 && k.s < 200.0
+}
+
+test "a storm takes the middle of the road and leaves the edges, and a bubble holds" {
+    let c = Course.build(glacier())
+    let w = World.new(2, 4, 3, 1)
+    w.start(c)
+    let me = c.spot(300.0)
+    for i in 0..4 {
+        let x: f32 = if i == 2 { me.half - 1.5 } else { 0.0 }
+        let s: f32 = if i == 0 { 240.0 } else if i == 3 { 330.0 } else { 300.0 }
+        let spot = c.spot(s)
+        w.karts[i] = Kart { at: spot.at.add(spot.right.scale(x)), vel: math.Vec3.ZERO, yaw: yaw_of(spot.ahead), up: spot.up, s, gate: 3, lap: 0 }
+    }
+    w.karts[0].item = .Storm
+    w.karts[3].shield = 5.0
+    let out: Vec<(u8, Happening)> = []
+    w.tick = 100
+    for t in 0..150 { w.step(c, [Controls { item: true }, Controls {}, Controls {}, Controls {}], mut out) }
+    let hits: Vec<u8> = []
+    for h in out { if h.1 is .Hit { .. } { hits.push(h.0) } }
+    assert hits.len() == 1 && hits[0] == 1
+    assert w.karts[3].shield == 0.0 && w.flying.is_empty()
+}
+
+/// How many fell into each 50 metres of the lap, for the places with more than three.
+fn tally(xs: Vec<i32>) -> str {
+    let out = ""
+    for k in 0..60i32 {
+        let n: u64 = 0
+        for x in xs { if x == k { n += 1 } }
+        if n > 3 { out.push(" ${k * 50}:$n") }
+    }
+    out
+}
+
+/// Prints how long things take. It checks nothing, because a busy machine would fail it for no reason.
+test "how long a tick and a build take" {
+    provide { std.sys.SystemStdio } {
+        let t0 = std.perf.now_ns()
+        let all = plans()
+        std.sys.Stdio.write_out("plans ${(std.perf.now_ns() - t0) / 1000} us\n")?
+        for p in move all {
+            let t1 = std.perf.now_ns()
+            let c = Course.build(move p)
+            let built = (std.perf.now_ns() - t1) / 1000
+            let w = World.new(0, 12, 3, 4)
+            let wants: Vec<Controls> = Vec.filled(12, Controls {})
+            let out: Vec<(u8, Happening)> = Vec.with_capacity(256)
+            let steps: u64 = 0
+            let thinks: u64 = 0
+            while w.tick < 60 * 60 {
+                let a = std.perf.now_ns()
+                for i in 0..12 { wants[i] = think(c, w, i.to_u8(), 2) }
+                let b = std.perf.now_ns()
+                out.clear()
+                w.step(c, wants, mut out)
+                steps += std.perf.now_ns() - b
+                thinks += b - a
+            }
+            std.sys.Stdio.write_out("${c.it.name}: build $built us, World.step with 12 karts ${steps / 3600} ns, twelve thinks ${thinks / 3600} ns\n")?
+        }
+    }
+}

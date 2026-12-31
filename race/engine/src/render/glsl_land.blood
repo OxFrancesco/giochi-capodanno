@@ -1,0 +1,255 @@
+/// Shaders for the ground, the grass on it, and water. Heights live in a texture, so one flat grid draws every patch of land.
+namespace engine
+
+priv const GLSL_HEIGHT: str = """
+uniform highp sampler2D uHeight;
+float heightAt(vec2 xz) {
+  vec2 q = clamp((xz / uLand.x + .5) * uLand.z, vec2(0.), vec2(uLand.z - .001));
+  ivec2 i = ivec2(q); vec2 f = q - vec2(i);
+  float a = texelFetch(uHeight, i, 0).r, b = texelFetch(uHeight, i + ivec2(1, 0), 0).r;
+  float c = texelFetch(uHeight, i + ivec2(0, 1), 0).r, d = texelFetch(uHeight, i + ivec2(1, 1), 0).r;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+"""
+
+/// A patch is a square of 16 by 16 quads. Towards the end of its range each vertex slides onto the next coarser grid, so patches of
+/// different sizes meet without cracks and nothing pops.
+priv const GLSL_LAND_VS: str = """
+layout(location=0) in vec2 aGrid;    // 0 to 16
+layout(location=1) in vec4 aPatch;   // corner x and z, side, where the slide ends
+out vec3 vPos;
+void main() {
+  float step_ = aPatch.z / 16.;
+  vec2 xz = aPatch.xy + aGrid * step_;
+  float d = distance(xz, uEye.xz);
+  float m = clamp((d / aPatch.w - .72) / .24, 0., 1.);
+  xz -= fract(aGrid * .5) * 2. * step_ * m;
+  float y = heightAt(xz);
+  // past the edge the land falls away
+  vec2 out_ = max(abs(xz) - uLand.x * .5, 0.);
+  y -= dot(out_, vec2(.12));
+  vPos = vec3(xz.x, y, xz.y);
+#ifdef DEPTH
+  gl_Position = uLightProj * vec4(vPos, 1.);
+#else
+  gl_Position = uViewProj * vec4(vPos, 1.);
+#endif
+}
+"""
+
+priv const GLSL_LAND_FS: str = """
+in vec3 vPos;
+uniform sampler2D uNoise;
+uniform sampler2D uPicture;
+uniform vec4 uColor;         // brightness of the picture
+uniform sampler2D uMask;     // r road near by, g patches, b sand and dirt
+uniform vec4 uLow, uHigh, uSteep, uShore, uTop; // colours. uLow.w: where the shore ends, uHigh.w: where the snow begins
+out vec4 oColor;
+
+void main() {
+  vec2 uv = landUv(vPos.xz);
+  vec4 facts = texture(uFacts, uv), mask = texture(uMask, uv);
+  float d = distance(vPos, uEye.xyz);
+  vec3 n; n.xz = facts.xy * 2. - 1.; n.y = sqrt(max(1. - dot(n.xz, n.xz), .02));
+  vec4 far = texture(uNoise, vPos.xz * .0023), big = texture(uNoise, vPos.zx * .0117 + .3), mid = texture(uNoise, vPos.xz * .067), fine = texture(uNoise, vPos.xz * .41);
+  float close = 1. - smoothstep(12., 75., d);
+  float detail = mix(.5, fine.b, close), clump = mix(.5, fine.a, close);
+
+  float up = vPos.y - uLand.y, wob = (big.r - .5) * 3. + (mid.r - .5) * 1.4;
+  float slope = 1. - n.y;
+  // meadow: broad fields of two greens, then clumps, then blades
+  float t = clamp(far.r * 1.3 - .25 + (big.g - .5) * .9, 0., 1.);
+  vec3 grass = mix(uLow.rgb, uHigh.rgb, t);
+  grass *= .80 + .26 * mid.r + .20 * (clump - .5) + .34 * (detail - .5);
+  grass = mix(grass, grass * vec3(1.30, 1.10, .62), smoothstep(.45, .8, big.a) * .6);
+  grass = mix(grass, grass * vec3(.62, .84, .74), smoothstep(.52, .30, big.b + (mid.g - .5) * .5) * .55);
+  // flowers in drifts, dots close by and a tint from afar
+  float drift = smoothstep(.60, .74, big.r) * smoothstep(.40, .62, mid.a);
+  vec3 petal = mix(vec3(.95, .80, .16), vec3(.92, .88, .86), step(.5, far.g));
+  grass = mix(grass, petal, drift * mix(.10, smoothstep(.80, .90, texture(uNoise, vPos.xz * .83).a) * .9, close));
+  vec3 c = grass;
+  float rough = .92;
+  // rock where it is steep: the noise is laid on from the side, or it would smear down the slope
+  vec2 way = abs(n.xz); way /= way.x + way.y + 1e-4;
+  vec4 r1 = texture(uNoise, vPos.zy * .021) * way.x + texture(uNoise, vPos.xy * .021) * way.y;
+  float crack = r1.r * .6 + r1.a * .4;
+#if QUALITY > 0
+  vec4 r2 = texture(uNoise, vPos.zy * .11) * way.x + texture(uNoise, vPos.xy * .11) * way.y;
+  crack = mix(crack, r2.a * .6 + r2.b * .4, .45);
+#endif
+  float band_ = sin(vPos.y * .55 + r1.g * 9. + big.r * 5.) * .5 + .5;
+  vec3 rock = uSteep.rgb * (.35 + 1.05 * crack + .22 * band_ + .25 * (detail - .5));
+  float stone = smoothstep(.20, .34, slope + (mid.r - .5) * .16 + (big.a - .5) * .08);
+  // dirt just off the road, and in patches
+  vec3 dirt = mix(uSteep.rgb * 1.15, uShore.rgb * .7, .35) * (.70 + .5 * mid.g + .35 * (detail - .5));
+  float bare = smoothstep(.50, .74, mask.r + (mid.r - .5) * .55 + (fine.a - .5) * .25 * close);
+  c = mix(c, dirt, bare);
+  c = mix(c, rock, stone);
+  // sand along the water, darker where it is wet
+  float sand = 1. - smoothstep(uLow.w - 1.2, uLow.w + 1.2, up + wob * .8);
+  sand *= 1. - smoothstep(.30, .45, slope);
+  vec3 beach = uShore.rgb * (.86 + .2 * mid.r + .24 * (detail - .5));
+  c = mix(c, beach, max(sand, mask.b));
+  float wet = (1. - smoothstep(.15, .75, up + (mid.g - .5) * .5)) * uWater.w;
+  c *= 1. - .48 * wet; rough = mix(rough, .32, wet);
+  // snow on top
+  float snow = smoothstep(-3., 5., vPos.y - uHigh.w + wob * 3.) * (1. - smoothstep(.34, .55, slope + (mid.r - .5) * .2));
+  c = mix(c, uTop.rgb * (.94 + .1 * mid.r), snow);
+  rough = mix(rough, .6, snow);
+
+  vec2 b = (fine.rg - .5) * close * .9 + mix((mid.rg - .5) * .5, (r1.rg - .5) * 1.5, stone);
+  b *= mix(1., .35, max(snow, sand));
+  n = normalize(n + vec3(b.x, 0., b.y) * .55);
+
+  Stuff s; s.metal = 0.; s.glow = vec3(0.); s.base = c; s.rough = rough; s.ao = mix(.55, 1., facts.a) * mix(.82, 1.06, clump);
+  float shade = sunlight(vPos, n), sun = shade * mix(.05, 1., facts.b);
+  vec3 o;
+  if (uLand.w > .5) {
+    // the picture already has light in it: only add what moves and what is too small for it
+    vec3 pic = texture(uPicture, uv).rgb * uColor.rgb;
+    o = pic * (.88 + .24 * mid.r) * (1. + (detail - .5) * .5 + (clump - .5) * .25);
+    o *= mix(1., mix(.42, 1., shade), smoothstep(.05, .25, dot(pic, vec3(.33))));
+    o += c * lamps(vPos, n);
+  } else {
+    o = lit(s, vPos, n, sun, 0.);
+    // light through the blades, towards the sun
+    vec3 v = normalize(vPos - uEye.xyz);
+    float through = pow(max(dot(v, uSunDir.xyz), 0.), 3.) * (1. - max(max(stone, sand), max(snow, bare)));
+    o += grass * uSun.rgb * through * .35 * sun;
+  }
+  oColor = vec4(foggy(o, vPos), 1.);
+}
+"""
+
+/// Blades in a square around the camera. There is no mesh: every blade is made from its number, and wraps around as the camera moves.
+priv const GLSL_GRASS_VS: str = """
+uniform sampler2D uNoise;
+uniform sampler2D uMask;
+uniform sampler2D uFactsV;
+uniform vec4 uLow, uHigh;
+uniform vec4 uBlades;    // how many along a side, metres between them
+out vec3 vPos;
+out vec3 vBlade;         // colour
+out vec3 vUp;
+out float vTall;
+void main() {
+  float side = uBlades.x, gap = uBlades.y;
+  vec2 cell = vec2(float(gl_InstanceID % int(side)), float(gl_InstanceID / int(side)));
+  vec2 base = floor(uEye.xz / gap);
+  vec2 id = base + mod(cell - base, side) - floor(side * .5);
+  vec2 r = vec2(hash12(id), hash12(id + 71.7)), r2 = vec2(hash12(id + 13.1), hash12(id + 37.9));
+  vec2 xz = (id + r) * gap;
+  vec2 uv = xz / uLand.x + .5;
+  vec4 facts = textureLod(uFactsV, uv, 0.), mask = textureLod(uMask, uv, 0.);
+  vec4 big = textureLod(uNoise, xz.yx * .0117 + .3, 0.), mid = textureLod(uNoise, xz * .067, 0.), far = textureLod(uNoise, xz * .0023, 0.);
+  vec3 n; n.xz = facts.xy * 2. - 1.; n.y = sqrt(max(1. - dot(n.xz, n.xz), .02));
+  float y = heightAt(xz), d = distance(xz, uEye.xz), reach = side * gap * .5;
+  float up = y - uLand.y;
+  float grows = step(mask.r + (mid.r - .5) * .55, .5) * step(mask.b, .4) * step(uLow.w + .8, up) * step(1. - n.y + (mid.r - .5) * .16, .2) * step(y, uHigh.w - 4.);
+  float tall = (.16 + .30 * r2.x) * (.55 + .9 * mid.a) * grows * (1. - smoothstep(reach * .62, reach * .97, d));
+  if (tall < .02) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  // three corners and a tip: 0 1 at the foot, 2 3 half way, 4 at the tip
+  int k = gl_VertexID; float h = k < 2 ? 0. : k < 4 ? .55 : 1., s = k == 4 ? 0. : (k % 2 == 0 ? -1. : 1.);
+  float turn = r2.y * 6.2831853, t = uEye.w;
+  vec2 dir = vec2(cos(turn), sin(turn));
+  float gust = sin(t * 1.7 + dot(xz, vec2(.21, .16))) * .5 + sin(t * 3.3 + dot(xz, vec2(-.34, .45)) + r.x * 3.) * .25;
+  vec2 lean = vec2(dir.y, -dir.x) * (.25 + r.y * .5) + vec2(.6, .35) * gust * .55;
+  float wide = .022 + .012 * d / 10.;
+  vec3 p = vec3(xz.x, y, xz.y);
+  p.xz += dir * s * wide * (1. - h * .45) + lean * tall * h * h;
+  p.y += tall * h * (1. - .18 * dot(lean, lean));
+  float q = clamp(far.r * 1.3 - .25 + (big.g - .5) * .9, 0., 1.);
+  vec3 c = mix(uLow.rgb, uHigh.rgb, q) * (.80 + .26 * mid.r);
+  c = mix(c, c * vec3(1.30, 1.10, .62), smoothstep(.45, .8, big.a) * .6);
+  c = mix(c, c * vec3(.62, .84, .74), smoothstep(.52, .30, big.b + (mid.g - .5) * .5) * .55);
+  vBlade = c * mix(.62, 1.55, h) * (.85 + .3 * r.y) + vec3(.05, .04, .0) * h * step(.86, r2.x);
+  vUp = normalize(n + vec3(dir.y, 0., -dir.x) * .35 * s);
+  vPos = p; vTall = facts.b;
+  gl_Position = uViewProj * vec4(p, 1.);
+}
+"""
+
+priv const GLSL_GRASS_FS: str = """
+in vec3 vPos;
+in vec3 vBlade;
+in vec3 vUp;
+in float vTall;
+out vec4 oColor;
+void main() {
+  vec3 n = normalize(vUp), v = normalize(vPos - uEye.xyz);
+  float sun = sunlight(vPos, vec3(0., 1., 0.)) * vTall;
+  vec3 up = textureLod(uIrr, n, 0.).rgb;
+  float through = pow(max(dot(v, uSunDir.xyz), 0.), 3.);
+  vec3 c = vBlade * (uSun.rgb * sun * (max(dot(n, uSunDir.xyz), 0.) + through * .8) + up + lamps(vPos, vec3(0., 1., 0.)));
+  oColor = vec4(foggy(c, vPos), 1.);
+}
+"""
+
+priv const GLSL_WATER_VS: str = """
+out vec3 vPos;
+void main() {
+  vec2 q = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2. - 1.;
+  vPos = vec3(uEye.x + q.x * 9000., uLand.y, uEye.z + q.y * 9000.);
+  gl_Position = uViewProj * vec4(vPos, 1.);
+}
+"""
+
+priv const GLSL_WATER_FS: str = """
+in vec3 vPos;
+uniform sampler2D uNoise;
+uniform sampler2D uWaves;    // normal x and z, height, foam
+uniform sampler2D uMask;
+out vec4 oColor;
+void main() {
+  vec2 p = vPos.xz; float t = uEye.w;
+  vec3 v = uEye.xyz - vPos; float d = length(v); v /= d;
+  float inside = step(max(abs(p.x), abs(p.y)), uLand.x * .5 - 1.);
+  float deep = mix(12., uLand.y - heightAt(p), inside);
+  if (deep < -.3) discard;
+  if (uLamp.w > .5) {
+    // lava: dark plates that drift apart, bright where they part
+    vec2 q = p * .035 + vec2(t * .006, -t * .004);
+    vec4 a = texture(uWaves, q), b = texture(uWaves, q * 2.7 + a.xy * .10 + t * .003);
+    float heat = clamp(a.a * .75 + b.a * .45 - .12 + (texture(uNoise, p * .009 - t * .002).r - .5) * .9, 0., 1.);
+    heat = max(heat, smoothstep(1.4, .0, deep + (b.b - .5)) * inside);
+    heat *= .85 + .15 * sin(t * 1.3 + a.b * 9.);
+    vec3 hot = mix(vec3(.035, .012, .010), uWater.rgb * 1.7, smoothstep(.22, .62, heat)) + vec3(2.6, 1.15, .22) * pow(heat, 4.) * 1.5;
+    oColor = vec4(foggy(hot, vPos), 1.);
+    return;
+  }
+  vec4 w1 = texture(uWaves, p * .061 + t * vec2(.017, .011)), w2 = texture(uWaves, p.yx * .023 - t * vec2(.009, .013)), w3 = texture(uWaves, p * .19 + t * vec2(-.031, .027));
+  float far = smoothstep(30., 420., d);
+  vec2 g = (w1.xy - .5) * .9 + (w2.xy - .5) * 1.1 + (w3.xy - .5) * .6 * (1. - far);
+  float calm = mix(.34, .10, far) * smoothstep(-.1, 1.2, deep);
+  vec3 n = normalize(vec3(g.x * calm, 1., g.y * calm));
+  float nv = max(dot(n, v), .02);
+  float fres = .02 + .98 * pow(1. - nv, 5.) * mix(1., .72, far);
+  vec3 r = reflect(-v, n); r.y = abs(r.y) + .01;
+  vec3 sky = textureLod(uEnv, normalize(r), .6 + far).rgb;
+  vec4 facts = texture(uFacts, landUv(p));
+  float sun = sunlight(vPos, vec3(0., 1., 0.)) * mix(1., facts.b, inside);
+  vec3 h = normalize(v + uSunDir.xyz);
+  float glint = pow(max(dot(n, h), 0.), mix(900., 260., far)) * mix(26., 7., far);
+  // shallow water shows the sand, deep water its own colour
+  float clear_ = exp(-max(deep, 0.) * .42 / max(v.y, .25));
+  vec3 up = textureLod(uIrr, vec3(0., 1., 0.), 0.).rgb;
+  vec3 light = up + uSun.rgb * max(uSunDir.y, 0.) * sun;
+  vec3 body = uWater.rgb * light * .85;
+  vec3 shallow = mix(uWater.rgb, vec3(.10, .62, .55), .55) * light * .62;
+  body = mix(body, shallow, smoothstep(.02, .55, clear_));
+  // light through the tops of the waves
+  body += shallow * smoothstep(.52, .9, w1.z * .5 + w2.z * .5) * .35 * sun;
+  // foam: a line that comes and goes along the shore, and lace behind it
+  float lace = texture(uWaves, p * .13 + g * .12).a;
+  float roll = deep * 1.15 + (w2.z - .5) * 1.1 + sin(t * .8 + texture(uNoise, p * .012).r * 9.) * .28;
+  float foam = smoothstep(.42, .10, abs(roll - .30)) * smoothstep(.25, .6, lace + .25);
+  foam = max(foam, smoothstep(1.5, .1, roll) * smoothstep(.52, .78, lace) * .8);
+  foam = max(foam, smoothstep(.62, .85, w1.z * w2.z * 2.2) * smoothstep(.55, .8, lace) * .35 * (1. - far));
+  foam *= inside * step(-.2, deep);
+  vec3 c = mix(body, sky, fres) + uSun.rgb * glint * sun;
+  c = mix(c, vec3(.88) * light * .8, foam);
+  float a = clamp(1. - clear_ * .92 + fres, 0., 1.);
+  a = max(a, foam) * smoothstep(-.12, .10, deep);
+  oColor = vec4(foggy(c, vPos) * a, a);
+}
+"""

@@ -45,6 +45,12 @@ pub struct Kart {
     /// The next gate to pass, so nobody can cut most of the lap.
     pub gate: u8 = 0
     pub s: f32 = 0.0
+    /// How many times the item can still be used after this one.
+    pub more: u8 = 0
+    /// Top speed compared with normal. The world raises it a little for whoever is far behind.
+    pub pace: f32 = 1.0
+    /// Seconds since this kart left the course. After a few it is put back.
+    pub lost: f32 = 0.0
 }
 
 /// Things that happened to a kart in a tick. The phone turns them into sound, sparks and vibration.

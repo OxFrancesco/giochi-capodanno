@@ -1,0 +1,229 @@
+/// Meshes for everything a pack can bring, so the game looks right before the packs arrive or when one is missing.
+/// Karts: along -Z, origin on the ground, wheels at the places that `Renderer.kart` uses.
+namespace engine
+
+priv fn add_stand_ins(mut r: Renderer) needs { Host } {
+    let plain = r.material(Material { roughness: 0.6 })
+    let box_look = r.material(Material { look: .ItemBox, flags: FLAG_BLEND | FLAG_NO_SHADOW })
+    let shield = r.material(Material { look: .Shield, flags: FLAG_BLEND | FLAG_NO_SHADOW, color: math.Vec4.new(0.5, 0.85, 1.0, 1.0) })
+    let front = two_levels(mut r, wheel_mesh(0.30, 0.20), 0.07)
+    let rear = two_levels(mut r, wheel_mesh(0.34, 0.27), 0.08)
+    for i in 0..8u32 {
+        let near = two_levels(mut r, kart_mesh(i), 0.055)
+        r.put_model(1 + i, [PackPart { mesh: near, material: plain.n }, PackPart { mesh: front, material: plain.n }, PackPart { mesh: rear, material: plain.n }], false, false)
+        r.put_model(11 + i, [PackPart { mesh: two_levels(mut r, driver_mesh(i), 0.05), material: plain.n }], false, false)
+    }
+    for i in 0..7u32 {
+        let glass = i == 5
+        r.put_model(21 + i, [PackPart { mesh: r.mesh(item_mesh(i)).n, material: if glass { shield.n } else { plain.n } }], false, false)
+    }
+    let cube = MeshData.new()
+    cube.block(put(0.0, 0.0, 0.0), math.Vec3.splat(0.52), 0.09, 2, Paint { color: 0xffff_ffff, mat: 0 })
+    r.put_model(30, [PackPart { mesh: r.mesh(cube).n, material: box_look.n }], false, false)
+    // a bubble around a kart
+    let ball = MeshData.new()
+    ball.ball(sized(0.0, 0.55, 0.0, 1.0, 0.85, 1.2), 1.15, 32, Paint { color: 0xffff_ffff, mat: 0 })
+    r.put_model(SHIELD_MODEL, [PackPart { mesh: r.mesh(ball).n, material: shield.n }], false, false)
+    add_scenery_stand_ins(mut r)
+}
+
+priv fn two_levels(mut r: Renderer, data: MeshData, cell: f32) -> u32 needs { Host } {
+    let near = r.mesh(data)
+    let far = r.mesh(data.thin(cell))
+    r.farther(near, far, KART_FAR)
+    near.n
+}
+
+/// A bubble around a kart, drawn with the kart's own place and `extra.y` for fading.
+pub const SHIELD_MODEL: u32 = 40
+
+priv const RUBBER: Paint = paint(0.018, 0.018, 0.021, 0.82, 0.0, 0.0)
+priv const DARK: Paint = paint(0.03, 0.032, 0.038, 0.45, 0.0, 0.0)
+priv const STEEL: Paint = paint(0.62, 0.64, 0.68, 0.24, 1.0, 0.0)
+priv const BODY: Paint = paint(0.95, 0.95, 0.95, 0.20, 0.0, 1.0)
+priv const WHITE_TRIM: Paint = paint(0.86, 0.86, 0.84, 0.28, 0.0, 0.0)
+
+/// The axle along X, the outer face towards +X.
+priv fn wheel_mesh(r: f32, wide: f32) -> MeshData {
+    let m = MeshData.new()
+    // lathes turn about y: lay it down so that up becomes +X
+    let lay = math.Transform.from_rotation_z(-1.5707964)
+    let h = wide * 0.5
+    let tyre: [math.Vec2; 10] = [
+        math.Vec2.new(r * 0.60, -h * 0.80), math.Vec2.new(r * 0.80, -h), math.Vec2.new(r * 0.94, -h * 0.86), math.Vec2.new(r, -h * 0.55), math.Vec2.new(r, -0.001)
+        math.Vec2.new(r, h * 0.55), math.Vec2.new(r * 0.94, h * 0.86), math.Vec2.new(r * 0.80, h), math.Vec2.new(r * 0.62, h * 0.86), math.Vec2.new(r * 0.60, h * 0.4)
+    ]
+    m.lathe(lay, tyre, 24, RUBBER)
+    let band: [math.Vec2; 2] = [math.Vec2.new(r * 0.84, h * 1.005), math.Vec2.new(r * 0.79, h * 1.012)]
+    m.lathe(lay, band, 24, paint(0.8, 0.8, 0.78, 0.6, 0.0, 0.0))
+    let rim: [math.Vec2; 5] = [math.Vec2.new(r * 0.61, h * 0.90), math.Vec2.new(r * 0.55, h * 0.92), math.Vec2.new(r * 0.50, h * 0.55), math.Vec2.new(r * 0.18, h * 0.50), math.Vec2.new(0.0, h * 0.50)]
+    m.lathe(lay, rim, 24, DARK)
+    let back: [math.Vec2; 3] = [math.Vec2.new(0.0, -h * 0.7), math.Vec2.new(r * 0.5, -h * 0.7), math.Vec2.new(r * 0.62, -h * 0.8)]
+    m.lathe(lay, back, 16, DARK)
+    for i in 0..5 {
+        let a = i.to_f32() * 1.2566371
+        let spoke = math.Transform.from_rotation_x(a).mul(put(h * 0.62, r * 0.33, 0.0))
+        m.block(spoke, math.Vec3.new(h * 0.16, r * 0.24, r * 0.075), 0.012, 1, STEEL)
+    }
+    let hub: [math.Vec2; 4] = [math.Vec2.new(r * 0.17, h * 0.4), math.Vec2.new(r * 0.17, h * 0.88), math.Vec2.new(r * 0.12, h * 0.98), math.Vec2.new(0.0, h * 1.0)]
+    m.lathe(lay, hub, 14, paint(0.95, 0.95, 0.95, 0.25, 0.0, 1.0))
+    m
+}
+
+/// Eight bodies from the same parts: nose, pods, wing and engine differ.
+priv fn kart_mesh(which: u32) -> MeshData {
+    let m = MeshData.new()
+    let long: f32 = [0.0f32, 0.10, -0.06, 0.14, 0.02, -0.10, 0.06, -0.02][which.to_u64()]
+    let fat: f32 = [1.0f32, 0.88, 1.12, 0.92, 1.06, 1.16, 0.96, 1.02][which.to_u64()]
+    // floor and bumpers
+    m.block(put(0.0, 0.17, -0.02), math.Vec3.new(0.40, 0.045, 0.98), 0.04, 2, DARK)
+    m.pipe([math.Vec3.new(-0.44, 0.24, -1.02), math.Vec3.new(-0.30, 0.22, -1.20 - long), math.Vec3.new(0.0, 0.215, -1.25 - long), math.Vec3.new(0.30, 0.22, -1.20 - long), math.Vec3.new(0.44, 0.24, -1.02)], 0.035, 10, STEEL)
+    m.pipe([math.Vec3.new(-0.46, 0.30, 0.98), math.Vec3.new(-0.36, 0.32, 1.12), math.Vec3.new(0.36, 0.32, 1.12), math.Vec3.new(0.46, 0.30, 0.98)], 0.035, 10, STEEL)
+    // nose: three rounded blocks that flow into each other
+    m.block(turned(0.0, 0.33, -0.86 - long * 0.5, -0.10, 0.0, 0.0), math.Vec3.new(0.27 * fat, 0.12, 0.34 + long * 0.5), 0.115, 4, BODY)
+    m.block(turned(0.0, 0.42, -0.52, -0.16, 0.0, 0.0), math.Vec3.new(0.33 * fat, 0.13, 0.30), 0.12, 4, BODY)
+    m.block(turned(0.0, 0.415, -0.86 - long * 0.5, -0.16, 0.0, 0.0), math.Vec3.new(0.085, 0.055, 0.33), 0.05, 3, WHITE_TRIM)
+    if which % 3 != 1 { m.block(put(0.0, 0.21, -1.10 - long), math.Vec3.new(0.56, 0.028, 0.14), 0.026, 2, BODY) }
+    // number plate, headlights
+    m.block(turned(0.0, 0.50, -0.70, -0.42, 0.0, 0.0), math.Vec3.new(0.13, 0.015, 0.11), 0.014, 1, WHITE_TRIM)
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.ball(sized(s * 0.19 * fat, 0.37, -1.10 - long, 1.0, 0.85, 0.7), 0.065, 14, glowing(1.0, 0.93, 0.76, 0.28))
+        // side pods with a dark mouth
+        m.block(put(s * 0.52 * fat, 0.33, 0.04), math.Vec3.new(0.15, 0.13, 0.44), 0.11, 4, BODY)
+        m.block(put(s * 0.52 * fat, 0.34, -0.36), math.Vec3.new(0.10, 0.075, 0.06), 0.05, 2, DARK)
+        m.block(put(s * (0.52 * fat + 0.135), 0.34, 0.06), math.Vec3.new(0.02, 0.05, 0.30), 0.018, 1, WHITE_TRIM)
+        // axles and exhausts
+        m.bar(math.Vec3.new(s * 0.24, 0.27, -0.78), math.Vec3.new(s * 0.56, 0.30, -0.78), 0.035, 0.03, 8, STEEL)
+        m.bar(math.Vec3.new(s * 0.20, 0.34, 0.66), math.Vec3.new(s * 0.55, 0.34, 0.66), 0.045, 0.045, 8, STEEL)
+        m.pipe([math.Vec3.new(s * 0.20, 0.46, 0.62), math.Vec3.new(s * 0.30, 0.44, 0.86), math.Vec3.new(s * 0.30, 0.46, 1.08), math.Vec3.new(s * 0.30, 0.49, 1.20)], 0.055, 12, STEEL)
+        m.ball(sized(s * 0.30, 0.49, 1.20, 1.0, 1.0, 0.25), 0.046, 10, paint(0.01, 0.01, 0.01, 0.9, 0.0, 0.0))
+        m.block(put(s * 0.38, 0.35, 1.02), math.Vec3.new(0.06, 0.035, 0.03), 0.025, 2, glowing(1.0, 0.03, 0.02, 0.32))
+    }
+    // seat
+    m.block(turned(0.0, 0.36, 0.14, 0.0, 0.0, 0.0), math.Vec3.new(0.25, 0.08, 0.24), 0.07, 3, DARK)
+    m.block(turned(0.0, 0.62, 0.38, -0.22, 0.0, 0.0), math.Vec3.new(0.25, 0.27, 0.07), 0.065, 3, DARK)
+    m.block(turned(0.0, 0.64, 0.455, -0.22, 0.0, 0.0), math.Vec3.new(0.20, 0.20, 0.03), 0.028, 2, BODY)
+    // engine
+    m.block(put(0.0, 0.46, 0.74), math.Vec3.new(0.21, 0.13, 0.20), 0.06, 3, DARK)
+    for i in 0..3 { m.block(put(0.0, 0.60 + i.to_f32() * 0.045, 0.74), math.Vec3.new(0.16, 0.012, 0.15), 0.01, 1, STEEL) }
+    m.ball(sized(0.0, 0.78, 0.74, 1.0, 0.5, 1.0), 0.12, 16, BODY)
+    // steering wheel
+    m.bar(math.Vec3.new(0.0, 0.46, -0.52), math.Vec3.new(0.0, 0.64, -0.25), 0.022, 0.022, 8, STEEL)
+    let ring: Vec<math.Vec3> = []
+    for i in 0..15 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() * 6.2831855 / 14.0)
+        ring.push(math.Vec3.new(s * 0.135, 0.645 + c * 0.112, -0.245 + c * 0.074))
+    }
+    m.pipe(ring, 0.02, 8, RUBBER)
+    // wing
+    if which % 2 == 0 {
+        for i in 0..2 {
+            let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+            m.block(turned(s * 0.28, 0.74, 0.98, 0.2, 0.0, 0.0), math.Vec3.new(0.018, 0.17, 0.05), 0.016, 1, DARK)
+            m.block(put(s * 0.53, 0.93, 1.05), math.Vec3.new(0.02, 0.11, 0.17), 0.018, 2, WHITE_TRIM)
+        }
+        m.block(turned(0.0, 0.93, 1.04, 0.18, 0.0, 0.0), math.Vec3.new(0.52, 0.022, 0.14), 0.02, 2, BODY)
+    }
+    m
+}
+
+/// Sits in the seat of any kart. Skin, suit and headwear differ.
+priv fn driver_mesh(which: u32) -> MeshData {
+    let m = MeshData.new()
+    let i = which.to_u64()
+    let skins: [Paint; 4] = [paint(0.80, 0.50, 0.34, 0.55, 0.0, 0.0), paint(0.42, 0.22, 0.13, 0.55, 0.0, 0.0), paint(0.88, 0.62, 0.46, 0.55, 0.0, 0.0), paint(0.60, 0.35, 0.21, 0.55, 0.0, 0.0)]
+    let skin = skins[i % 4]
+    let suit = paint(0.93, 0.93, 0.93, 0.55, 0.0, 1.0)
+    let second = [paint(0.90, 0.88, 0.82, 0.5, 0.0, 0.0), paint(0.06, 0.07, 0.10, 0.5, 0.0, 0.0), paint(0.95, 0.66, 0.08, 0.5, 0.0, 0.0)][i % 3]
+    // body and legs
+    m.block(turned(0.0, 0.66, 0.17, -0.12, 0.0, 0.0), math.Vec3.new(0.185, 0.20, 0.135), 0.13, 4, suit)
+    m.block(turned(0.0, 0.68, 0.045, -0.12, 0.0, 0.0), math.Vec3.new(0.05, 0.16, 0.02), 0.018, 1, second)
+    for k in 0..2 {
+        let s: f32 = if k == 0 { -1.0 } else { 1.0 }
+        m.pipe([math.Vec3.new(s * 0.10, 0.48, 0.10), math.Vec3.new(s * 0.14, 0.54, -0.16), math.Vec3.new(s * 0.13, 0.46, -0.40)], 0.078, 12, suit)
+        m.pipe([math.Vec3.new(s * 0.19, 0.80, 0.14), math.Vec3.new(s * 0.27, 0.68, 0.0), math.Vec3.new(s * 0.20, 0.655, -0.13), math.Vec3.new(s * 0.13, 0.665, -0.23)], 0.058, 12, suit)
+        m.ball(put(s * 0.13, 0.67, -0.245), 0.068, 14, second)
+        m.ball(put(s * 0.195, 0.80, 0.14), 0.085, 14, suit)
+    }
+    m.bar(math.Vec3.new(0.0, 0.84, 0.17), math.Vec3.new(0.0, 0.94, 0.15), 0.06, 0.06, 12, skin)
+    // a big head reads well from behind and from far
+    m.ball(sized(0.0, 1.09, 0.11, 1.0, 0.98, 0.98), 0.215, 28, skin)
+    for k in 0..2 {
+        let s: f32 = if k == 0 { -1.0 } else { 1.0 }
+        m.ball(sized(s * 0.078, 1.10, -0.088, 0.75, 1.15, 0.5), 0.043, 14, paint(0.93, 0.93, 0.93, 0.2, 0.0, 0.0))
+        m.ball(sized(s * 0.074, 1.10, -0.106, 0.75, 1.1, 0.4), 0.026, 12, paint(0.01, 0.01, 0.015, 0.1, 0.0, 0.0))
+        m.ball(put(s * 0.212, 1.08, 0.12), 0.045, 10, skin)
+    }
+    m.ball(put(0.0, 1.06, -0.115), 0.03, 10, skin)
+    // helmet, cap, hair or goggles
+    let shell: Vec<math.Vec2> = []
+    for k in 0..9 {
+        let a = 1.45 + k.to_f32() / 8.0 * (3.1415927 - 1.45)
+        let (s, c) = std.f32.sin_cos(a)
+        shell.push(math.Vec2.new(std.f32.max(s, 0.0) * 0.245, -c * 0.245))
+    }
+    let tip = turned(0.0, 1.09, 0.12, 0.28, 0.0, 0.0)
+    if i % 4 == 0 {
+        m.lathe(tip, shell, 28, paint(0.95, 0.95, 0.95, 0.12, 0.0, 1.0))
+        m.block(tip.mul(put(0.0, 0.225, 0.0)), math.Vec3.new(0.035, 0.035, 0.18), 0.03, 2, second)
+        m.block(tip.mul(turned(0.0, 0.06, -0.225, 0.25, 0.0, 0.0)), math.Vec3.new(0.17, 0.018, 0.075), 0.016, 2, second)
+    } else if i % 4 == 1 {
+        m.lathe(tip, shell, 28, second)
+        m.block(tip.mul(turned(0.0, 0.03, -0.27, 0.12, 0.0, 0.0)), math.Vec3.new(0.15, 0.014, 0.12), 0.013, 2, suit)
+        m.ball(tip.mul(put(0.0, 0.245, 0.0)), 0.03, 10, suit)
+    } else if i % 4 == 2 {
+        let hair = paint(0.12, 0.05, 0.02, 0.7, 0.0, 0.0)
+        m.lathe(tip, shell, 28, hair)
+        for k in 0..2 { m.ball(sized((if k == 0 { -1.0 } else { 1.0 }) * 0.24, 1.16, 0.20, 1.0, 1.0, 1.0), 0.095, 14, hair) }
+        m.pipe([math.Vec3.new(-0.21, 1.14, 0.02), math.Vec3.new(-0.12, 1.21, -0.10), math.Vec3.new(0.12, 1.21, -0.10), math.Vec3.new(0.21, 1.14, 0.02)], 0.026, 8, suit)
+    } else {
+        m.lathe(tip, shell, 28, suit)
+        for k in 0..2 { m.lathe(turned((if k == 0 { -1.0 } else { 1.0 }) * 0.085, 1.20, -0.10, -1.2, 0.0, 0.0), [math.Vec2.new(0.0, 0.03), math.Vec2.new(0.055, 0.03), math.Vec2.new(0.07, 0.0)], 14, paint(0.05, 0.2, 0.3, 0.06, 0.6, 0.0)) }
+    }
+    m
+}
+
+/// In the order of `Item`, without `None`: can, three cans, cork, seeker, spill, bubble, storm.
+priv fn item_mesh(i: u32) -> MeshData {
+    let m = MeshData.new()
+    let red = paint(0.85, 0.05, 0.04, 0.22, 0.3, 0.0)
+    match i {
+        0 => can_at(mut m, 0.0, 0.0)
+        1 => {
+            can_at(mut m, -0.2, 0.1)
+            can_at(mut m, 0.2, 0.1)
+            can_at(mut m, 0.0, -0.22)
+        }
+        2 => {
+            let lie = turned(0.0, 0.25, 0.25, -1.5707964, 0.0, 0.0)
+            m.lathe(lie, [math.Vec2.new(0.0, 0.0), math.Vec2.new(0.15, 0.0), math.Vec2.new(0.17, 0.03), math.Vec2.new(0.17, 0.26), math.Vec2.new(0.24, 0.34), math.Vec2.new(0.25, 0.46), math.Vec2.new(0.18, 0.56), math.Vec2.new(0.0, 0.60)], 22, paint(0.62, 0.40, 0.20, 0.8, 0.0, 0.0))
+        }
+        3 => {
+            let lie = turned(0.0, 0.3, 0.35, -1.5707964, 0.0, 0.0)
+            m.lathe(lie, [math.Vec2.new(0.0, 0.0), math.Vec2.new(0.12, 0.0), math.Vec2.new(0.16, 0.10), math.Vec2.new(0.16, 0.45), math.Vec2.new(0.10, 0.66), math.Vec2.new(0.0, 0.76)], 22, red)
+            for k in 0..4 {
+                let fin = lie.mul(math.Transform.from_rotation_y(k.to_f32() * 1.5707964)).mul(put(0.20, 0.10, 0.0))
+                m.block(fin, math.Vec3.new(0.09, 0.09, 0.015), 0.014, 1, WHITE_TRIM)
+            }
+        }
+        4 => {
+            m.lathe(sized(0.0, 0.0, 0.0, 1.0, 1.0, 0.85), [math.Vec2.new(0.75, 0.01), math.Vec2.new(0.66, 0.05), math.Vec2.new(0.40, 0.075), math.Vec2.new(0.0, 0.08)], 28, paint(0.95, 0.35, 0.03, 0.05, 0.0, 0.0))
+            m.lathe(put(0.62, 0.0, 0.38), [math.Vec2.new(0.24, 0.01), math.Vec2.new(0.18, 0.045), math.Vec2.new(0.0, 0.05)], 18, paint(0.95, 0.35, 0.03, 0.05, 0.0, 0.0))
+        }
+        5 => m.ball(put(0.0, 0.4, 0.0), 0.4, 28, Paint { color: 0xffff_ffff, mat: 0 })
+        _ => {
+            for k in 0..5 {
+                let (s, c) = std.f32.sin_cos(k.to_f32() * 1.2566371)
+                m.ball(sized(s * 0.24, 0.55 + 0.05 * c, c * 0.14, 1.0, 0.8, 1.0), 0.20, 16, paint(0.30, 0.33, 0.42, 0.9, 0.0, 0.0))
+            }
+            for p in [0.42f32, 0.24] { m.quad(math.Vec3.new(-0.02, p - 0.2, 0.0), math.Vec3.new(0.06, p - 0.2, 0.0), math.Vec3.new(0.10, p, 0.0), math.Vec3.new(0.0, p, 0.0), glowing(1.0, 0.85, 0.2, 0.8)) }
+        }
+    }
+    m
+}
+
+priv fn can_at(mut m: MeshData, x: f32, z: f32) {
+    m.lathe(put(x, 0.0, z), [math.Vec2.new(0.0, 0.02), math.Vec2.new(0.13, 0.02), math.Vec2.new(0.165, 0.07), math.Vec2.new(0.165, 0.50), math.Vec2.new(0.13, 0.56), math.Vec2.new(0.125, 0.53), math.Vec2.new(0.0, 0.53)], 24, paint(0.85, 0.05, 0.04, 0.22, 0.3, 0.0))
+    m.lathe(put(x, 0.0, z), [math.Vec2.new(0.167, 0.20), math.Vec2.new(0.167, 0.36)], 24, paint(0.9, 0.9, 0.88, 0.25, 0.2, 0.0))
+}

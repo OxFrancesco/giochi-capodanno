@@ -1,0 +1,349 @@
+/// The whole game on one phone. `race_frame` moves it on and draws it.
+namespace client
+
+@derive(Copy, Eq)
+pub enum Screen { Home, Code, Setup, Race }
+
+/// The road to the server.
+@derive(Copy, Eq)
+pub enum Link { Off, Opening, Open, Lost }
+
+/// Where a race stands. `Tour` shows the course, `Lights` counts down, `Done` is after your own finish.
+@derive(Copy, Eq)
+pub enum Phase { Tour, Lights, Drive, Done }
+
+const LIGHTS: f32 = 3.0
+const TOUR: f32 = 5.0
+
+/// Something that happened to a kart that is still on its way to the screen.
+@derive(Copy)
+priv struct Later { tick: u32, kart: u8, what: rules.Happening }
+
+@derive(Copy)
+pub struct Racer {
+    pub body: Body = Body {}
+    pub look: u8 = 0
+    /// Level of the drift now, 0 to 3.
+    pub level: u8 = 0
+    /// 0 until it has crossed the line for the last time.
+    pub place: u8 = 0
+    pub ms: u32 = 0
+    /// Where on its way around it is, in metres since the start.
+    pub way: f32 = 0.0
+    pub under: rules.Surface = .Road
+}
+
+pub struct Game {
+    pub r: engine.Renderer
+    pub f: engine.Frame
+    pub input: engine.Input
+    pub sparks: engine.Sparks
+    pub ui: Ui
+    pub page: engine.Page
+    pub dpr: f32
+    pub lang: Lang = .It
+    pub dice: Dice = Dice {}
+    pub eye: Eye
+
+    /// Milliseconds of the page's clock, and seconds since the last frame.
+    pub now: f64 = 0.0
+    pub dt: f32 = 0.0
+    pub acc: f32 = 0.0
+
+    // who plays
+    pub name: str = ""
+    pub look: u8 = 0
+
+    // what is on the screen
+    pub screen: Screen = .Home
+    pub since: f32 = 0.0
+    /// A line at the top for a few seconds: why something did not work.
+    pub note: Option<Word> = .None
+    pub note_left: f32 = 0.0
+    /// What is typed in the field of this screen.
+    pub code: str = ""
+    pub typing: bool = false
+    pub scratch: str = ""
+
+    // the course on the screen: none or one
+    pub stage: Vec<Stage>
+    /// Frames with the loading line still to show before the course is built, so the line is really seen.
+    pub hold: u8 = 2
+
+    // the room. `alone` is a race without a server
+    pub alone: bool = true
+    pub settings: rules.Settings = rules.Settings {}
+    pub players: Vec<rules.Player>
+    pub link: Link = .Off
+    pub retry: f32 = 0.0
+    /// This phone opened the room, and still has to say which race it wants.
+    pub opened: bool = false
+    pub link_down: f32 = 0.0
+    /// Seconds since you changed the settings of the room.
+    pub since_set: f32 = 9.0
+    pub tries: u32 = 0
+    pub room: str = ""
+    pub token: str = ""
+    pub id: u8 = 0
+    pub host: u8 = 0
+    pub out: std.bytes.Bytes
+    pub ping: f32 = 0.0
+    pub clock: Clock = Clock {}
+    pub go_tick: u32 = 0
+    pub predictor: Vec<Predictor>
+    pub others: Others
+    pub last: Vec<rules.Controls>
+    later: Vec<Later>
+    pub boxes: u64 = 0
+
+    // the race on this phone
+    pub world: Vec<rules.World>
+    pub was: Vec<rules.Kart>
+    pub wants: Vec<rules.Controls>
+    pub happened: Vec<(u8, rules.Happening)>
+    pub mine: Vec<rules.Happening>
+    pub karts: Vec<rules.Kart>
+    pub racers: Vec<Racer>
+    pub me: u64 = 0
+    pub phase: Phase = .Tour
+    /// Seconds until the start, below 0 after it.
+    pub to_go: f32 = 0.0
+    pub lit: u8 = 0
+    /// Seconds since your own finish.
+    pub over: f32 = 0.0
+    pub hud: Hud
+    pub demo: bool = false
+    /// The panel with the way out and the switches is open.
+    pub paused: bool = false
+    pub music: bool = true
+    pub sounds: bool = true
+    pub tilt: bool = false
+    /// The last thing that pointed was a mouse, so there are no thumbs to draw buttons for.
+    pub mouse: bool = false
+    /// Parts of the screen where the browser wants its call inside the tap itself, not a frame later.
+    pub hot: Vec<Hot>
+    pub slowest: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+pub enum Act { Name, Code, Share, Tilt }
+
+@derive(Copy)
+pub struct Hot { pub at: engine.Rect, pub act: Act }
+
+const NOBODY: rules.Kart = rules.Kart { at: math.Vec3.ZERO, vel: math.Vec3.ZERO, yaw: 0.0, up: math.Vec3.Y }
+
+pub fn Game.new(w: f32, h: f32, dpr: f32) -> Game needs { engine.Host } {
+    let camera = engine.Camera { at: math.Vec3.ZERO, look: math.Vec3.X }
+    let light = engine.Light { sun_dir: math.Vec3.Y, sun: math.Vec3.ONE, ambient: math.Vec3.ONE, fog: math.Vec3.splat(0.1), fog_far: 500.0 }
+    let f = engine.Frame.new(camera, light)
+    f.quads.reserve(2048)
+    f.instances.reserve(1024)
+    f.particles.reserve(2048)
+    f.draws.reserve(512)
+    let r = engine.Renderer.new((w * dpr).to_u32(), (h * dpr).to_u32(), .High)
+    let g = Game {
+        r: move r, f: move f, input: engine.Input.new(w, h), sparks: engine.Sparks.new(1600), ui: Ui.new()
+        page: engine.Page { w, h }, dpr, eye: Eye.new(), stage: [], players: []
+        out: std.bytes.Bytes.with_capacity(512), predictor: [], others: Others.new(), last: Vec.with_capacity<rules.Controls>(40)
+        later: Vec.with_capacity<Later>(128), world: []
+        was: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), wants: Vec.with_capacity<rules.Controls>(rules.MAX_RACERS)
+        happened: Vec.with_capacity<(u8, rules.Happening)>(64), mine: Vec.with_capacity<rules.Happening>(32)
+        karts: Vec.with_capacity<rules.Kart>(rules.MAX_RACERS), racers: Vec.with_capacity<Racer>(rules.MAX_RACERS), hud: Hud {}, hot: Vec.with_capacity<Hot>(8), mouse: w >= 1000.0
+    }
+    g.remember()
+    engine.Host.host_fetch(1, "packs/common.pack")
+    g
+}
+
+/// The name and the kart from last time, and what the address asks for.
+priv fn Game.remember(mut g: Game) needs { engine.Host } {
+    g.name = load("name")
+    g.dice.state ^= (engine.Host.host_now() * 4096.0).to_u64().to_u32() | 1
+    // Somebody new gets any driver, so that a room of new people is not all in one colour.
+    g.look = if load("look").len() == 1 { load("look").byte(0) & 63 } else { let _ = g.dice.roll()
+        (g.dice.roll() * 63.99).to_u8() }
+    g.music = load("music") != "0"
+    g.sounds = load("sounds") != "0"
+    g.volume()
+    g.ui.sound.song(.Lobby)
+    let address = address_now()
+    let lang = query(address, "lang") ?? ""
+    let b: [u8; 16] = [0; 16]
+    let spoken = engine.Host.host_language(mut b).to_u64()
+    let italian = lang == "it" || lang != "en" && spoken >= 2 && b[0] == 'i' && b[1] == 't'
+    g.lang = if italian { .It } else { .En }
+    if query(address, "name") is .Some(n) { g.name = n }
+    if query(address, "course") is .Some(n) { g.settings.course = number(n, 3) }
+    if query(address, "laps") is .Some(n) { g.settings.laps = std.num.max(number(n, 9), 1) }
+    if query(address, "bots") is .Some(n) { g.settings.bots = number(n, 11) }
+    // The computer holds the wheel: for the tests.
+    g.demo = query(address, "drive") is .Some(_)
+    if query(address, "r") is .Some(room) { g.code = room }
+    g.token = load("token")
+    // A page that was reloaded in the middle of a race goes straight back to its seat.
+    if !g.code.is_empty() && !g.token.is_empty() && load("room") == g.code { g.join(g.code.clone()) }
+    if query(address, "offline") is .Some(_) {
+        g.start_alone()
+    }
+}
+
+pub fn Game.volume(mut g: Game) { g.ui.sound.volume(if g.music { 1.0 } else { 0.0 }, if g.sounds { 1.0 } else { 0.0 }) }
+
+/// One raw event. What a browser only allows inside a tap is done here, before the next frame.
+pub fn Game.event(mut g: Game, data: [u8]) needs { engine.Host } {
+    g.input.event(data)
+    // A key or a finger: only then a browser lets the sound start.
+    if data.len() > 0 && (data[0] == 1 || data[0] == 3 && data.len() > 1 && data[1] != 1) { engine.Host.host_sound_start() }
+    if data.len() >= 16 && data[0] == 3 { g.mouse = data[2] == 0 }
+    // 3 is a finger, 2 that it went up.
+    if data.len() < 16 || data[0] != 3 || data[1] != 2 { return }
+    let x = std.f32.from_bits(std.bytes.load_u32_le(data, 8))
+    let y = std.f32.from_bits(std.bytes.load_u32_le(data, 12))
+    for h in g.hot {
+        if !h.at.has(x, y) { continue }
+        match h.act {
+            .Name => engine.Host.host_type(g.name, 16)
+            .Code => engine.Host.host_type("", 4)
+            .Share => engine.Host.host_share("Turbo Spritz", "/?r=${g.room}")
+            .Tilt => engine.Host.host_tilt()
+        }
+    }
+}
+
+pub fn Game.go(mut g: Game, s: Screen) {
+    g.screen = s
+    g.since = 0.0
+    g.typing = false
+}
+
+/// Thumbs on the glass, not keys or a gamepad.
+pub fn Game.touching(g: Game) -> bool { !g.mouse && g.input.device() is .Touch | .Tilt }
+
+pub fn Game.tell(mut g: Game, w: Word) {
+    g.note = .Some(w)
+    g.note_left = 4.0
+}
+
+pub fn Game.resize(mut g: Game, w: f32, h: f32, dpr: f32) needs { engine.Host } {
+    g.page.w = w
+    g.page.h = h
+    g.dpr = dpr
+    g.r.resize((w * dpr).to_u32(), (h * dpr).to_u32())
+}
+
+/// Which course the background should show.
+priv fn Game.build_if_needed(mut g: Game) -> bool needs { engine.Host } {
+    let have = g.stage.len() > 0 && g.stage[0].index == g.settings.course
+    if have { g.hold = 2; return true }
+    // The menus wait until nobody has pressed the arrows for a moment.
+    if g.screen is .Setup && g.stage.len() > 0 && g.since < 0.7 { return true }
+    if g.hold > 0 {
+        g.hold -= 1
+        // The room stays on the screen, with a word about what takes so long.
+        let quiet = g.screen is .Setup && g.stage.len() > 0
+        if quiet { g.tell(.Loading); g.note_left = 0.2 }
+        return quiet
+    }
+    let index = g.settings.course
+    g.stage.clear()
+    g.sparks.clear()
+    g.stage.push(Stage.build(mut g.r, index))
+    let path = match index { 0 => "packs/lagoon.pack", 1 => "packs/volcano.pack", 2 => "packs/glacier.pack", _ => "packs/skyline.pack" }
+    engine.Host.host_fetch(10 + index.to_u32(), path)
+    g.hold = 2
+    if g.screen is .Race {
+        let shot = g.eye.shot
+        g.eye.cut(shot, 0.0)
+    }
+    true
+}
+
+pub fn Game.asset(mut g: Game, id: u32, data: [u8]) needs { engine.Host } {
+    if data.len() == 0 { return }
+    if id >= 10 && (g.stage.len() == 0 || g.stage[0].index.to_u32() != id - 10) { return }
+    g.r.load(data) catch { engine.BadPack { .. } => engine.Host.host_log("a pack is damaged") }
+    if id == 1 { try { g.take_fonts(data)? } catch { engine.BadPack { .. } => () } }
+}
+
+/// The text and the display face of the common pack. Both are drawn from the one texture that the renderer made.
+priv fn Game.take_fonts(mut g: Game, data: [u8]) fails { engine.BadPack } {
+    let texture = if g.r.font() is .Some(f) { f.texture } else { return }
+    for e in engine.pack_entries(data)? {
+        if e.kind != engine.PACK_FONT { continue }
+        let p = engine.pack_font(data, e)?
+        let font = engine.Font { texture, line: p.line, glyphs: p.glyphs.clone() }
+        if e.id == engine.FONT_DISPLAY { g.ui.big = move font } else { g.ui.font = move font }
+    }
+}
+
+pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
+    let real: f32 = if g.now > 0.0 { ((ms - g.now) / 1000.0).to_f32() } else { 0.0 }
+    g.now = ms
+    g.dt = std.f32.clamp(real, 0.0, 0.1)
+    g.slowest = std.f32.max(g.slowest * 0.995, real)
+    g.since += g.dt
+    g.note_left -= g.dt
+    if g.note_left <= 0.0 { g.note = .None }
+    g.input.frame(g.dt)
+    g.page = g.input.page()
+    g.hot.clear()
+    g.ui.frame(g.input, g.dt)
+    g.f.clear()
+    g.f.points = math.Vec2.new(g.page.w, g.page.h)
+    g.f.wash = math.Vec4.ZERO
+    g.f.speed = 0.0
+    g.keep_link()
+    let built = g.build_if_needed()
+    if g.stage.len() > 0 {
+        let light = light_of(g.stage[0].course.plan().mood)
+        g.f.light = light
+        g.f.time += g.dt
+        if g.screen is .Race { g.race(real) } else { g.show_room() }
+        g.sparks.step(g.dt)
+        g.sparks.fill(mut g.f)
+        g.f.camera = g.eye.camera(g.dt)
+    } else {
+        g.f.wash = math.Vec4.new(0.006, 0.007, 0.009, 1.0)
+    }
+    if !built { g.loading() } else if g.screen is .Race { g.race_screen() } else { g.menu() }
+    g.notice()
+    if !g.ui.sound.is_empty() {
+        engine.Host.host_sound(g.ui.sound.view())
+        g.ui.sound.clear()
+    }
+    if g.ui.buzz > 0 {
+        engine.Host.host_buzz(g.ui.buzz)
+        g.ui.buzz = 0
+    }
+    g.r.draw(mut g.f)
+}
+
+// ---------- the phone's memory and the address ----------
+
+pub fn load(key: str) -> str needs { engine.Host } {
+    let b: [u8; 128] = [0; 128]
+    let n = engine.Host.host_load(key, mut b).to_u64()
+    std.text.from_utf8_slice(b[0..std.num.min(n, 128)]) ?? ""
+}
+
+pub fn save(key: str, value: str) needs { engine.Host } { engine.Host.host_save(key, value) }
+
+priv fn address_now() -> str needs { engine.Host } {
+    let b: [u8; 512] = [0; 512]
+    let n = engine.Host.host_address(mut b).to_u64()
+    std.text.from_utf8_slice(b[0..std.num.min(n, 512)]) ?? ""
+}
+
+/// The value of `key` in the address. `Some("")` when it is there without one.
+pub fn query(address: str, key: str) -> Option<str> {
+    let at = address.find("?") ?? return .None
+    let rest = address[at + 1..].clone()
+    for part in rest.split("&") {
+        let eq = part.find("=") ?? part.len()
+        if part[0..eq] == key { return .Some(if eq < part.len() { part[eq + 1..].clone() } else { "" }) }
+    }
+    .None
+}
+
+priv fn number(s: str, most: u8) -> u8 { std.num.min(std.num.parse_u64(s) ?? 0, most.to_u64()).to_u8() }

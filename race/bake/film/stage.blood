@@ -1,0 +1,57 @@
+/// Puts models in front of a path-traced camera, for looking at them and for the land and the pictures of the courses.
+namespace bloodshot.race
+
+/// A mesh on the tracer's bank with what it is made of.
+pub struct Item { pub mesh: bloodshot.MeshId, pub skin: bloodshot.Material3D }
+pub struct Prop { pub id: u32, pub items: Vec<Item>, pub lo: bloodshot.V3, pub hi: bloodshot.V3 }
+
+/// The tracer does not light what glows, so a faint glow, as in ice, is left out here.
+const SHINES: f32 = 0.085
+pub fn glassy() -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.04, ior: 1.5, thin_thickness: 0.01, transparent_shadows: true, clearcoat: 0.0 } }
+
+/// Splits a model by what shines and what is glass, because the tracer has one glow for each instance.
+pub fn install(mut g: bloodshot.Geometry3D, m: Model, tint: bloodshot.V3, part: Option<u32>) -> Prop fails { bloodshot.Error } {
+    let items: Vec<Item> = []
+    let glows: Vec<(bloodshot.V3, f32)> = []
+    for s in m.solids { for c in s.coat { if c.glow >= SHINES && glows.len() < 24 {
+        let known = false
+        for q in glows { if q.0.distance_sq(c.color) < 0.02 && std.f32.abs(q.1 - c.glow) < 0.05 { known = true } }
+        if !known { glows.push((c.color, c.glow)) }
+    } } }
+    for kind in 0..glows.len() + 2 {
+        let mesh = bloodshot.Mesh3D {}; let paint: Vec<bloodshot.Paint3D> = []
+        for s in m.solids {
+            if part is .Some(k) && s.part != k { continue }
+            let glass = m.finish[s.part.to_u64()] == .Glass
+            if glass != (kind == 1) { continue }
+            let place: Vec<u32> = Vec.filled<u32>(s.mesh.positions.len(), NONE)
+            for t in 0..s.mesh.indices.len() / 3 {
+                let first = s.coat[s.mesh.indices[t * 3].to_u64()]
+                let mine: u64 = if first.glow < SHINES || glass { if glass { 1 } else { 0 } } else {
+                    let near: u64 = 0; let best: f32 = 1.0e9
+                    for q in 0..glows.len() { let d = glows[q].0.distance_sq(first.color) + std.f32.abs(glows[q].1 - first.glow); if d < best { best = d; near = q } }
+                    near + 2
+                }
+                if mine != kind { continue }
+                for j in 0..3u64 {
+                    let k = s.mesh.indices[t * 3 + j].to_u64()
+                    if place[k] == NONE {
+                        place[k] = mesh.positions.len().to_u32()
+                        let p = s.mesh.positions[k]; let uv = s.mesh.uvs[k]; mesh.vertex(p, s.mesh.normals[k], uv.u, uv.v)
+                        let c = s.coat[k]; let t2 = v(mix(1.0, tint.x, c.tint), mix(1.0, tint.y, c.tint), mix(1.0, tint.z, c.tint))
+                        paint.push(bloodshot.Paint3D { tint: v(unit01(c.color.x * t2.x), unit01(c.color.y * t2.y), unit01(c.color.z * t2.z)), source: p, roughness_delta: std.f32.clamp(c.rough - 0.5, -1.0, 1.0), metallic_delta: unit01(c.metal) })
+                    }
+                    mesh.indices.push(place[k])
+                }
+            }
+        }
+        if mesh.indices.len() == 0 { continue }
+        let skin = if kind == 0 { bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.5, base_ior: 1.5 } } else if kind == 1 { glassy() } else {
+            bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.5, emission: glows[kind - 2].0.mul(glows[kind - 2].1 * 10.0) }
+        }
+        items.push(Item { mesh: g.painted_mesh(move mesh, paint.view_of())?, skin })
+    }
+    let (lo, hi) = m.bounds()
+    Prop { id: m.id, items: move items, lo, hi }
+}
+pub fn show(mut s: bloodshot.Scene3D, p: Prop, pose: bloodshot.Transform3D) { for i in p.items { s.instance(i.mesh, pose, i.skin) } }

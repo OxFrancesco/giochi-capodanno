@@ -1,0 +1,37 @@
+/// Which model has which number (rules/MODELS.md), and which course needs it.
+namespace bloodshot.race
+
+pub fn scenery(id: u32) -> Model fails { bloodshot.Error } {
+    let m = Model.new(id, "model $id")
+    match id {
+        100 => palm(mut m), 101 => umbrella_pine(mut m), 102 => cypress(mut m), 103 => bush(mut m), 104 => tall_house(mut m), 105 => wide_house(mut m), 106 => small_house(mut m), 107 => palace(mut m)
+        108 => bell_tower(mut m), 109 => church(mut m), 110 => lamp_post(mut m), 111 => mooring(mut m), 112 => gondola(mut m), 113 => sail_boat(mut m), 114 => umbrella(mut m), 115 => beach_hut(mut m)
+        116 => lighthouse(mut m), 117 => stall(mut m), 118 => bunting(mut m)
+        120 => jungle_tree(mut m), 121 => fern(mut m), 122 => lava_rock(mut m, 1.0, 7), 123 => lava_rock(mut m, 2.7, 31), 124 => burnt_tree(mut m), 125 => basalt(mut m), 126 => vent(mut m), 127 => cave(mut m)
+        128 => idol(mut m)?, 129 => torch(mut m), 130 => stilt_hut(mut m)
+        140 => fir(mut m, 10.0, 5.0, 6, 4), 141 => fir(mut m, 4.5, 2.6, 4, 9), 142 => snowy_rock(mut m), 143 => ice_spike(mut m), 144 => ice_blocks(mut m), 145 => chalet(mut m), 146 => snowman(mut m), 147 => pylon(mut m)
+        148 => road_pole(mut m), 149 => ice_arch(mut m)?
+        160 => tower(mut m), 161 => slim_tower(mut m), 162 => low_block(mut m), 163 => neon_sign(mut m), 164 => street_lamp(mut m), 165 => street_tree(mut m), 166 => gantry(mut m), 167 => van(mut m)
+        _ => fail bloodshot.err(bloodshot.ErrorKind.Verify, "no model $id")
+    }
+    let (lo, hi) = m.bounds(); let big = hi.sub(lo).length()
+    m.settle(Shade { reach: std.f32.clamp(big * 0.28, 0.8, 7.0), rays: 48, floor: .Some(0.0), dark: 0.22 }, [])
+    m
+}
+/// Every model that a course may use, also ones it does not place yet.
+pub fn models_of(course: str) -> Vec<u32> {
+    match course {
+        "lagoon" => [100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118]
+        "volcano" => [100, 103, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130]
+        "glacier" => [140, 141, 142, 143, 144, 145, 146, 147, 148, 149]
+        _ => [103, 160, 161, 162, 163, 164, 165, 166, 167]
+    }
+}
+pub fn bake_scenery(course: str, dir: str) needs { std.sys.Fs, std.sys.Stdio } fails { bloodshot.Error } {
+    save_materials(dir)?
+    for id in models_of(course) {
+        let m = scenery(id)?; let (lo, hi) = m.bounds(); let low = m.lower(if m.tris() > 1500 { 0.18 } else { 0.32 }, hi.sub(lo).length() * 0.09)
+        std.sys.Stdio.eprintln("$id: ${m.tris()} triangles, ${low.tris()} far away, ${hi.x - lo.x} x ${hi.y} x ${hi.z - lo.z}")
+        save_model(dir, m)?; save_model(dir, low)?
+    }
+}
