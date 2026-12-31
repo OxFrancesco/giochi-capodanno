@@ -53,9 +53,9 @@ pub fn build_wonders(mut r: engine.Renderer, c: rules.Course, index: u8) needs {
     // The wave that froze as it broke, around the corkscrew on the glacier.
     if index == 2 && c.ways() > 0 {
         let way = c.ways().to_u8()
-        // The same place as in the bake's own film: its floor lies 3 metres under the road.
+        // The same place as in the bake's own film: the middle of its tube is 11 metres over the road.
         let foot = c.way_spots(way)[8]
-        r.place(230, engine.Instance.standing(foot.at.sub(foot.up.scale(3.0)).add(foot.ahead.scale(8.0)), foot.up, foot.ahead, 1.0))
+        r.place(230, engine.Instance.standing(foot.at.sub(foot.up.scale(4.8)).add(foot.ahead.scale(8.0)), foot.up, foot.ahead, 1.0))
     }
     for p in c.planets() {
         // Hollow when the road inside has its head towards the middle.

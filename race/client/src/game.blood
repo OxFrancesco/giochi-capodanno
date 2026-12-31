@@ -33,7 +33,7 @@ pub struct Racer {
 }
 
 @derive(Copy)
-pub struct Said { pub cue: engine.Cue, pub at: f32, pub gain: f32 }
+pub struct Played { pub cue: engine.Cue, pub at: f32, pub gain: f32 }
 
 pub struct Game {
     pub r: engine.Renderer
@@ -127,7 +127,7 @@ pub struct Game {
     pub hud: Hud
     pub demo: bool = false
     /// When each cue was played last, and how loud.
-    pub said: Vec<Said> = []
+    pub played: Vec<Played> = []
     /// The song that should play, and whether the page has sound yet.
     pub song: engine.Song = .Lobby
     heard: bool = false

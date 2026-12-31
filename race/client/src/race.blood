@@ -205,10 +205,18 @@ priv fn Game.look_room(mut g: Game, part: f32, ticks: u64) needs { engine.Host }
     }
 }
 
+/// Whether a jump is a launch. The kart that is drawn can still be on the road in front of the launcher when the news comes.
+priv fn Game.launched(g: Game, k: rules.Kart) -> bool {
+    let c = g.stage[0].course
+    if c.is_flight(k.way) { return true }
+    for m in [0.0f32, 4.0, 9.0] { if c.is_flight(c.way_at(c.further(k.s, m)).0) { return true } }
+    false
+}
+
 /// A cue of the race. One collision happens to two karts, and two karts can cross a pad together: the same sound again in the
 /// same moment is left out, unless it is nearer.
 priv fn Game.say(mut g: Game, cue: engine.Cue, h: engine.Heard) {
-    for x in mut g.said {
+    for x in mut g.played {
         if x.cue != cue { continue }
         let again = (g.f.time - x.at).abs() < 0.12 && h.gain <= x.gain * 1.3
         if again { return }
@@ -217,7 +225,7 @@ priv fn Game.say(mut g: Game, cue: engine.Cue, h: engine.Heard) {
         g.ui.sound.cue_heard(cue, h)
         return
     }
-    g.said.push(Said { cue, at: g.f.time, gain: h.gain })
+    g.played.push(Played { cue, at: g.f.time, gain: h.gain })
     g.ui.sound.cue_heard(cue, h)
 }
 
@@ -231,7 +239,7 @@ pub fn Game.happen(mut g: Game, i: u64, h: rules.Happening, tick: u32) {
     let heard = if own { engine.Heard {} } else { ear.hear(k.at, k.vel) }
     match h {
         .Jumped => {
-            if g.stage[0].course.is_flight(k.way) || g.stage[0].course.is_flight(g.stage[0].course.way_at(k.s).0) {
+            if g.launched(k) {
                 g.say(.Launch, heard)
                 if own { g.ui.buzz = 70; g.eye.push(2.0) }
             } else if own { g.ui.sound.cue(.Jump) }
