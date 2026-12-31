@@ -248,7 +248,7 @@ const tests: Record<string, () => Promise<void>> = {
     const rude: ((s: Socket) => void)[] = [
       s => s.write(bytes(3000)),
       s => s.write(frame(bytes(40))),
-      s => s.write(frame(new Uint8Array([1, 1, 200, 65, 66]))),
+      s => s.write(frame(new Uint8Array([1, 2, 200, 65, 66]))),
       s => s.write(frame(drive(4294967295, [{ steer: -128, gas: -128 }]))),
       s => s.write(frame(new Uint8Array([6, 0, 0, 0, 0, 255]))),
       s => s.write(frame(hello("", "", "x")).slice(0, 9)),

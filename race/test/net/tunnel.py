@@ -15,7 +15,7 @@ got = b""
 while b"\r\n\r\n" not in got:
     got += s.recv(1024)
 got = got.split(b"\r\n\r\n", 1)[1]
-hello = bytes([1, 1, len(room)]) + room + bytes([0, 6]) + b"Tunnel" + bytes([1])
+hello = bytes([1, 2, len(room)]) + room + bytes([0, 6]) + b"Tunnel" + bytes([1])
 s.sendall(bytes([0x82, 0x80 | len(hello), 0, 0, 0, 0]) + hello)
 time.sleep(0.2)
 print("in", flush=True)
