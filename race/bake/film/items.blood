@@ -89,7 +89,7 @@ pub fn item(id: u32) -> Model fails { bloodshot.Error } {
             m.add(move q, Stuff { color: v(1.0, 1.0, 1.0) })
         }
     }
-    m.slim(0.0012)
+    m.slim(0.0024)
     if id < 28 && id != 26 { m.settle(if id == 25 { Shade { reach: 0.5, floor: .None } } else { Shade { reach: 0.6 } }, []) }
     m
 }

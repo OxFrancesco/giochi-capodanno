@@ -83,6 +83,13 @@ pub fn save_model(dir: str, m: Model) needs { std.sys.Fs } fails { bloodshot.Err
     save(dir, 4, m.id, move made)?
 }
 
+/// Another model number for meshes that are already saved.
+pub fn save_again(dir: str, id: u32, m: Model) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let made = std.bytes.Bytes.new(); made.push_u32_le(m.finish.len().to_u32())
+    for part in 0..m.finish.len() { made.push_u32_le(m.id * 16 + part.to_u32()); made.push_u32_le(m.finish[part].material()) }
+    save(dir, 4, id, move made)?
+}
+
 fn u32_at(d: [u8], i: u64) -> u32 { d[i].to_u32() | (d[i + 1].to_u32() << 8) | (d[i + 2].to_u32() << 16) | (d[i + 3].to_u32() << 24) }
 fn two_numbers(name: str) -> Option<(u32, u32)> {
     if !name.ends_with(".part") { return .None }

@@ -419,10 +419,10 @@ pub fn kart(n: u32) -> Model fails { bloodshot.Error } {
     let glass = m.finish.len() > 1
     if glass { for s in mut m.solids { if s.part == 1 { s.part = 3 } } }
     m.finish = if glass { [.Plain, .Plain, .Plain, .Glass] } else { [.Plain, .Plain, .Plain] }
-    m.slim(0.0008)
+    m.slim(0.0018)
     let near = Model.new(0, "wheels")
     for front in [true, false] {
-        let w = Model.new(0, "wheel"); wheel(mut w, n, front); w.slim(0.0008)
+        let w = Model.new(0, "wheel"); wheel(mut w, n, front); w.slim(0.0018)
         for side in [1.0f32, -1.0] { let p = wheel_place(front, side); for s in w.solids { near.add_at(s.mesh, p, matt(0)) } }
         w.settle(Shade { reach: 0.35, dark: 0.25 }, [])
         for s in move w.solids { s.part = if front { 1 } else { 2 }; m.solids.push(move s) }

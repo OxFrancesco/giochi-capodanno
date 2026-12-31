@@ -162,9 +162,11 @@ pub fn build_world(mut g: bloodshot.Geometry3D, name: str, dir: str, picture: bo
     }
     let glow = dress_of(name).1
     for q in wonders(c) {
+        // smoke is a moving picture in the game, and a rock in here
+        if q.0 == 212 { continue }
         // smoke and rings of light throw no shade worth baking
-        if picture && (q.0 == 211 || q.0 == 212 || q.0 == 213 || q.0 == 210) { continue }
-        let m = model_for(q.0, c)?; if q.0 == 212 || q.0 == 211 { m.finish = [.Plain, .Plain] }
+        if picture && (q.0 == 211 || q.0 == 213 || q.0 == 210) { continue }
+        let m = model_for(q.0, c)?; if q.0 == 211 { m.finish = [.Plain, .Plain] }
         placed.push((props.len(), q.1)); props.push(install(mut g, if picture { m.lower(0.3, 0.3) } else { move m }, if q.0 == 210 { v(0.35, 0.95, 1.0) } else { glow }, .None)?)
     }
     if !picture { for t in c.things { if t.model == 0 || t.kind == 2 { continue }; let m = scenery(t.model)?; let y = t.up.unit(); let z = t.ahead.mul(-1.0).unit(); let f = bloodshot.Transform3D { x: y.cross(z).unit(), y, z, origin: t.at }; placed.push((props.len(), if t.kind == 0 { f.scaled(t.half, 1.0, t.long * 0.5) } else { let k = t.half * (if t.kind == 3 { 0.5 } else { 1.0 }); f.scaled(k, k, k) })); props.push(install(mut g, m, glow, .None)?) } }

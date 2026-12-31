@@ -39,7 +39,7 @@ pub fn save_levels(dir: str, m: Model) -> str needs { std.sys.Fs } fails { blood
     let low = m.lower(if round { 0.16 } else if n > 1500.0 { 0.18 } else { 0.32 }, big * (if round { 0.03 } else { 0.09 }))
     let far = m.lower(if round { 0.05 } else if n > 1500.0 { 0.06 } else { 0.13 }, big * 0.16); far.id = m.id + 2000
     if m.id == 205 { for k in 1..3u64 { let q = Model.new(205 + 1000 * k.to_u32(), "the whirl"); whirl(mut q, k); q.settle(Shade { reach: 4.0, rays: 48, dark: 0.25, lights: true }, []); if k == 1 { low = move q } else { far = move q } } }
-    save_model(dir, m)?; save_model(dir, low)?; if far.tris() > 0 { save_model(dir, far)? }
+    save_model(dir, m)?; save_model(dir, low)?; if far.tris() * 5 > low.tris() * 4 { save_again(dir, far.id, low)? } else if far.tris() > 0 { save_model(dir, far)? }
     "${m.tris()}, ${low.tris()} and ${far.tris()} triangles, ${hi.x - lo.x} x ${hi.y - lo.y} x ${hi.z - lo.z}"
 }
 pub fn bake_scenery(course: str, courses: str, dir: str) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { bloodshot.Error } {

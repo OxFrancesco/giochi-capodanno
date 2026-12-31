@@ -78,16 +78,18 @@ fn film(mut p: bloodshot.FilmParams) -> bloodshot.Scene<Rig> needs { std.sys.Fs,
     let dir = p.text(bloodshot.TextParam { name: "dir", domain: .Look, initial: "/content/courses", max_bytes: 300, help: "Folder with the exported courses" })?
     let at_ = p.float(bloodshot.FloatParam { name: "s", domain: .Look, initial: -1.0, min: -1.0, max: 9000.0, help: "Metres along the lap for a picture from the road" })?.to_f32()
     let way = p.integer(bloodshot.IntParam { name: "way", domain: .Look, initial: -1, min: -1, max: 60, help: "0 the main road, 1 and up the strands and flights" })?
+    let cam = p.text(bloodshot.TextParam { name: "cam", domain: .Look, initial: "", max_bytes: 400, help: "Cameras to try for the road view, one frame each: side,up,back,ahead,high,fov;..." })?
     let g = bloodshot.Geometry3D {}
     let shots: Vec<Shot> = []; let world: Option<World> = .None; let far: Option<Far> = .None; let eyes: Vec<Eye2> = []; let crew: Vec<(Prop, bloodshot.Transform3D)> = []
     if view == "far" { far = .Some(build_far(mut g, course)?) } else if view == "land" { world = .Some(build_world(mut g, course, dir, true, 4096u32)?) } else if view == "road" {
         world = .Some(build_world(mut g, course, dir, false, 4096u32)?); let c = read_course(course, dir)?
         // the gimmick of each map
-        let (w0, s0): (u64, f32) = match course { "lagoon" => (2u64, 14.0f32), "volcano" => (1u64, 12.0f32), "glacier" => (4u64, 16.0f32), "skyline" => (1u64, 4.0f32), _ => (1u64, 34.0f32) }
+        let (w0, s0): (u64, f32) = match course { "lagoon" => (2u64, 14.0f32), "volcano" => (1u64, 22.0f32), "glacier" => (4u64, 16.0f32), "skyline" => (1u64, 4.0f32), _ => (1u64, 34.0f32) }
         let w = if way >= 0 { way.to_u64() } else { w0 }; let s = if at_ >= 0.0 { at_ } else { s0 }
-        // back, up, how far ahead to look, how high, and how wide
-        let (b1, u1, a1, h1, f1): (f32, f32, f32, f32, f32) = match course { "lagoon" => (8.5f32, 2.6f32, 24.0f32, 0.0f32, 62.0f32), "volcano" => (10.0f32, 3.6f32, 60.0f32, 0.0f32, 58.0f32), "glacier" => (9.0f32, 3.0f32, 30.0f32, 1.0f32, 66.0f32), "skyline" => (9.5f32, 2.4f32, 26.0f32, 3.0f32, 66.0f32), _ => (11.0f32, 4.0f32, 62.0f32, 0.0f32, 56.0f32) }
-        eyes.push(stand(c, w, s, 0.3, u1, b1, a1, h1, f1)); let k: u64 = 0
+        // side, up, back, how far ahead to look, how high, and how wide
+        let k0: [f32; 6] = match course { "lagoon" => [0.3f32, 2.6, 8.5, 24.0, 0.0, 62.0], "volcano" => [2.0f32, 4.0, -34.0, 0.0, 0.0, 62.0], "glacier" => [0.3f32, 3.0, 9.0, 24.0, 5.0, 80.0], "skyline" => [-4.0f32, 3.0, 14.0, 20.0, 16.0, 84.0], _ => [-5.0f32, 5.0, 14.0, 62.0, 0.0, 50.0] }
+        for one in cam.split(";") { let q: Vec<f32> = []; for t in one.split(",") { q.push(real(t)) }; if q.len() == 6 { eyes.push(stand(c, w, s, q[0], q[1], q[2], q[3], q[4], q[5])) } }
+        eyes.push(stand(c, w, s, k0[0], k0[1], k0[2], k0[3], k0[4], k0[5])); let k: u64 = 0
         for i in 0..c.ways.len() { for u in [0.15f32, 0.6] { let n = c.ways[i].spots.len().to_f32(); eyes.push(stand(c, i + 1, n * u, 1.0, 3.6, 8.0, 34.0, 1.6, 62.0)); k += 1 } }
         let _ = k; crew = racers(mut g, c, w, s)?
     } else { shots = sheet(view, dir, mut g)? }
@@ -98,6 +100,7 @@ fn film(mut p: bloodshot.FilmParams) -> bloodshot.Scene<Rig> needs { std.sys.Fs,
     bloodshot.Scene<Rig> { title: "Race", duration_ns: long, rig: move rig, geometry: move g, tl: seq.compile_timeline()?, audio: [], spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(1u8), ..bloodshot.CanvasSpec.hd1080p60() } }
 }
 
+fn real(s: str) -> f32 { (std.num.parse_f64(s) ?? 0.0).to_f32() }
 fn whole(s: str) -> u32 { (std.num.parse_u64(s) ?? 0).to_u32() }
 fn tool(args: Vec<str>) -> Option<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, bloodshot.Host } fails { bloodshot.Error, std.sys.IoError } {
     if args.len() == 0 { return .None }

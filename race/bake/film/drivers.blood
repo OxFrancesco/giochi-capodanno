@@ -266,7 +266,7 @@ fn nocciolina(mut m: Model) fails { bloodshot.Error } {
 pub fn driver(n: u32) -> Model fails { bloodshot.Error } {
     let m = Model.new(10 + n, DRIVER_NAMES[n.to_u64() - 1])
     match n { 1 => fetta(mut m)?, 2 => cubetto(mut m)?, 3 => oliva(mut m)?, 4 => ananas(mut m)?, 5 => uva(mut m)?, 6 => ciliegia(mut m)?, 7 => goccia(mut m)?, _ => nocciolina(mut m)? }
-    m.slim(0.0007)
+    m.slim(0.0014)
     m.settle(Shade { reach: 0.8, floor: .Some(0.35) }, [])
     m
 }

@@ -114,7 +114,8 @@ fn shared9e5(c: bloodshot.V3) -> u32 {
 pub fn sky_finish(course: str, views: str, dir: str, raw: str) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.tasks.Tasks, bloodshot.Host } fails { bloodshot.Error } {
     let sun = mood_of(course).sun_dir; let bare = bare_sky(course, 4096u32); let side: Vec<Plate> = []; for i in 0..4u64 { side.push(read_plate("$views/f$i.exr")?) }
     for big in [true, false] {
-        let w: u64 = if big { 4096 } else if course == "orbita" { 512 } else { 1024 }; let h = w / 2; let out: Vec<bloodshot.V3> = []; let taps: u64 = if big { 1 } else { 4 }
+        // the engine turns the small one into a cube of 128 a side: 512 around is all it can show
+        let w: u64 = if big { 4096 } else { 512 }; let h = w / 2; let out: Vec<bloodshot.V3> = []; let taps: u64 = if big { 1 } else { 8 }
         for y in 0..h { for x in 0..w {
             let sum = v(0.0, 0.0, 0.0)
             for t in 0..taps * taps {
