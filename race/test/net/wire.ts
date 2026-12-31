@@ -7,7 +7,7 @@ export type Snap = { tick: number; ack: number; karts: Kart[]; happened: { who: 
 export type ToClient =
   | { is: "welcome"; id: number; room: string; token: string }
   | { is: "lobby"; host: number; settings: Settings; players: Player[] }
-  | { is: "grid"; settings: Settings; players: Player[]; tick: number; go: number }
+  | { is: "grid"; settings: Settings; players: Player[]; tick: number; go: number; done: number[] }
   | { is: "state"; snap: Snap }
   | { is: "results"; order: number[]; times: number[] }
   | { is: "pong"; at: number; tick: number }
@@ -18,7 +18,7 @@ const text = new TextDecoder("utf-8", { fatal: true });
 const str = (s: string) => { const b = utf8.encode(s); return [b.length, ...b]; };
 const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
 
-export const hello = (room: string, token: string, name: string, look = 1, version = 1) =>
+export const hello = (room: string, token: string, name: string, look = 1, version = 2) =>
   new Uint8Array([1, version, ...str(room), ...str(token), ...str(name), look]);
 export const ready = (yes: boolean) => new Uint8Array([2, yes ? 1 : 0]);
 export const set = (s: Settings) => new Uint8Array([3, s.course, s.laps, s.bots, s.level]);
@@ -72,7 +72,7 @@ function one(r: Reader): ToClient {
   switch (r.u8()) {
     case 1: return { is: "welcome", id: r.u8(), room: r.str(), token: r.str() };
     case 2: return { is: "lobby", host: r.u8(), settings: r.settings(), players: r.players() };
-    case 3: return { is: "grid", settings: r.settings(), players: r.players(), tick: r.u32(), go: r.u32() };
+    case 3: return { is: "grid", settings: r.settings(), players: r.players(), tick: r.u32(), go: r.u32(), done: Array.from({ length: r.u8() }, () => r.u32()) };
     case 4: {
       const tick = r.u32(), ack = r.u32();
       r.at += 8;

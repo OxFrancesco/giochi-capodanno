@@ -1,0 +1,32 @@
+// Somebody finishes behind others, and reloads the page while the race still runs: which place does it show?
+const { browser, open, order, probe, server, sleep, until } = await import('./lib.mjs')
+const s = await server(8282)
+const b = await browser()
+try {
+  const a = await open(b, s.url + '/?name=Fran&laps=1&bots=7&drive=1', { size: 'wide' })
+  await sleep(2500)
+  const x = 1280 - 16 - 210
+  await a.mouse.click(x, 360 - 115 + 144)
+  await until(a, q => q.screen === 2, 15000)
+  const code = await a.evaluate(() => new URLSearchParams(location.search).get('r'))
+  // Somebody who never drives keeps the race going for its last call.
+  const z = await open(b, `${s.url}/?r=${code}&name=Idle`, { size: 'wide' })
+  await sleep(2500)
+  await z.mouse.click(x, 360 - 115 + 144)
+  await until(z, q => q.screen === 2, 15000)
+  await sleep(800)
+  await a.mouse.click(x, 360 + 135 - 26)
+  await until(a, q => q.screen === 3, 10000)
+  const end = await until(a, q => q.phase === 3, 200000)
+  const real = await order(a)
+  console.log('before the reload: place', real.indexOf(end.me) + 1, 'order', real.join(' '), 'all in', end.all_in)
+  await a.goto(`${s.url}/?r=${code}&lang=en`)
+  await a.waitForFunction(() => globalThis.game?.handle)
+  const back = await until(a, q => q.screen === 3 && q.phase === 3, 20000, 20)
+  const now = await order(a)
+  console.log('after the reload: place', now.indexOf(back.me) + 1, 'order', now.join(' '), 'all in', back.all_in)
+  await sleep(4500)
+  await until(a, q => q.all_in === 1, 60000)
+  const last = await order(a)
+  console.log('with the results: place', last.indexOf(back.me) + 1, 'order', last.join(' '))
+} finally { await b.close(); s.stop() }

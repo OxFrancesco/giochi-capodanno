@@ -5,7 +5,8 @@ namespace client
 pub fn Game.join(mut g: Game, move room: str) needs { engine.Host } {
     g.alone = false
     // A token only fits the room it came from.
-    if load("room") != room { g.token = "" }
+    // Another page may have taken the seat and stored a newer one.
+    g.token = if !room.is_empty() && load("room") == room { load("token") } else { "" }
     g.opened = room.is_empty()
     g.room = room
     g.players.clear()
@@ -86,7 +87,8 @@ pub fn Game.keep_link(mut g: Game) needs { engine.Host } {
 
 priv fn Game.fail_room(mut g: Game, why: Word) needs { engine.Host } {
     let race = g.screen is .Race
-    if why is .Elsewhere { g.let_go() } else { g.leave_room() }
+    // The seat may still be there, for another page or for later.
+    if why is .Elsewhere | .FullServer { g.let_go() } else { g.leave_room() }
     if race { g.leave_race() }
     g.go(.Home)
     g.tell(why)
@@ -135,7 +137,7 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
             g.players = players
             if !(g.screen is .Setup) { g.go(.Setup) }
         }
-        .Grid { settings, players, tick, go_tick } => {
+        .Grid { settings, players, tick, go_tick, done } => {
             // The same race again means the line was down for a moment.
             // Every race starts at the same tick, so one that is over or that has been further is an older one.
             let same = g.screen is .Race && g.go_tick == go_tick && g.racers.len() == players.len() && !g.hud.all_in && tick >= g.crowd.tick
@@ -151,6 +153,7 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
                 g.world.clear()
                 g.begin(((go_tick.to_f64() - tick.to_f64()) / 60.0).to_f32())
             }
+            g.came_home(done)
         }
         .State { snap } => g.snapshot(move snap)
         .Results { order, times } => {
@@ -175,6 +178,23 @@ pub fn Game.net(mut g: Game, data: [u8]) needs { engine.Host } {
         .Refused { why } => {
             // An old token for a room that is gone, or a wrong code.
             g.fail_room(match why { 1 => .NoRoom, 2 => .FullRoom, 3 => .OldPage, _ => .RaceOn })
+        }
+    }
+}
+
+/// Who had finished before this page was here, with their places and times. If you are one of them, your race is over, without a fanfare.
+priv fn Game.came_home(mut g: Game, done: [u32]) {
+    for i in 0..std.num.min(done.len(), g.racers.len()) {
+        if done[i] == 0 || g.racers[i].place != 0 { continue }
+        let place: u8 = 1
+        for j in 0..done.len() { if done[j] != 0 && (done[j] < done[i] || done[j] == done[i] && j < i) { place += 1 } }
+        g.racers[i].place = place
+        g.racers[i].ms = (done[i].saturating_sub(g.go_tick).to_u64() * 1000 / 60).to_u32()
+        if i == g.me && !(g.phase is .Done) {
+            g.hud.place = place
+            g.phase = .Done
+            g.input.racing(false)
+            g.eye.cut(.Finish, 1.0)
         }
     }
 }
@@ -207,6 +227,8 @@ priv fn Game.snapshot(mut g: Game, move s: rules.Snapshot) {
     }
     // The finish is told once. Whoever was away in that moment still sees that the laps are done.
     if g.me < s.karts.len() && !(g.phase is .Done) && s.karts[g.me].lap.to_i32() >= g.settings.laps.to_i32() {
-        g.happen(g.me, .Finished { place: std.num.max(g.hud.place, 1) }, s.tick)
+        let home: u8 = 0
+        for k in s.karts { if k.lap.to_i32() >= g.settings.laps.to_i32() { home += 1 } }
+        g.happen(g.me, .Finished { place: std.num.max(g.hud.place, home) }, s.tick)
     }
 }

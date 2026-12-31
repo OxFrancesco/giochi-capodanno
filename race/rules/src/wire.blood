@@ -1,7 +1,7 @@
 /// The messages between phone and server. Little-endian, one WebSocket binary frame each, first byte is the kind.
 namespace rules
 
-pub const WIRE_VERSION: u8 = 1
+pub const WIRE_VERSION: u8 = 2
 
 pub struct Player { pub id: u8, pub name: str, pub look: u8, pub bot: bool, pub ready: bool, pub online: bool }
 
@@ -40,7 +40,8 @@ pub enum ToClient {
     Welcome { id: u8, room: str, token: str }
     Lobby { host: u8, settings: Settings, players: Vec<Player> }
     /// The lights. `go_tick` is when the race starts; `tick` is now.
-    Grid { settings: Settings, players: Vec<Player>, tick: u32, go_tick: u32 }
+    /// `done` has the tick in which each kart finished, 0 while it still races, for whoever comes back late.
+    Grid { settings: Settings, players: Vec<Player>, tick: u32, go_tick: u32, done: Vec<u32> }
     State { snap: Snapshot }
     /// Milliseconds per player id, 0 for somebody who did not finish. In order of arrival.
     Results { order: Vec<u8>, times: Vec<u32> }

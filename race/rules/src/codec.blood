@@ -172,12 +172,15 @@ pub fn ToClient.encode(m: ToClient, mut out: std.bytes.Bytes) {
             push_settings(mut out, settings)
             push_players(mut out, players)
         }
-        .Grid { settings, players, tick, go_tick } => {
+        .Grid { settings, players, tick, go_tick, done } => {
             out.push_byte(3)
             push_settings(mut out, settings)
             push_players(mut out, players)
             out.push_u32_le(tick)
             out.push_u32_le(go_tick)
+            let n = std.num.min(done.len(), MAX_RACERS)
+            out.push_byte(n.to_u8())
+            for i in 0..n { out.push_u32_le(done[i]) }
         }
         .State(snap) => {
             out.push_byte(4)
@@ -223,7 +226,12 @@ pub fn ToClient.decode(b: [u8]) -> ToClient fails { std.Malformed } {
             let settings = r.settings(b)?
             let players = r.players(b)?
             let tick = r.word(b)?
-            .Grid { settings, players, tick, go_tick: r.word(b)? }
+            let go_tick = r.word(b)?
+            let n = r.byte(b)?.to_u64()
+            if n > MAX_RACERS { fail std.Malformed { at: r.at } }
+            let done: Vec<u32> = []
+            for i in 0..n { done.push(r.word(b)?) }
+            .Grid { settings, players, tick, go_tick, done }
         }
         4 => .State(r.snapshot(b)?)
         5 => {

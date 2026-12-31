@@ -264,7 +264,7 @@ fn Server.come_back(mut s: Server, i: u64, r: u64, x: u64) needs { std.sys.Net, 
 }
 
 fn Room.grid(r: Room) -> rules.ToClient {
-    .Grid { settings: r.set, players: r.drivers(), tick: r.world.tick, go_tick: r.go }
+    .Grid { settings: r.set, players: r.drivers(), tick: r.world.tick, go_tick: r.go, done: r.world.done.clone() }
 }
 
 fn Room.results(r: Room) -> rules.ToClient { .Results { order: r.order.clone(), times: r.times.clone() } }

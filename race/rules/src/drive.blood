@@ -482,6 +482,11 @@ fn Course.safe_place(c: Course, k: Kart) -> f32 {
     let road = c.roads[0]
     let from = c.index(s)
     let to: i64 = 0
-    for by in -1..26i64 { if c.all[road.near(from, by)].surface is .Void { to = by + 5 } }
+    let by: i64 = -1
+    // To the end of the hole, also when it is longer than this looks ahead.
+    while by < 26 || to == by + 4 {
+        if c.all[road.near(from, by)].surface is .Void { to = by + 5 }
+        by += 1
+    }
     std.f32.rem_euclid(s + to.to_f32() * road.step, lap)
 }

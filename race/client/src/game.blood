@@ -62,6 +62,8 @@ pub struct Game {
     /// What is typed in the field of this screen.
     pub code: str = ""
     pub typing: bool = false
+    /// The same in the last frame, to close the hidden field however the typing ended.
+    pub typed: bool = false
     lift: Spring = Spring {}
     pub scratch: str = ""
 
@@ -350,6 +352,8 @@ pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
         engine.Host.host_buzz(g.ui.buzz)
         g.ui.buzz = 0
     }
+    if g.typed && !g.typing { engine.Host.host_type_end() }
+    g.typed = g.typing
     // Dark until the pictures of the course are there, so nobody sees a white land. Never for long.
     if g.veil > 0.0 {
         g.waited += g.dt
