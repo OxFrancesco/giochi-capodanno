@@ -276,11 +276,19 @@ const it = {
   startAnyway: "Inizia lo stesso",
   braveBlocks: "Brave blocca i sensori di movimento",
   noSensors: "Questo browser non invia dati di movimento",
+  inAppBlocks: "Questa app blocca i sensori",
   openChrome: "Apri in Chrome",
   braveHow: "In Brave apri Impostazioni, vai su Impostazioni sito, poi Sensori di movimento. Attivali e ricarica questa pagina.",
+  inAppAndroidHow: "Apri in Chrome: i sensori funzionano e il posto resta tuo.",
+  inAppIosHow: "Apri questo link in Safari dal menu in alto o in basso per usare i sensori.",
+  iosMotionHow: "Se hai negato i sensori, ricarica la pagina o chiudi e riapri Safari.",
   turnOn: "Attiva i sensori",
   withThumb: "Gioca con il dito",
   chromeLobby: "Brave blocca i sensori di movimento che servono a Turbo Spritz e Touché. Chrome no.",
+  inAppAndroidLobby: "Qui i sensori di movimento non vanno. Apri in Chrome: funzionano e il posto resta tuo.",
+  inAppIosLobby: "Apri questo link in Safari dal menu dell'app, così funzionano i sensori di movimento.",
+  howToPlay: "Come si gioca",
+  gotIt: "Capito",
   music: "Musica",
   sounds: "Suoni",
   watching: "Questa la guardi.",
@@ -294,10 +302,29 @@ const it = {
     anyTrack: "Cambia ogni volta",
     items: ["Turbo champagne", "Tappo inseguitore", "Pozza di drink", "Bolla scudo"],
     hold: "Gira il telefono di lato e sterza come un volante.",
-    works: "Inclina il telefono come un volante e guarda le ruote girare.",
-    how: "Il kart accelera da solo. Tieni premuto a destra per derapare e lascia per il turbo. Tocca a sinistra per usare quello che hai raccolto.",
-    howTouch: "Muovi il pollice sinistro per sterzare. Tieni premuto a destra per derapare e lascia per il turbo. Tocca il tasto tondo per usare quello che hai raccolto.",
     tips: ["Tieni premuto a destra sullo schermo quando appare \"1\" per partire col turbo.", "Tocca lo schermo in aria dopo una rampa per atterrare con il turbo."],
+    tipsKeys: ["Tieni premuto Shift quando appare \"1\" per partire col turbo.", "Premi Spazio in aria dopo una rampa per atterrare con il turbo."],
+    controls: {
+      motion: [
+        { title: "Sterza", text: "Gira di lato, accelera da solo" },
+        { title: "Derapa", text: "Tieni a destra, lascia per il turbo" },
+        { title: "Oggetti", text: "Tocca a sinistra per usarli" }
+      ],
+      touch: [
+        { title: "Sterza", text: "Pollice a sinistra, va da solo" },
+        { title: "Derapa", text: "Tieni a destra, lascia per il turbo" },
+        { title: "Oggetti", text: "Tocca il tasto tondo" }
+      ],
+      keys: [
+        { title: "Sterza", text: "Frecce destra e sinistra" },
+        { title: "Derapa", text: "Tieni Shift e rilascia" },
+        { title: "Oggetti", text: "Barra spazio" }
+      ]
+    },
+    tryTilt: "Inclina il telefono di lato per provare lo sterzo.",
+    tryTouch: "Scorri sul kart sopra per provare lo sterzo.",
+    tryKeys: "Premi le frecce sinistra o destra per provare.",
+    tiltOk: "Sterzo pronto.",
     drift: "Derapa",
     goodStart: "Partenza turbo!",
     lastLap: "Ultimo giro!",
@@ -313,12 +340,28 @@ const it = {
   },
   duel: {
     hold: "Mettiti davanti all'altra persona e tieni il telefono dritto, come un manico.",
-    edge: "Ogni colpo ti spinge verso il bordo. L'ultimo ti butta giù.",
     thrownOut: "Fuori dal lime!",
     care: "Tienilo stretto e lascia un po' di spazio attorno a te.",
-    works: "Muovi il telefono. La lama sullo schermo lo segue.",
-    how: "Dai un colpo veloce per attaccare. Tieni la lama di traverso al suo colpo per parare.",
-    howTouch: "Senza sensori: il dito muove la lama, striscia veloce per attaccare.",
+    controls: {
+      motion: [
+        { title: "Impugna", text: "Telefono dritto davanti a te" },
+        { title: "Attacca", text: "Dai un colpo veloce" },
+        { title: "Para", text: "Metti la lama di traverso" }
+      ],
+      touch: [
+        { title: "Muovi", text: "Guida la lama col dito" },
+        { title: "Attacca", text: "Striscia veloce sullo schermo" },
+        { title: "Para", text: "Incrocia il suo colpo" }
+      ],
+      keys: [
+        { title: "Muovi", text: "Trascina sopra per mirare" },
+        { title: "Attacca", text: "Muovi veloce per colpire" },
+        { title: "Para", text: "Tieni la lama di traverso" }
+      ]
+    },
+    trySwing: "Dai un colpo di prova col telefono.",
+    trySwipe: "Striscia veloce sulla lama sopra per provare.",
+    swingOk: "Lama pronta.",
     start: "VIA!",
     hit: "Hai colpito",
     gotHit: "Hai preso un colpo",
@@ -355,6 +398,45 @@ const it = {
     remove: "Rimuovi carta",
     about: "Si mescolano alle carte del gioco ed escono spesso.",
     rules: { sips: "Sorsi per chi passa" }
+  },
+
+  // ---------- how to play ----------
+  guides: {
+    alcolizzato: [
+      { art: "die", title: "Tira quando tocca a te", text: "Premi per tirare. La pedina si muove da sola sul tabellone." },
+      { art: "square", title: "Segui la casella", text: "Scegli chi beve o vota dal telefono. Se passi, bevi." },
+      { art: "finish", title: "Arriva a 70 per vincere", text: "Vale anche l'acqua. Ai livelli più bassi chi ha bevuto da poco riposa." }
+    ],
+    viafine: [
+      { art: "die", title: "Tira quando tocca a te", text: "La pedina segue il percorso disegnato a mano fino a Fine." },
+      { art: "square", title: "Fai la prova della casella", text: "Tocca i giocatori o vota quando te lo chiede il telefono." },
+      { art: "finish", title: "Taglia il traguardo per primo", text: "Vale anche l'acqua. Ai livelli più bassi chi ha bevuto da poco riposa." }
+    ],
+    uno: [
+      { art: "cards", title: "Abbina colore o simbolo", text: "Le carte che puoi giocare si alzano nella tua mano." },
+      { art: "draw", title: "Nessuna va bene? Pesca", text: "Tocca Pesca o il mazzo sul tavolo. Le carte +2 e +4 fanno bere." },
+      { art: "call", title: "A una carta premi ULTIMA!", text: "Se ti beccano prima che tu lo dica, peschi e bevi. Chi vince assegna i sorsi." }
+    ],
+    battle: [
+      { art: "cups", title: "In basso ci sono i tuoi bicchieri", text: "Tocca una nave per spostarla, Ruota per girarla, poi premi Siamo pronti." },
+      { art: "target", title: "Sul coperchio scegli dove tirare", text: "Quando tocca a te, tocca una casella in alto e premi Tira." },
+      { art: "splash", title: "Colpito? Beve chi perde il bicchiere", text: "Vince la prima squadra che affonda tutti i 17 bicchieri." }
+    ],
+    bottle: [
+      { art: "spin", title: "Gira la bottiglia", text: "Quando tocca a te, premi il tasto o tocca la bottiglia sul tavolo." },
+      { art: "choice", title: "Verità o obbligo", text: "Chi viene indicato sceglie la carta, la fa oppure passa e beve." },
+      { art: "turn", title: "Poi tocca a chi ha pescato", text: "Chi comanda la stanza può cambiare le carte dal menu giocatori." }
+    ],
+    kart: [
+      { art: "wheel", title: "Sterza inclinando il telefono", text: "Tienilo di lato come un volante. Il kart accelera da solo." },
+      { art: "drift", title: "Tieni a destra per derapare", text: "Rilascia dopo le scintille per partire con il turbo." },
+      { art: "item", title: "Tocca a sinistra per gli oggetti", text: "Usa quello che raccogli in pista. Gli ultimi bevono." }
+    ],
+    blades: [
+      { art: "grip", title: "Tieni il telefono dritto", text: "Mettiti davanti all'altra persona e lascia spazio attorno a te." },
+      { art: "swing", title: "Colpo veloce per attaccare", text: "Dai uno scatto secco col telefono per colpire la sua pedina." },
+      { art: "block", title: "Lama di traverso per parare", text: "Ogni colpo spinge verso il bordo del lime. L'ultimo butta giù." }
+    ]
   },
 
   // ---------- drinking ----------
@@ -733,11 +815,19 @@ const en: Words = {
   startAnyway: "Start anyway",
   braveBlocks: "Brave is blocking motion sensors",
   noSensors: "This browser isn't sending motion data",
+  inAppBlocks: "This app blocks motion sensors",
   openChrome: "Open in Chrome",
   braveHow: "In Brave, open Settings, go to Site settings, then Motion sensors. Allow them and reload this page.",
+  inAppAndroidHow: "Open in Chrome so motion sensors work and your seat stays yours.",
+  inAppIosHow: "Open this link in Safari from the app menu so motion sensors work.",
+  iosMotionHow: "If you blocked motion sensors, reload the page or close and reopen Safari.",
   turnOn: "Turn on motion",
   withThumb: "Play with your finger",
   chromeLobby: "Brave blocks the motion sensors that Turbo Spritz and Touché need. Chrome doesn't.",
+  inAppAndroidLobby: "Motion sensors are blocked in this app. Open in Chrome to use them and keep your seat.",
+  inAppIosLobby: "Open this link in Safari from the app menu so motion sensors work.",
+  howToPlay: "How to play",
+  gotIt: "Got it",
   music: "Music",
   sounds: "Sounds",
   watching: "You're watching this one.",
@@ -751,10 +841,29 @@ const en: Words = {
     anyTrack: "Different each time",
     items: ["Champagne boost", "Chasing cork", "Spilled drink", "Bubble shield"],
     hold: "Turn your phone sideways and steer it like a wheel.",
-    works: "Tilt your phone like a steering wheel and watch the wheels follow.",
-    how: "The kart accelerates on its own. Hold the right side to drift and let go for a boost. Tap the left side to use what you picked up.",
-    howTouch: "Slide your left thumb to steer. Hold the right side to drift and let go for a boost. Tap the round button to use what you picked up.",
     tips: ["Hold the right side of the screen when \"1\" appears for a turbo start.", "Tap the screen while in the air after a ramp to land with a boost."],
+    tipsKeys: ["Hold Shift when \"1\" appears for a turbo start.", "Press Space in the air after a ramp to land with a boost."],
+    controls: {
+      motion: [
+        { title: "Steer", text: "Turn sideways. It drives itself." },
+        { title: "Drift", text: "Hold right, let go for boost" },
+        { title: "Items", text: "Tap left to use them" }
+      ],
+      touch: [
+        { title: "Steer", text: "Slide left thumb. It drives itself." },
+        { title: "Drift", text: "Hold right, let go for boost" },
+        { title: "Items", text: "Tap the round button to use" }
+      ],
+      keys: [
+        { title: "Steer", text: "Left and right arrows" },
+        { title: "Drift", text: "Hold Shift and release" },
+        { title: "Items", text: "Space bar" }
+      ]
+    },
+    tryTilt: "Tilt your phone sideways to test steering.",
+    tryTouch: "Slide on the kart above to test steering.",
+    tryKeys: "Press the left or right arrow key to test.",
+    tiltOk: "Steering ready.",
     drift: "Drift",
     goodStart: "Turbo start!",
     lastLap: "Last lap!",
@@ -770,12 +879,28 @@ const en: Words = {
   },
   duel: {
     hold: "Stand facing the other person and hold your phone upright, like a handle.",
-    edge: "Every hit pushes you toward the edge. The last one knocks you off.",
     thrownOut: "Off the lime!",
     care: "Hold on tight and leave some room around you.",
-    works: "Move your phone and watch the blade on screen follow.",
-    how: "Swing to attack. Hold the blade across their swing to stop it.",
-    howTouch: "No motion: your finger moves the blade, a fast swipe attacks.",
+    controls: {
+      motion: [
+        { title: "Hold", text: "Phone upright in front of you" },
+        { title: "Attack", text: "Swing fast to strike" },
+        { title: "Block", text: "Hold blade sideways" }
+      ],
+      touch: [
+        { title: "Aim", text: "Move the blade with a finger" },
+        { title: "Attack", text: "Swipe fast across the screen" },
+        { title: "Block", text: "Hold across their swing" }
+      ],
+      keys: [
+        { title: "Aim", text: "Drag above to move the blade" },
+        { title: "Attack", text: "Swipe fast to strike" },
+        { title: "Block", text: "Hold across their swing" }
+      ]
+    },
+    trySwing: "Try a quick swing with your phone.",
+    trySwipe: "Swipe fast over the blade above to test.",
+    swingOk: "Blade ready.",
     start: "FIGHT!",
     hit: "You hit them",
     gotHit: "You were hit",
@@ -812,6 +937,44 @@ const en: Words = {
     remove: "Remove card",
     about: "They mix into the game deck and come up often.",
     rules: { sips: "Sips for whoever passes" }
+  },
+
+  guides: {
+    alcolizzato: [
+      { art: "die", title: "Roll on your turn", text: "Tap to roll. Your piece moves along the board on its own." },
+      { art: "square", title: "Follow the square", text: "Pick players or vote on your phone. Passing costs sips." },
+      { art: "finish", title: "Reach square 70 to win", text: "Water counts too. On lighter levels, whoever just drank gets a rest." }
+    ],
+    viafine: [
+      { art: "die", title: "Roll on your turn", text: "Your piece follows the hand-drawn path all the way to Finish." },
+      { art: "square", title: "Do what the square says", text: "Pick players or vote on your phone whenever it asks." },
+      { art: "finish", title: "Cross Finish first", text: "Water counts too. On lighter levels, whoever just drank gets a rest." }
+    ],
+    uno: [
+      { art: "cards", title: "Match colour or symbol", text: "Playable cards lift up in your hand." },
+      { art: "draw", title: "Nothing fits? Draw", text: "Tap Draw or the deck on the table. +2 and +4 cards add sips." },
+      { art: "call", title: "Tap LAST CALL! at one card", text: "Get caught before saying it and you draw and drink. Winner gives sips." }
+    ],
+    battle: [
+      { art: "cups", title: "Bottom grid is your cups", text: "Tap a ship to move it, Rotate to turn it, then tap We're ready." },
+      { art: "target", title: "Top lid is where you shoot", text: "On your turn, tap a square on the lid and tap Throw." },
+      { art: "splash", title: "Hit a cup, they drink", text: "First team to sink all 17 enemy cups wins." }
+    ],
+    bottle: [
+      { art: "spin", title: "Spin the bottle", text: "On your turn, press the button or tap the bottle on the table." },
+      { art: "choice", title: "Truth or dare", text: "Whoever it points at picks a card, does it, or passes and drinks." },
+      { art: "turn", title: "Then they spin next", text: "The host can change card moods anytime in Players." }
+    ],
+    kart: [
+      { art: "wheel", title: "Tilt your phone to steer", text: "Hold it sideways like a wheel. The kart drives itself." },
+      { art: "drift", title: "Hold right to drift", text: "Let go once sparks appear for a speed boost." },
+      { art: "item", title: "Tap left for items", text: "Use what you pick up on the road. Last places drink." }
+    ],
+    blades: [
+      { art: "grip", title: "Hold your phone upright", text: "Stand facing your opponent and leave room around you." },
+      { art: "swing", title: "Swing fast to attack", text: "Snap your phone quickly to strike their piece." },
+      { art: "block", title: "Hold sideways to block", text: "Every hit pushes toward the edge of the lime. The last knocks you off." }
+    ]
   },
 
   drink: "Drink",

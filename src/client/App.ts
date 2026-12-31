@@ -32,13 +32,14 @@ import { say, sayAll } from "../shared/say.ts"
 import { DRINKS, Look, type Style } from "../shared/style.ts"
 import { keep, loadMe, signIn, signOut } from "./keep.ts"
 import { drinkFor, type Editing, Lang as LangSchema, lookOf, Message, Model, myTurn, nameIn, NO_HUD, Props, rollOf, settledYet, StyleTab, turnKey } from "./model.ts"
-import { inChrome, isBrave, notChrome, sensors } from "./motion/sensors.ts"
+import { canAskMotion, inChrome, isBrave, isInApp, isIos, notChrome, sensors } from "./motion/sensors.ts"
 import { tunes } from "./motion/sound.ts"
 import "./motion/start.ts"
 import { memory, Net, type NetEvent, stayAwake } from "./net.ts"
 import { ownRoom } from "./tv.ts"
 import type { Stage, StageArgs, StageEvent } from "./scenes/stage.ts"
 import { CARD_COLORS, cardName, cardPicture, faceOf } from "./ui/cards.ts"
+import { guideDialog } from "./ui/guide.ts"
 import { Button, FocusHere, Icon, Input, PlainButton, Qr, Stepper, Toggle } from "./ui/kit.ts"
 import { boardOf, rulesDock } from "./ui/rules.ts"
 
@@ -96,6 +97,26 @@ const RememberLook = Command.make("RememberLook", { args: { look: Look } }, ({ l
 const RememberRules = Command.make("RememberRules", { args: { variants: Schema.Array(Variant) } }, ({ variants }) =>
   Effect.sync(() => {
     keep({ variants })
+    return Component.noop
+  }))
+
+const RememberSeen = Command.make("RememberSeen", { args: { seen: Schema.Array(GameId) } }, ({ seen }) =>
+  Effect.sync(() => {
+    memory.set("seen", JSON.stringify(seen))
+    return Component.noop
+  }))
+
+const FocusField = Command.make("FocusField", { args: { name: Schema.String } }, ({ name }) =>
+  Effect.sync(() => {
+    document.querySelector<HTMLInputElement>(`input[name="${name}"]`)?.focus()
+    return Component.noop
+  }))
+
+/** Keeps the input's DOM value clean even when parsing collapses an edit back to the same 4-letter code. */
+const SyncField = Command.make("SyncField", { args: { name: Schema.String, value: Schema.String } }, ({ name, value }) =>
+  Effect.sync(() => {
+    const el = document.querySelector<HTMLInputElement>(`input[name="${name}"]`)
+    if (el && el.value !== value) el.value = value
     return Component.noop
   }))
 
@@ -197,10 +218,29 @@ const toast = (text: string) =>
 
 const act = (action: Action) => Message.Acted({ action })
 
+/** Accepts a 4-letter code, a pasted room link, or a short shared message like "Code: BKQT". */
+const parseCode = (raw: string) => {
+  const trimmed = raw.trim()
+  if (/https?:\/\/|\S+\.\S+\//i.test(trimmed) || trimmed.startsWith("/")) {
+    const path = trimmed.replace(/^[\s\S]*?https?:\/\/[^/\s]+/i, "").replace(/^[\s\S]*?[a-z0-9-]+\.[a-z]{2,}(?=\/)/i, "")
+    const fromLink = path.match(/\/([A-Za-z]{4})(?:\/tv)?(?=[/?#.,!;\s)"'<>:\]]|$)/i)
+    return fromLink ? fromLink[1].toUpperCase() : ""
+  }
+  if (/\S+\.\S+/.test(trimmed)) return ""
+  const letters = trimmed.replace(/[^A-Za-z]/g, "")
+  if (letters.length > 4 && /[\s:;,.-]/.test(trimmed)) {
+    const consonantCode = trimmed.match(/\b([BCDFGHJKLMNPQRSTVWXZ]{4})\b/i)
+    if (consonantCode) return consonantCode[1].toUpperCase()
+    const words4 = [...trimmed.matchAll(/\b([A-Za-z]{4})\b/g)]
+    if (words4.length > 0) return words4.at(-1)![1].toUpperCase()
+  }
+  return letters.toUpperCase().slice(0, 4)
+}
+
 const join = (code: string | null) =>
   AppDef.update(($) => {
     const name = $.model.name.trim()
-    if (name === "") return $.combine(toast(words($.model.lang).writeName))
+    if (name === "") return $.combine(toast(words($.model.lang).writeName)).run(FocusField.make({ name: "name" }))
     return $.evolve({ session: { n: $.model.serial + 1, code, name, tv: false }, serial: (n) => n + 1 })
       .run(RememberName.make({ name }))
   })
@@ -323,11 +363,11 @@ const home = AppDef.fragment((h, model: Model) => {
         w.code,
         Input(h, model.code, (code) => Message.UpdatedCode({ code })).class("mono", "code-input").attrs({
           name: "code",
+          placeholder: "BKQT",
           autocapitalize: "characters",
           autocomplete: "off",
           autocorrect: "off",
           spellcheck: "false",
-          maxlength: "4",
           enterkeyhint: "next"
         }).onMount(FocusHere())
       ),
@@ -440,6 +480,37 @@ const moodChoice = (h: H, model: Model, snap: Snapshot) => {
   )
 }
 
+const browserNotice = (h: H, model: Model) => {
+  if (!handheld) return null
+  const w = words(model.lang)
+  if (model.motion === "none" && isBrave() && notChrome()) return h.div.class("notice").children(h.p.children(w.chromeLobby), chromeLink(h, model))
+  if (model.motion === "none" && isInApp() && notChrome()) return h.div.class("notice").children(h.p.children(w.inAppAndroidLobby), chromeLink(h, model))
+  if (model.motion !== "on" && isInApp() && isIos()) return h.div.class("notice").children(h.p.children(w.inAppIosLobby))
+  return null
+}
+
+/** Shows guests who they are on the 3D table and lets them swap colour in one tap while waiting. */
+const seatCard = (h: H, model: Model, snap: Snapshot) => {
+  const me = snap.players.find((p) => p.id === model.you)
+  if (!me) return null
+  const w = words(model.lang)
+  const taken = new Set(snap.players.filter((p) => p.id !== me.id).map((p) => p.color))
+  return h.div.class("seat-card").children(
+    h.div.class("seat-head").children(
+      dot(h, me.color),
+      h.strong.class("seat-name").children(me.name),
+      h.span.class("muted", "seat-meta").children(`${w.pieces[me.style.piece]} · ${w.drinks[me.style.drink]}`)
+    ),
+    h.div.class("tints").attrs({ role: "group", "aria-label": w.color }).children(
+      COLORS.map((color, i) =>
+        PlainButton(h, { onPress: Message.ChoseLook({ look: { color: i, style: me.style } }), disabled: taken.has(i) }).key(color)
+          .class("tint", me.color === i && "on").style({ background: color })
+          .attr("aria-label", w.colorN(i + 1, taken.has(i))).attr("aria-pressed", me.color === i ? "true" : "false")
+      )
+    )
+  )
+}
+
 const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
   const w = words(model.lang)
   const host = snap.host === model.you
@@ -451,28 +522,37 @@ const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
       snap.players.length > 0 && h.p.class("muted").children(w.hostChoosing(nameIn(snap, snap.host)))
     )
   }
-  return h.section.class("dock").children(
-    handheld && isBrave() && notChrome() && model.motion === "none" && h.div.class("notice").children(h.p.children(w.chromeLobby), chromeLink(h, model)),
-    invite(h, model, snap, true),
-    host && botsChoice(h, model, snap),
-    host
-      ? h.div.class("games").children(
-        GAMES.map((id) =>
-          PlainButton(h, { onPress: Message.ChoseGame({ game: id }) }).key(id)
-            .class("game", model.game === id && "on").attr("aria-pressed", model.game === id ? "true" : "false")
-            .children(h.strong(w.games[id]), h.span(w.about[id]))
-        )
+  if (!host) {
+    return h.section.class("dock").children(
+      browserNotice(h, model),
+      h.p.class("lead").children(w.hostChoosing(nameIn(snap, snap.host))),
+      seatCard(h, model, snap),
+      invite(h, model, snap, true),
+      model.mods !== null && !isOriginal(model.mods) && h.p.class("muted").children(w.withRules(model.mods.name)),
+      h.div.class("row", "foot").children(
+        Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class("grow").children(w.yourStyle)
       )
-      : null,
-    host && boardOf(model.game) !== null && diceChoice(h, model, snap),
-    host && model.game === "bottle" && moodChoice(h, model, snap),
-    host && levels(h, model, snap),
-    !host && h.p.class("lead").children(w.hostChoosing(nameIn(snap, snap.host))),
+    )
+  }
+  return h.section.class("dock").children(
+    browserNotice(h, model),
+    invite(h, model, snap, true),
+    botsChoice(h, model, snap),
+    h.div.class("games").children(
+      GAMES.map((id) =>
+        PlainButton(h, { onPress: Message.ChoseGame({ game: id }) }).key(id)
+          .class("game", model.game === id && "on").attr("aria-pressed", model.game === id ? "true" : "false")
+          .children(h.strong(w.games[id]), h.span(w.about[id]))
+      )
+    ),
+    boardOf(model.game) !== null && diceChoice(h, model, snap),
+    model.game === "bottle" && moodChoice(h, model, snap),
+    levels(h, model, snap),
     model.mods !== null && !isOriginal(model.mods) && h.p.class("muted").children(w.withRules(model.mods.name)),
     h.div.class("row", "foot").children(
-      Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).class(!host && "grow").children(w.yourStyle),
-      host && Button(h, { onPress: Message.OpenedRules(), variant: "secondary" }).children(w.rules),
-      host && Button(h, { onPress: act({ t: "start", game: model.game }), disabled: alone }).class("grow")
+      Button(h, { onPress: Message.OpenedStyle(), variant: "secondary" }).children(w.yourStyle),
+      Button(h, { onPress: Message.OpenedRules(), variant: "secondary" }).children(w.rules),
+      Button(h, { onPress: act({ t: "start", game: model.game }), disabled: alone }).class("grow")
         .children(alone ? w.aloneHint : w.start(snap.players.length))
     )
   )
@@ -881,44 +961,83 @@ const chromeLink = (h: H, model: Model) =>
   h.a.class("btn", "btn-default", "btn-size-default", "full").attrs({ href: inChrome(`/${model.code}?seat=${memory.get(model.code) ?? ""}&lang=${model.lang}`), "data-moves": "" })
     .children(words(model.lang).openChrome)
 
-/** Before it starts: the picture already follows the phone, or this says why not and what to do. */
+/** Before it starts: scannable controls, a live tilt/swing test, and clear sensor recovery. */
 const readyDock = (h: H, model: Model, snap: Snapshot, g: KartView | BladesView) => {
   const w = words(model.lang)
   const { motion, you } = model
   const race = g.kind === "kart"
   const part = race ? w.race : w.duel
   const title = race ? w.race.tracks[g.track] : w.games.blades
-  const waiting = g.order.filter((id) => !g.ready.includes(id) && snap.players.find((p) => p.id === id)?.online)
+  const humans = g.order.filter((id) => {
+    const p = snap.players.find((x) => x.id === id)
+    return p !== undefined && p.online && !isBot(p)
+  })
+  const waiting = humans.filter((id) => !g.ready.includes(id))
   const inIt = you !== null && g.order.includes(you)
   const ready = inIt && g.ready.includes(you)
   if (inIt && !ready && handheld && motion === "none") {
     const chrome = notChrome()
+    const brave = isBrave()
+    const inApp = isInApp()
+    const why = brave ? w.braveHow : inApp ? (chrome ? w.inAppAndroidHow : isIos() ? w.inAppIosHow : null) : isIos() ? w.iosMotionHow : null
     return h.section.class("dock").children(
-      Heading(h, isBrave() ? w.braveBlocks : w.noSensors, isBrave() && w.braveHow),
+      Heading(h, brave ? w.braveBlocks : inApp ? w.inAppBlocks : w.noSensors, why),
       chrome && chromeLink(h, model),
       Button(h, { onPress: Message.ChoseThumb(), variant: chrome ? "secondary" : "default" }).class("full").children(w.withThumb)
     )
   }
-  if (inIt && !ready && handheld && motion === "off") {
+  if (inIt && !ready && handheld && (motion === "off" || (motion === "asking" && canAskMotion()))) {
     return h.section.class("dock").children(
-      Heading(h, title, part.hold),
-      Button(h, {}).class("full").attr("data-motion", "try").children(w.turnOn)
+      h.div.class("motion-head").children(
+        h.span.class("motion-cue").children(Icon(h, race ? "steer" : "grip")),
+        Heading(h, title, part.hold)
+      ),
+      Button(h, { disabled: motion === "asking" }).class("full", "tall").attr("data-motion", "try").children(w.turnOn)
     )
   }
-  const on = motion === "on" || !inIt
+  const mode = !handheld ? "keys" : motion === "on" ? "motion" : "touch"
+  const tiles = race && !g.items ? part.controls[mode].slice(0, 2) : part.controls[mode]
+  const icons = race
+    ? ([mode === "motion" ? "steer" : "touch", "drift", "fizz"] as const)
+    : ([mode === "motion" ? "grip" : "touch", "slash", "shield"] as const)
+  const tested = model.hud.tested
+  const probeLabel = race
+    ? (tested ? w.race.tiltOk : mode === "motion" ? w.race.tryTilt : mode === "touch" ? w.race.tryTouch : w.race.tryKeys)
+    : (tested ? w.duel.swingOk : mode === "motion" ? w.duel.trySwing : w.duel.trySwipe)
   return h.section.class("dock").children(
-    Heading(
-      h,
-      title,
-      on ? part.hold : null,
-      motion === "on" && inIt && part.works,
-      on ? part.how : part.howTouch,
-      race ? w.race.tips[g.track % 2] : w.duel.edge,
-      !race && on && w.duel.care
+    Heading(h, title, mode === "motion" ? part.hold : null, !race && mode === "motion" && inIt ? w.duel.care : null),
+    h.div.class("controls-grid", tiles.length === 2 && "two").children(
+      tiles.map((tile, i) =>
+        h.div.key(String(i)).class("control-tile").children(
+          Icon(h, icons[i]),
+          h.strong(tile.title),
+          h.span(tile.text)
+        )
+      )
+    ),
+    race && h.p.class("muted").children((mode === "keys" ? w.race.tipsKeys : w.race.tips)[g.track % 2]),
+    inIt && !ready && h.div.class("probe", tested && "ok").attr("role", "status").children(
+      race
+        ? h.div.class("probe-wheel").attr("aria-hidden", "true").children(h.i())
+        : h.div.class("probe-swing").attr("aria-hidden", "true").children(h.i()),
+      h.p.class("probe-text").children(tested && Icon(h, "check"), probeLabel)
     ),
     ready || !inIt
-      ? waiting.length > 0 && h.p.class("muted").children(w.waitingFor(waiting.map((id) => nameIn(snap, id))))
-      : Button(h, { onPress: Message.PressedReady(), disabled: motion === "asking" }).class("full").attr("data-motion", race ? "wheel" : "blade")
+      ? [
+        humans.length > 1 && h.div.key("roster").class("ready-list").children(
+          humans.map((id) => {
+            const p = snap.players.find((x) => x.id === id)!
+            const ok = g.ready.includes(id)
+            return h.span.key(id).class("ready-pill", ok && "on").children(
+              dot(h, p.color),
+              p.name,
+              ok && Icon(h, "check")
+            )
+          })
+        ),
+        waiting.length > 0 && h.p.key("wait").class("muted").children(w.waitingFor(waiting.map((id) => nameIn(snap, id))))
+      ]
+      : Button(h, { onPress: Message.PressedReady(), disabled: motion === "asking" }).class("full", "tall").attr("data-motion", race ? "wheel" : "blade")
         .children(w.imReady),
     snap.host === you && (ready || !inIt) && waiting.length > 0 &&
       Button(h, { onPress: act({ t: "go" }), variant: "secondary" }).class("full").children(w.startAnyway)
@@ -1033,6 +1152,11 @@ const view = AppDef.view((h, model) => {
   // The knockout is worth watching before anything is written over it.
   const busy = moving && (g.phase !== "over" ? g.phase !== "ready" : g.kind === "blades" && !model.hud.shown)
   const racing = g?.kind === "kart" && g.phase === "race"
+  const helpGame = !tv && snap !== null && !model.styling && !editing
+    ? (g === null ? (snap.host === model.you ? model.game : null) : (!moving || g.phase === "ready" ? game : null))
+    : null
+  const drink = drinkFor(model)
+  const guideOpen = model.guide !== null && drink === undefined && model.sheet === null && model.styling === null && editing === null && !(moving && g.phase !== "ready")
   return h.main.class("app", tv && "tv", racing && "racing", g?.kind === "bottle" && "spins", snap !== null && model.sending && "sending").children(
     h.canvas.class("stage").attr("aria-label", w.table).onMount(
       AttachStage({
@@ -1076,6 +1200,9 @@ const view = AppDef.view((h, model) => {
         Button(h, { onPress: Message.ToggledWide(), variant: "secondary", size: "icon" })
           .attr("aria-label", model.wide ? w.followTurn : w.showTable)
           .children(Icon(h, model.wide ? "minimize" : "maximize")),
+      helpGame !== null &&
+        Button(h, { onPress: Message.OpenedGuide({ game: helpGame }), variant: "secondary", size: "icon" })
+          .attr("aria-label", w.howToPlay).children(Icon(h, "help")),
       snap === null && !tv && model.session === null && model.can && model.member === null && (model.step === "start" || h.props.code !== "") &&
         Button(h, { onPress: Message.PressedSignIn(), variant: "ghost", size: "sm" }).key("signin").children(w.signIn),
       g === null && !tv && !model.styling && !editing &&
@@ -1118,6 +1245,7 @@ const view = AppDef.view((h, model) => {
       ? bottleDock(h, model, snap, g)
       : battleDock(h, model, snap, g),
     sheet(h, model),
+    guideDialog(h, { lang, game: model.guide, open: guideOpen, mods: model.mods, onClose: Message.ClosedGuide() }),
     drinkDialog(h, model)
   )
 })
@@ -1146,6 +1274,8 @@ const AppNoDeps = AppDef.make({
     acked: 0,
     game: "alcolizzato" as const,
     sheet: null,
+    seen: $.props.seen,
+    guide: null,
     wide: false,
     toasts: [],
     serial: 0,
@@ -1164,8 +1294,13 @@ const AppNoDeps = AppDef.make({
   update: {
     UpdatedName: ($, { name }) => $.evolve({ name: name.slice(0, 14) }),
     ChoseStep: ($, { step }) => $.evolve({ step }),
-    UpdatedCode: ($, { code }) => $.evolve({ code: code.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4) }),
-    SubmittedJoin: ($) => $.model.code.length === 4 ? $.combine(join($.model.code)) : $.combine(toast(words($.model.lang).fourLetters)),
+    UpdatedCode: ($, { code }) => {
+      const next = parseCode(code)
+      return next === $.model.code && code !== next
+        ? $.run(SyncField.make({ name: "code", value: next }))
+        : $.evolve({ code: next })
+    },
+    SubmittedJoin: ($) => $.model.code.length === 4 ? $.combine(join($.model.code)) : $.combine(toast(words($.model.lang).fourLetters)).run(FocusField.make({ name: "code" })),
     PressedCreate: ($) => $.combine(join(null)),
     Welcomed: ($, { code, you }) =>
       // A page that only lost the connection still shows what happened meanwhile. A new one doesn't bring back old drinks.
@@ -1179,12 +1314,18 @@ const AppNoDeps = AppDef.make({
       const acked = m.acked === -1 ? snap.alerts.at(-1)?.id ?? 0 : m.acked
       const { notice } = snap
       const news = notice !== null && m.noticed !== -1 && notice.id > m.noticed ? toast(say(m.lang, notice.text)) : AppDef.update(($) => $.model)
+      const nextGame = gameOf(snap)
+      const prevGame = m.snap ? gameOf(m.snap) : null
+      const autoGuide = !$.props.tv && m.you !== null && nextGame !== null && nextGame !== prevGame &&
+        nextGame !== "kart" && nextGame !== "blades" && snap.game?.phase !== "over" && !m.seen.includes(nextGame)
+      const startedMoving = (snap.game?.kind === "kart" || snap.game?.kind === "blades") && snap.game.phase !== "ready"
       return $.combine(
         ($) =>
           $.evolve({
             snap,
             acked,
             noticed: notice?.id ?? 0,
+            guide: (old) => (autoGuide ? nextGame : (nextGame === null && prevGame !== null) || startedMoving ? null : old),
             // The rules can't change once the game is on, or for someone who no longer runs the room.
             editing: (e) => (snap.game === null && snap.host === m.you ? e : null),
             sending: false,
@@ -1306,10 +1447,12 @@ const AppNoDeps = AppDef.make({
           }), tell)
       }
       if ($.props.tv && $.props.code === "") return $.run(NewTvRoom.make({}))
-      return $.combine(
-        ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, asked: () => null, code: message === "" ? $.model.code : "", settled: 0 }),
+      const retryCode = $.model.snap === null && $.model.step === "join" && message !== ""
+      const base = $.combine(
+        ($) => $.evolve({ session: null, step: (s) => ($.model.snap === null ? s : "start"), snap: null, you: null, sheet: null, guide: null, styling: null, editing: () => null, mods: () => null, lost: false, sending: false, asked: () => null, code: message === "" ? $.model.code : "", settled: 0 }),
         tell
       ).run(LeaveRoom.make({}))
+      return retryCode ? base.run(FocusField.make({ name: "code" })) : base
     },
     Settled: ($, { n }) => {
       const before = drinkFor($.model)?.id
@@ -1361,8 +1504,15 @@ const AppNoDeps = AppDef.make({
     GotMotion: ($, { motion }) => $.model.motion === "thumb" && motion !== "on" ? $.model : $.evolve({ motion: () => motion }),
     ChangedHud: ($, { hud }) => $.evolve({ hud: () => hud }),
     ChoseGame: ($, { game }) => $.evolve({ game }),
-    OpenedSheet: ($, { sheet }) => $.evolve({ sheet }),
+    OpenedSheet: ($, { sheet }) => $.evolve({ sheet, guide: null }),
     ClosedSheet: ($) => $.evolve({ sheet: null }),
+    OpenedGuide: ($, { game }) => $.evolve({ guide: game, sheet: null }),
+    ClosedGuide: ($) => {
+      const { guide, seen } = $.model
+      if (guide === null) return $.model
+      const next = seen.includes(guide) ? seen : [...seen, guide]
+      return $.evolve({ guide: null, seen: () => next }).run(RememberSeen.make({ seen: next }))
+    },
     ToggledWide: ($) => $.evolve({ wide: (w) => !w }),
     ToggledPick: ($, { id, max }) =>
       $.evolve({ picks: (p) => p.includes(id) ? p.filter((x) => x !== id) : [...p, id].slice(-max) }),

@@ -12,6 +12,7 @@ interface Glass {
   readonly tag: Item
   readonly piece: Item
   home: Vec3
+  look: string
 }
 
 /** The table before a game: a bottle, and a glass that drops in for everyone who joins. */
@@ -19,6 +20,9 @@ export class LobbyScene implements Scene {
   readonly key = "lobby"
   private readonly dice: Dice
   private readonly glasses = new Map<string, Glass>()
+  /** Subtle coaster plate and coloured rim under your own glass and piece so you spot yourself immediately. */
+  private readonly mePlate = item("disc", { s: [1.16, 0.018, 1.16], c: [...rgb("#1a1b1f"), 1], shine: 0.25, shadow: false, hidden: true })
+  private readonly meRing = item("disc", { s: [1.24, 0.01, 1.24], c: [...rgb("#e8654f"), 1], glow: 0.45, shine: 0, shadow: false, hidden: true })
   private readonly still = [
     item("disc", { p: [0, 0.05, 0], s: [0.76, 1.1, 0.76], c: [...rgb("#d9822b"), 1], shine: 0.6, glow: 0.15 }),
     item("bottle", { s: [1.1, 1.1, 1.1], c: [...rgb("#2f8a5b"), 0.5], shine: 1 }),
@@ -45,11 +49,16 @@ export class LobbyScene implements Scene {
     if (first && players.length === 0) this.dice.throw([6, 3], [[1.35, 0.26, 0.75], [0.75, 0.26, 1.25]])
     if (players.length > 0 && this.dice.items.some((d) => !d.hidden)) this.dice.clear()
     for (const id of [...this.glasses.keys()]) if (!players.some((p) => p.id === id)) this.glasses.delete(id)
+    const me = Math.max(0, players.findIndex((p) => p.id === args.you))
+    const hasMe = players.some((p) => p.id === args.you)
+    this.mePlate.hidden = !hasMe
+    this.meRing.hidden = !hasMe
     players.forEach((p, i) => {
-      const t = i / players.length * Math.PI * 2 + Math.PI / 2
+      const t = ((i - me + players.length) % players.length) / players.length * Math.PI * 2 + Math.PI / 2
       const r = this.radius(players.length)
       const to: Vec3 = [Math.cos(t) * r, 0, Math.sin(t) * r]
       const color = rgb(hexOf(p.color))
+      const look = `${p.color}:${p.style.piece}:${p.style.finish}:${p.style.drink}`
       const known = this.glasses.get(p.id)
       const glass: Glass = known ?? {
         cup: item("cup", { c: [...color, 0.5], shine: 0.9 }),
@@ -57,7 +66,8 @@ export class LobbyScene implements Scene {
         foot: item("disc", { s: [0.52, 0.012, 0.52], c: [0.01, 0.01, 0.01, 1], shine: 0 }),
         tag: item("quad", { s: [1.44, 1, 0.28], c: [0, 0, 0, 0], glow: 0.5, shine: 0, shadow: false }),
         piece: item("piece0"),
-        home: to
+        home: to,
+        look
       }
       this.glasses.set(p.id, glass)
       glass.tag.uv = this.stage.tag(p)
@@ -65,6 +75,8 @@ export class LobbyScene implements Scene {
       glass.drink.c = [...rgb(DRINKS[p.style.drink]), 1]
       dressPiece(glass.piece, p.color, p.style)
       glass.drink.hidden = !p.online
+      const isMe = p.id === args.you
+      if (isMe) this.meRing.c = [...color, 1]
       const put = (x: number, y: number, z: number) => {
         glass.cup.p = [x, y, z]
         glass.drink.p = [x, y, z]
@@ -74,21 +86,33 @@ export class LobbyScene implements Scene {
         const k = 0.6 / Math.max(1, Math.hypot(x, z))
         glass.piece.p = [x + z * k, y * 1.4, z - x * k]
         glass.piece.s = [0.85, 0.85, 0.85]
+        if (isMe) {
+          const cx = x + z * k * 0.42
+          const cz = z - x * k * 0.42
+          this.mePlate.p = [cx, 0.008, cz]
+          this.meRing.p = [cx, 0.004, cz]
+        }
       }
       const from = glass.home
+      const changedLook = known !== undefined && known.look !== look
       glass.home = to
+      glass.look = look
       if (!known) {
         put(to[0], 40, to[2])
         this.stage.move(620, first ? 150 + i * 50 : 0, (k) => put(to[0], (1 - k) * 3.2, to[2]), ease.bounce)
       } else if (from[0] !== to[0] || from[2] !== to[2]) {
-        this.stage.move(400, 0, (k) => put(from[0] + (to[0] - from[0]) * k, 0, from[2] + (to[2] - from[2]) * k))
+        this.stage.move(400, 0, (k) => put(from[0] + (to[0] - from[0]) * k, changedLook ? Math.sin(k * Math.PI) * 0.4 : 0, from[2] + (to[2] - from[2]) * k))
+      } else if (changedLook) {
+        this.stage.move(260, 0, (k) => put(to[0], Math.sin(k * Math.PI) * 0.42, to[2]))
+      } else {
+        put(to[0], 0, to[2])
       }
     })
   }
 
   items() {
     const facing = this.stage.facing()
-    const out = [...this.still, ...this.dice.items]
+    const out = [...this.still, ...this.dice.items, this.meRing, this.mePlate]
     for (const g of this.glasses.values()) {
       g.tag.q = facing
       out.push(g.drink, g.cup, g.foot, g.tag, g.piece)

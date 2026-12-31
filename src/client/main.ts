@@ -2,6 +2,7 @@ import "./old.ts" // before everything else
 import { Effect, Layer } from "effect"
 import { BrowserHost } from "effect/ui/html"
 import { pickLang, words } from "../shared/i18n.ts"
+import { GameId } from "../shared/protocol.ts"
 import { App } from "./App.ts"
 import { kept } from "./keep.ts"
 import { tunes } from "./motion/sound.ts"
@@ -43,6 +44,27 @@ if (seat !== null) {
 const music = memory.get("music")
 if (music !== null) tunes.on = music === "1"
 
+const readSeen = (): ReadonlyArray<GameId> => {
+  try {
+    const raw = JSON.parse(memory.get("seen") ?? "[]")
+    const valid = new Set<string>(GameId.literals)
+    return Array.isArray(raw) ? raw.filter((x): x is GameId => typeof x === "string" && valid.has(x)) : []
+  } catch {
+    return []
+  }
+}
+
+// Pressing Next / Enter after typing a 4-letter room code jumps straight to the name field instead of failing validation.
+addEventListener("keydown", (e: KeyboardEvent) => {
+  if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement) || e.target.name !== "code") return
+  const form = e.target.form
+  const name = form?.elements.namedItem("name")
+  if (e.target.value.length === 4 && name instanceof HTMLInputElement && name.value.trim() === "") {
+    e.preventDefault()
+    name.focus()
+  }
+})
+
 // iPhones open the keyboard only for something focused inside the tap itself, and the real field isn't there yet.
 addEventListener("click", (e) => {
   if (!(e.target instanceof Element) || !e.target.closest("[data-types]") || !matchMedia("(pointer: coarse)").matches) return
@@ -62,6 +84,7 @@ const Main = Layer.suspend(() =>
     origin: location.origin,
     lang,
     variants: mine.variants,
+    seen: readSeen(),
     failed: signin === "failed"
   }, document.getElementById("app")!)
 )

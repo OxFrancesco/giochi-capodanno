@@ -123,7 +123,7 @@ if (browser === "brave") {
     await page.locator(".game", { hasText: w.games[game] }).click()
     await page.getByRole("button", { name: w.start(2) }).click()
     await until(() => snap.game?.kind === game)
-    const heard = await page.getByText(game === "kart" ? w.race.works : w.duel.works).waitFor().then(() => true, () => false)
+    const heard = await page.getByText(game === "kart" ? w.race.tryTilt : w.duel.trySwing).waitFor().then(() => true, () => false)
     shoot(`${game}-ready`)
     return check(`${game}: the phone is heard before it starts`, heard)
   }

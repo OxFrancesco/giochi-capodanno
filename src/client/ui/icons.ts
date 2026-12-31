@@ -69,5 +69,37 @@ export const ICONS = icons({
   },
   minus: {
     detail: [["path", { d: "M6 12h12" }]]
+  },
+  help: {
+    body: [["circle", { cx: "12", cy: "12", r: "9" }]],
+    detail: [["path", { d: "M9.5 9.25a2.6 2.6 0 0 1 5 .85c0 1.65-2.5 2.05-2.5 3.4M12 17.2v.01" }]]
+  },
+  check: {
+    detail: [["path", { d: "M5.5 12.5l4.2 4.2L18.5 7.8" }]]
+  },
+  // controls and onboarding cues
+  steer: {
+    body: [["rect", { x: "3.5", y: "7", width: "17", height: "10", rx: "2.2" }]],
+    detail: [["path", { d: "M7 4.5L4.5 3M17 4.5L19.5 3M9.5 12h5" }]]
+  },
+  drift: {
+    body: [["path", { d: "M5 17c2-5.5 6-8.5 13-9" }]],
+    detail: [["path", { d: "M15 5l3.5 3-3.2 3.3M6 19.5l3-1M10.5 19.5l2.5-1.5" }]]
+  },
+  grip: {
+    body: [["rect", { x: "7.5", y: "4", width: "9", height: "16", rx: "2.2" }]],
+    detail: [["path", { d: "M12 16.5v.01M10 7.5h4" }]]
+  },
+  slash: {
+    body: [["path", { d: "M5 19L15 9" }]],
+    detail: [["path", { d: "M8 5c5 0 11 4.5 11 11M15 9l4-4" }]]
+  },
+  shield: {
+    body: [["path", { d: "M5 16l14-8" }]],
+    detail: [["path", { d: "M6 8l12 8" }]]
+  },
+  touch: {
+    body: [["circle", { cx: "12", cy: "11", r: "3.5" }]],
+    detail: [["path", { d: "M5 11h2M17 11h2M12 14.5V20" }]]
   }
 })

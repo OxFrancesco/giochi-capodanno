@@ -55,6 +55,11 @@ while (Date.now() < until && !(seen.button && seen.deck && seen.free && seen.uno
     await drink.click()
     continue
   }
+  const gotIt = page.getByRole("button", { name: w.gotIt, exact: true })
+  if (await gotIt.isVisible()) {
+    await gotIt.click()
+    continue
+  }
   if (snap?.game?.phase === "shots" || snap?.game?.phase === "over") {
     const chip = page.locator(".chip").first()
     if (await chip.isVisible()) await chip.click(), await page.getByRole("button", { name: "Fagli bere" }).click()

@@ -84,7 +84,7 @@ if (part === "join") {
 }
 
 const drink = async () => {
-  for (const p of pages) for (let i = 0; i < 4 && await tap(p, "Bevuto"); i++) await wait(120)
+  for (const p of pages) for (let i = 0; i < 4 && (await tap(p, "Bevuto") || await tap(p, "Capito")); i++) await wait(120)
 }
 const start = async (name) => {
   await drink()

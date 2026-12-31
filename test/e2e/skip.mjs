@@ -32,6 +32,7 @@ await page.locator(".options:not(.bots) .tab.on", { hasText: "Medio" }).waitFor(
 check("the host can choose how much to drink", true)
 await page.locator(".game", { hasText: "Battle Shots" }).click()
 await page.getByRole("button", { name: "Inizia in 2" }).click()
+await page.getByRole("button", { name: "Capito", exact: true }).click()
 await page.locator(".heading").waitFor()
 await page.getByRole("button", { name: "Siamo pronti" }).click()
 giulia.send(JSON.stringify({ t: "ready" }))

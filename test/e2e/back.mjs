@@ -80,6 +80,7 @@ const away = async () => {
   }
   await marco.locator(".game", { hasText: it.games.alcolizzato }).click()
   await button(marco, it.start(3)).click()
+  for (const p of [marco, ...others]) await button(p, it.gotIt).click()
   await marco.locator(".heading").first().waitFor()
   await marco.close()
   await wait(36_000)
@@ -133,6 +134,8 @@ const missed = async () => {
   await button(marco, it.drunk).waitFor()
   cut = false
   check("back on the network, it says what there is to drink", await sees(button(giulia, it.drunk), 9000))
+  await button(giulia, it.drunk).click()
+  await button(giulia, it.gotIt).click()
   await giulia.reload()
   await giulia.locator(".card").first().waitFor()
   await wait(600)
