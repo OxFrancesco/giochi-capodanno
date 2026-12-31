@@ -99,8 +99,11 @@ const alone = async () => {
   const marco = await open(ctx)
   const code = await create(marco, "Marco")
   await marco.getByRole("button", { name: `${it.bots}: ${it.more}` }).click()
+  // The bot's own row pushes the levels down when it comes.
+  await marco.locator(".tab", { hasText: it.levels[1] }).first().waitFor()
+  await wait(1000)
   await marco.locator(".tab", { hasText: it.levels[2] }).click()
-  await wait(400)
+  await marco.locator(".tab.on", { hasText: it.levels[2] }).waitFor()
   await leave(marco)
   await wait(600)
   await marco.goto(`${base}/${code}`)
