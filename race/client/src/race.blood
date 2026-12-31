@@ -322,6 +322,24 @@ priv fn Game.measure(mut g: Game) {
     g.hud.wrong = if wrong { g.hud.wrong + g.dt } else { 0.0 }
 }
 
+/// Whether a rival is close to the lens, or drives between it and your kart, now or in a moment. `was` keeps it from flickering at the edge.
+priv fn Game.blocks(g: Game, k: rules.Kart, was: bool) -> bool {
+    let mine = g.karts[g.me]
+    let to_me = mine.at.sub(g.eye.at)
+    let away = k.at.sub(g.eye.at)
+    if away.length() < (if was { 5.2 } else { 4.3 }) { return true }
+    let along = to_me.length()
+    let line = to_me.scale(1.0 / std.f32.max(along, 0.1))
+    let going = k.vel.sub(mine.vel)
+    for n in 0..3 {
+        let then = away.add(going.scale(n.to_f32() * 0.12))
+        let ahead = then.dot(line)
+        let beside = then.sub(line.scale(ahead)).length()
+        if ahead > 0.0 && ahead < along - 0.6 && beside < (if was { 2.1 } else { 1.7 }) { return true }
+    }
+    false
+}
+
 /// Bodies, trails, and everything that is drawn in the world.
 priv fn Game.dress(mut g: Game, want: rules.Controls) {
     let dt = g.dt
@@ -346,7 +364,13 @@ priv fn Game.dress(mut g: Game, want: rules.Controls) {
         g.racers[i] = r
         let pose = r.body.pose(k, r.look)
         // A rival right in front of the camera would hide the road.
-        if i != g.me { pose.fade = std.f32.max(pose.fade, clamp01((3.4 - near.sqrt()) / 1.4) * 0.85) }
+        if i != g.me && g.phase is .Drive {
+            let on = g.blocks(k, r.glass_on)
+            r.glass = std.f32.clamp(r.glass + (if on { 5.5 } else { -3.0 }) * dt, 0.0, 1.0)
+            r.glass_on = on
+        } else { r.glass = 0.0 }
+        g.racers[i] = r
+        pose.fade = std.f32.max(pose.fade, r.glass * r.glass * (3.0 - 2.0 * r.glass) * 0.85)
         g.r.kart(mut g.f, pose)
         if k.shield > 0.0 {
             // It blinks when it is about to go.

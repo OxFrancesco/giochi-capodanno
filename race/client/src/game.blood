@@ -31,6 +31,9 @@ pub struct Racer {
     /// Where on its way around it is, in metres since the start.
     pub way: f32 = 0.0
     pub under: rules.Surface = .Road
+    /// 0 to 1: how much of it is glass, so that it does not hide the road, and whether it is getting more.
+    pub glass: f32 = 0.0
+    pub glass_on: bool = false
 }
 
 pub struct Game {
