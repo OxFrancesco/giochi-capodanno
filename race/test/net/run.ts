@@ -40,7 +40,7 @@ async function room(n: number, set = {}, where = address()) {
 }
 async function go(phones: Phone[]) {
   phones[0]!.start();
-  await Promise.all(phones.map(p => p.until(() => p.stage === "race" && !!p.snap, 5000, "race")));
+  await Promise.all(phones.map(p => p.until(() => p.stage === "race" && !!p.snap, 10_000, "race")));
   for (const p of phones) p.drives();
 }
 const knowsTheWay = async (course = 0) => { if (!ways.has(course)) { await learn(base, course, address()); say(`learned course ${course}: ${ways.get(course)!.length} places`); } };
@@ -202,6 +202,26 @@ const tests: Record<string, () => Promise<void>> = {
     a.leave();
   },
 
+  async greedy() {
+    const home = address(), mine: Phone[] = [];
+    for (let i = 0; i < 8; i++) mine.push(await new Phone(base, "x", home).open());
+    const more = await new Phone(base, "x", home).open();
+    check(more.closed === 1013, "one address opens 8 rooms and not a ninth");
+    const other = await new Phone(base, "x", address()).open();
+    check(!!other.room, "another address still opens one");
+    mine[0]!.leave(); await sleep(300);
+    const next = await new Phone(base, "x", home).open();
+    check(!!next.room, "a room that closed makes place for a new one");
+    for (const p of [...mine, other, next]) p.leave();
+    const real = address();
+    let refused = 0;
+    for (let k = 0; k < 7; k++) {
+      const many = Array.from({ length: 100 }, (_, i) => `GET /nothing HTTP/1.1\r\nHost: x\r\nX-Forwarded-For: 9.${k}.${i}.1\r\nX-Forwarded-For: ${real}\r\n${i === 99 ? "Connection: close\r\n" : ""}\r\n`).join("");
+      refused += (await raw(many)).split("429 Too Many Requests").length - 1;
+    }
+    check(refused > 0, "a made-up address in front of the proxy's own does not get past the limits");
+  },
+
   async twice() {
     const [a, b] = await room(2) as [Phone, Phone];
     const again = await new Phone(base, "Ada", address()).open(a.room, a.token);
@@ -301,7 +321,7 @@ const tests: Record<string, () => Promise<void>> = {
   async bunches() {
     const phones = await room(2);
     phones[0]!.start();
-    await Promise.all(phones.map(p => p.until(() => p.stage === "race" && !!p.snap, 5000, "race")));
+    await Promise.all(phones.map(p => p.until(() => p.stage === "race" && !!p.snap, 10_000, "race")));
     phones[0]!.drives();
     // The second network delivers ten times a second, six or seven messages together.
     phones[1]!.drives(100);

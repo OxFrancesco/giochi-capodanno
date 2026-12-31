@@ -85,11 +85,13 @@ function drawing(gl) {
       const o = textures.all[i], file = new Blob([bytes(p, n).slice()])
       gl.bindTexture(gl.TEXTURE_2D, o)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]))
-      const image = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+      const image = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).catch(e => console.error('a picture did not load:', e))
+      if (!image || textures.all[i] !== o) return void image?.close()
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, o)
       gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, image)
       gl.generateMipmap(gl.TEXTURE_2D)
+      image.close()
     },
 
     gl_framebuffer: () => framebuffers.put(gl.createFramebuffer()),
@@ -173,14 +175,19 @@ const words8 = (kind, a, s) => new Uint8Array([kind, a, ...toUtf8.encode(s)])
 // Answers for the `host_*` lines in the same section of host.blood.
 function senses(canvas, calls) {
   const send = data => lend(data, calls.event)
-  let audio = null, node = null, waiting = [], field = null, awake = false, tilting = false
-  const stayAwake = () => awake && !document.hidden && navigator.wakeLock?.request('screen').then(l => awake || l.release()).catch(() => {})
+  let audio = null, node = null, waiting = [], field = null, awake = false, tilting = false, lock = null
+  const stayAwake = () => {
+    if (!awake) { lock?.release().catch(() => {}); lock = null }
+    else if (!document.hidden && (!lock || lock.released)) navigator.wakeLock?.request('screen').then(l => { if (awake) lock = l; else l.release() }).catch(() => {})
+  }
   document.addEventListener('visibilitychange', () => { document.hidden ? audio?.suspend() : audio?.resume(); stayAwake() })
   for (const e of ['touchend', 'click', 'keydown']) addEventListener(e, () => audio && audio.state !== 'running' && audio.resume(), true)
   return {
     host_sound_start() {
       if (audio) return void (audio.state === 'running' || audio.resume())
-      audio = new AudioContext({ latencyHint: 'interactive' })
+      try { audio = new AudioContext({ latencyHint: 'interactive' }) } catch { return }
+      // Without https there is no worklet, and the game goes on without sound.
+      if (!audio.audioWorklet) return console.error('no sound: this page needs https')
       audio.resume()
       Promise.all([fetch('race.wasm').then(r => r.arrayBuffer()), audio.audioWorklet.addModule(import.meta.url)]).then(([file]) => {
         node = new AudioWorkletNode(audio, 'sound', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { file } })
@@ -204,7 +211,9 @@ function senses(canvas, calls) {
     },
     host_copy: (p, n) => { navigator.clipboard?.writeText(text(p, n)).catch(() => {}) },
     host_type(p, n, longest) {
-      field?.remove()
+      const old = field
+      field = null
+      old?.remove()
       const f = field = document.createElement('input')
       Object.assign(f, { value: text(p, n), maxLength: longest, autocomplete: 'off', spellcheck: false, enterKeyHint: 'done', ariaLabel: 'Text' })
       f.style.cssText = 'position:fixed;left:0;top:40%;width:100%;opacity:0;font-size:16px;pointer-events:none'
@@ -221,8 +230,9 @@ function senses(canvas, calls) {
 // Forwards raw events: `send(Uint8Array)` hands one to `Input.event`.
 function listen(canvas, send) {
   const key = kind => e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'INPUT') return
-    if (/^(Arrow|Space|Backspace)/.test(e.code)) e.preventDefault()
+    // Letting go always counts, or a key could stay down for ever.
+    if (kind === 1 && (e.ctrlKey || e.metaKey || e.altKey || e.target.tagName === 'INPUT')) return
+    if (kind === 1 && /^(Arrow|Space|Backspace)/.test(e.code)) e.preventDefault()
     send(words8(kind, e.repeat ? 1 : 0, e.code))
   }
   addEventListener('keydown', key(1))
@@ -280,8 +290,8 @@ if (globalThis.registerProcessor) registerProcessor('sound', class extends Audio
 
 // ---- end of sound and input ----
 
-// Loads `file` and runs the program whose exports start with `prefix` ("race_") on the canvas.
-export async function run(canvas, file, prefix) {
+// Loads `file` and runs the program whose exports start with `prefix` ("race_") on the canvas. `broken` hears of it when the program stops.
+export async function run(canvas, file, prefix, broken = console.error) {
   const gl = canvas.getContext('webgl2', { alpha: false, depth: false, stencil: false, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: false })
   if (!gl) throw new Error('no WebGL2')
   // A phone may take the graphics card away in the background. The server keeps the seat, so start again.
@@ -308,7 +318,7 @@ export async function run(canvas, file, prefix) {
   new ResizeObserver(resize).observe(canvas)
   addEventListener('orientationchange', resize)
   listen(canvas, data => lend(data, calls.event))
-  const frame = ms => { requestAnimationFrame(frame); wasm[prefix + 'frame'](handle, ms) }
+  const frame = ms => { try { wasm[prefix + 'frame'](handle, ms) } catch (e) { return broken(e) } requestAnimationFrame(frame) }
   requestAnimationFrame(frame)
   return { wasm, gl, handle }
 }

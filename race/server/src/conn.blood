@@ -79,7 +79,7 @@ fn Server.accept(mut s: Server, listener: std.os.Fd) needs { std.sys.Net, std.sy
 fn Server.admit(mut s: Server, fd: i32, address: u64) needs { std.sys.Net, std.sys.Poll } {
     let open = s.conns.len() - s.free.len()
     // Behind a proxy every socket has the proxy's address, so the limit waits for the request's header.
-    let who = if s.options.proxy.is_empty() { address } else { 0 }
+    let who = if s.options.proxy.is_empty() { s.guests.key(address) } else { 0 }
     let crowded = who != 0 && s.guests.get(who, s.now).conns >= s.guests.per_address + 16
     if open >= MAX_CONNS || crowded { close_fd(fd); return }
     let i = s.free.pop() ?? {

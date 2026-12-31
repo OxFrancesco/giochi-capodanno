@@ -11,19 +11,21 @@
 <style>
   html, body { margin: 0; height: 100%; background: #0d1b2a; overflow: hidden; overscroll-behavior: none; position: fixed; inset: 0 }
   canvas { display: block; width: 100%; height: 100dvh; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; outline: none }
-  p { position: fixed; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; color: #fff; font: 600 18px system-ui, sans-serif }
+  p { position: fixed; inset: 0; background: #0d1b2acc; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; color: #fff; font: 600 18px system-ui, sans-serif }
 </style>
 </head>
 <body>
 <canvas tabindex="0" aria-label="Turbo Spritz, a kart race"></canvas>
 <script type="module">
   import { run } from './host.js'
-  run(document.querySelector('canvas'), 'race.wasm', 'race_').catch(e => {
+  const say = (e, what) => {
     console.error(e)
     const p = document.createElement('p')
-    p.textContent = String(e.message).includes('WebGL2') ? 'This browser cannot draw the race. Update it, or open the link in Chrome or Safari.' : 'The race did not load. Check your connection and reload the page.'
+    p.textContent = what
     document.body.append(p)
-  })
+  }
+  run(document.querySelector('canvas'), 'race.wasm', 'race_', e => say(e, 'The race stopped. Reload the page to get back in.'))
+    .catch(e => say(e, String(e.message).includes('WebGL2') ? 'This browser cannot draw the race. Update it, or open the link in Chrome or Safari.' : 'The race did not load. Check your connection and reload the page.'))
 </script>
 </body>
 </html>

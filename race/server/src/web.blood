@@ -28,6 +28,21 @@ fn field(rx: [u8], head: http.RequestHead, name: str) -> str {
     std.bytes.to_str(rx[at.off.to_u64()..at.off.to_u64() + at.len.to_u64()]) ?? ""
 }
 
+/// The value of the last line with this name. A proxy adds its own line after whatever the client sent.
+fn last_field(rx: [u8], head: http.RequestHead, name: str) -> str {
+    let end = head.headers.off + head.headers.len
+    let from = head.headers.off
+    let found = ""
+    while from < end {
+        let at = http.header_in(rx, std.bytes.Span { off: from, len: end - from }, name) ?? break
+        found = std.bytes.to_str(rx[at.off.to_u64()..at.off.to_u64() + at.len.to_u64()]) ?? ""
+        from = at.off + at.len
+        while from < end && rx[from.to_u64()] != '\n' { from += 1 }
+        from += 1
+    }
+    found
+}
+
 /// The address a proxy names, as a number: the last entry of the list, and of IPv6 only the network part.
 fn address_in(list: str) -> u64 {
     let b: [u8] = list
@@ -45,7 +60,7 @@ fn address_in(list: str) -> u64 {
 }
 
 fn Server.answer(mut s: Server, i: u64, rx: [u8], head: http.RequestHead) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.os.Libc } {
-    let who = if s.options.proxy.is_empty() { s.conns[i].address } else { address_in(field(rx, head, s.options.proxy)) }
+    let who = if s.options.proxy.is_empty() { s.conns[i].address } else { s.guests.key(address_in(last_field(rx, head, s.options.proxy))) }
     let guest = s.guests.get(who, s.now)
     let allowed = guest.requests.take(s.now, 1200, 600)
     guest.seen = s.now

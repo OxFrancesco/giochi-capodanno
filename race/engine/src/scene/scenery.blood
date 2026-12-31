@@ -60,14 +60,20 @@ priv const SORTS: [Sort; 48] = [
 ]
 
 priv fn add_scenery_stand_ins(mut r: Renderer) needs { Host } {
+    if r.spares.len() == 0 { make_scenery_stand_ins(mut r) }
+    for i in 0..r.spares.len() {
+        let id = r.spares[i].id
+        if r.find_model(id) == NONE { r.put_model(id, r.spares[i].parts.clone(), false, false) }
+    }
+}
+
+priv fn make_scenery_stand_ins(mut r: Renderer) needs { Host } {
     let plain = r.material(Material { roughness: 0.8, flags: FLAG_TWO_SIDED })
     let leaves = r.material(Material { look: .Leaves, roughness: 0.85, flags: FLAG_TWO_SIDED })
     for s in SORTS {
-        let at = r.find_model(s.id)
-        if at != NONE { continue }
         let green = s.kind is .Palm | .Tree | .Cypress | .Bush | .Pine
         let id = r.mesh(scenery_mesh(s, 1.0))
-        r.put_model(s.id, [PackPart { mesh: id.n, material: if green { leaves.n } else { plain.n } }], false, false)
+        r.spares.push(Model { id: s.id, parts: [PackPart { mesh: id.n, material: if green { leaves.n } else { plain.n } }], made: false, course: false })
         if green {
             let far = r.mesh(scenery_mesh(s, 0.5))
             r.farther(id, far, 70.0)

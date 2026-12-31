@@ -124,6 +124,8 @@ pub struct Renderer {
     textures: Vec<TextureState>
     materials: Vec<Material>
     models: Vec<Model>
+    /// The plain scenery, made once. A course's pack covers it, and `clear_course` puts it back.
+    spares: Vec<Model>
     fonts: Vec<Font>
     placed: Vec<Placed>
     stale: bool
@@ -184,7 +186,7 @@ pub fn Renderer.new(w: u32, h: u32, quality: Quality) -> Renderer needs { Host }
         stats: Stats {}
         w: std.num.max(w, 1), h: std.num.max(h, 1), level: quality
         shaders: Shaders.new(quality), coming: [], lamps: 0, black: 0, hdr
-        meshes: [], textures: [], materials: [], models: [], fonts: []
+        meshes: [], textures: [], materials: [], models: [], spares: [], fonts: []
         placed: [], stale: false, groups: [], still: [], balls: []
         ground: Ground { on: false, cells: 512, size: 1000.0, bounds: [], height: 0, facts: 0, mask: 0, tall: [] }
         palette: Palette {}, sea: -1000.0, void: true

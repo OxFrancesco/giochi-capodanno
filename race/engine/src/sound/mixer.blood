@@ -204,6 +204,9 @@ priv fn Mixer.conduct(mut m: Mixer, step: f32) {
             // Three sixteenths of the new song.
             m.echo.want = 45.0 / m.tunes[m.song].bpm * m.rate
         }
+    } else if m.fade < 1.0 {
+        // It was about to change, and then stayed.
+        m.fade = std.f32.min(1.0, m.fade + step / 0.35)
     }
     if m.song > 4 { return }
     m.pace += ((if m.hurry { HURRY } else { 1.0 }) - m.pace) * (1.0 - (-step / 0.3).exp())

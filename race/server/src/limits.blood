@@ -9,6 +9,8 @@ pub const READ_STEP: u64 = 4096
 /// A socket's replies and lobby messages waiting to go out. More than this and the phone is gone.
 pub const MAX_WAITING: u64 = 65536
 const MAX_ADDRESSES: u64 = 20000
+/// Everybody who comes when the list is full counts as one address.
+const THE_REST: u64 = 2
 
 /// Tokens that come back with time. One token is 1000 units, so that slow rates need no fractions.
 @derive(Copy)
@@ -49,6 +51,11 @@ pub fn Guests.new(per_address: u64) -> Guests needs { std.sys.Random } fails { s
     Guests { all: std.SecureMap.new<u64, Guest>()?, per_address }
 }
 
+/// The name under which this address is counted from now on. Ask once per connection or request, and keep it.
+pub fn Guests.key(g: Guests, address: u64) -> u64 {
+    if address == 0 || g.all.len() < MAX_ADDRESSES || g.all.contains(address) { address } else { THE_REST }
+}
+
 pub fn Guests.get(g: Guests, key: u64, now: u64) -> Guest {
     g.all.get_cloned(key) ?? Guest {
         conns: 0, sockets: 0, seen: now
@@ -57,7 +64,6 @@ pub fn Guests.get(g: Guests, key: u64, now: u64) -> Guest {
 }
 
 pub fn Guests.put(mut g: Guests, key: u64, guest: Guest) {
-    if g.all.len() >= MAX_ADDRESSES && !g.all.contains(key) { return }
     g.all.insert(key, guest)
 }
 

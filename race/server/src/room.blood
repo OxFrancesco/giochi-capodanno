@@ -35,6 +35,8 @@ pub struct Room {
     /// Who opened the room. While they are away somebody else is host.
     owner: u64
     host: u64
+    /// The address it was opened from, 0 when unknown.
+    from: u64
     racers: Vec<Racer>
     world: rules.World
     go: u32
@@ -50,6 +52,8 @@ pub struct Room {
 }
 
 const SEATS: u64 = 12
+/// So that one address can't take every room. A big party in one house still has plenty.
+const ROOMS_PER_ADDRESS: u64 = 8
 const SEAT_KEPT: u64 = 60_000
 /// Eight seconds of lights, with time to build the course and fly over it, half a minute for the rest once the first person is home, two seconds to look at the line.
 const LIGHTS: u32 = 480
@@ -60,7 +64,7 @@ const LONGEST_LAP: u32 = 14400
 
 fn Room.new(code: str) -> Room {
     Room {
-        code: code.clone(), stage: .Lobby, set: rules.Settings {}, seats: [], owner: 0, host: 0, racers: []
+        code: code.clone(), stage: .Lobby, set: rules.Settings {}, seats: [], owner: 0, host: 0, from: 0, racers: []
         world: rules.World.new(0, 1, 1, 1), go: 0, ends: 0, over: false, since: [], just: [], wants: [], order: [], times: []
     }
 }
@@ -173,7 +177,11 @@ fn Server.hello(mut s: Server, i: u64, version: u8, room: str, token: str, name:
     if !allowed || s.conns[i].hellos > 8 || (room.is_empty() && !opens) { s.goodbye(i, 1013); return }
 
     if room.is_empty() {
+        let mine: u64 = 0
+        for x in s.rooms { if !(x.stage is .Closed) && x.from == who { mine += 1 } }
+        if who != 0 && mine >= ROOMS_PER_ADDRESS { s.goodbye(i, 1013); return }
         let .Some(r) = s.open_room() else { s.goodbye(i, 1013); return }
+        s.rooms[r].from = who
         s.sit(i, r, name, look)
         return
     }

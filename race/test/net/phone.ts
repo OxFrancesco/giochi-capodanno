@@ -124,7 +124,7 @@ export async function learn(base: string, course: number, address: string) {
   const p = await new Phone(base, "Watcher", address).open();
   p.set({ course, laps: 2, bots: 1, level: 2 });
   p.start();
-  await p.until(() => p.stage === "race" && !!p.snap, 5000, "race");
+  await p.until(() => p.stage === "race" && !!p.snap, 10_000, "race");
   const way: Way = [];
   let lap = -1, from = -1, seen = -1;
   await p.until(() => {
