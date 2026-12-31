@@ -126,10 +126,26 @@ fn Course.place_over(mut c: Course, r: Scatter) {
         // Not where a loop or a flight has the place of the road, nor right at its ends.
         let ride = c.way_at(s).0 != 0 || c.way_at(s - 12.0).0 != 0 || c.way_at(s + 12.0).0 != 0
         s += r.every
-        if ride { continue }
+        if ride || c.legs_in_road(me) { continue }
         let scale = (me.half + 1.5) / 10.0 * r.small
         if c.it.props.len() < MAX_PROPS { c.it.props.push(Prop { model: r.model, at: me.at, yaw: yaw_of(me.ahead), scale }) }
     }
+}
+
+/// Whether the legs of something that stands over the main road here would stand in a branch.
+fn Course.legs_in_road(c: Course, me: Spot) -> bool {
+    let flat = std.f32.sqrt(me.right.x * me.right.x + me.right.z * me.right.z)
+    for i in c.roads[0].count..c.all.len() {
+        let b = c.all[i]
+        let dx = b.at.x - me.at.x
+        let dz = b.at.z - me.at.z
+        if dx * dx + dz * dz > 1600.0 || (b.at.y - me.at.y).abs() > 9.0 { continue }
+        let along = (dx * me.ahead.x + dz * me.ahead.z).abs()
+        let aside = ((dx * me.right.x + dz * me.right.z) / flat).abs()
+        // The opening is 1.5 m wider than the road on each side, and the legs are up to 5 m thick.
+        if along < 7.0 && aside + b.half > me.half + 1.5 && aside - b.half < me.half + 6.5 { return true }
+    }
+    false
 }
 
 /// Puts one down, if there is room for it.

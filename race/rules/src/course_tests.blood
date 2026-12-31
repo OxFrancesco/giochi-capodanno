@@ -101,3 +101,14 @@ test "no arch stands across a ride" {
         }
     }
 }
+
+test "the legs of an arch never stand in a branch" {
+    for p in move plans() {
+        let c = Course.build(move p)
+        for o in c.it.props {
+            if !is_arch(o.model) { continue }
+            let q = c.probe(o.at)
+            assert !c.legs_in_road(c.all[q.near])
+        }
+    }
+}
