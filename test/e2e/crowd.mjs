@@ -25,7 +25,7 @@ const late = []
 let closed = 0, heard = 0, bytes = 0
 const bots = await Promise.all(Array.from({ length: n - 1 }, (_, i) =>
   new Promise((done) => {
-    const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=4`)
+    const ws = new WebSocket(`${base.replace("http", "ws")}/ws/${code}?v=5`)
     const b = { ws, id: "", snap: null, s: -5 - i, send: (m) => ws.send(JSON.stringify(m)) }
     ws.onopen = () => b.send({ t: "join", code, name: `Bot ${i + 1}`, token: null, tv: false })
     ws.onclose = () => closed++

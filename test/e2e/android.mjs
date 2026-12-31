@@ -43,7 +43,7 @@ const turn = async (to, ms = 320) => {
 // A TV with a room of its own, which only listens.
 let snap = null, code = null
 const live = new Map()
-const tv = new WebSocket(`${base.replace("http", "ws")}/ws?v=4`)
+const tv = new WebSocket(`${base.replace("http", "ws")}/ws?v=5`)
 tv.onopen = () => tv.send(JSON.stringify({ t: "join", code: null, name: "", token: null, tv: true }))
 tv.onmessage = (e) => {
   const m = JSON.parse(e.data)

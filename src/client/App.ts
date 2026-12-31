@@ -2,9 +2,9 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { Command, Component, Mount, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { type BoardId, cellAt, cellWords, draftOf, notPicked } from "../shared/boards.ts"
-import { promptOf } from "../shared/bottle.ts"
+import { MOODS, promptOf } from "../shared/bottle.ts"
 import { type Lang, words } from "../shared/i18n.ts"
-import { type CustomCell, isOriginal, MAX_VARIANTS, Mods, ORIGINAL, sameMods, Variant } from "../shared/mods.ts"
+import { BOTTLE_RULES, type CustomCell, isOriginal, MAX_VARIANTS, Mods, ORIGINAL, sameMods, Variant } from "../shared/mods.ts"
 import {
   Action,
   type BattleView,
@@ -39,7 +39,7 @@ import { memory, Net, type NetEvent, stayAwake } from "./net.ts"
 import { ownRoom } from "./tv.ts"
 import type { Stage, StageArgs, StageEvent } from "./scenes/stage.ts"
 import { CARD_COLORS, cardName, cardPicture, faceOf } from "./ui/cards.ts"
-import { Button, Icon, Input, PlainButton, Qr, Stepper, Toggle } from "./ui/kit.ts"
+import { Button, FocusHere, Icon, Input, PlainButton, Qr, Stepper, Toggle } from "./ui/kit.ts"
 import { boardOf, rulesDock } from "./ui/rules.ts"
 
 const GAMES = GameId.literals
@@ -284,9 +284,6 @@ const PlayerPicker = (h: H, snap: Snapshot, ids: ReadonlyArray<string>, picks: R
     })
   )
 
-/** The keyboard opens by itself on the first thing to write. */
-const FocusHere = Mount.make("FocusHere", {}, (element: HTMLElement) => Effect.sync(() => (element.focus(), Component.noop)))
-
 /** One choice at a time: make a room or join one, then only what that needs. A link goes straight to the name. */
 const home = AppDef.fragment((h, model: Model) => {
   const w = words(model.lang)
@@ -405,13 +402,29 @@ const botsChoice = (h: H, model: Model, snap: Snapshot) => {
   const most = Math.min(MAX_BOTS, MAX_PLAYERS - (snap.players.length - n))
   return h.div.class("options", "bots").attrs({ role: "group", "aria-label": w.bots }).children(
     Stepper(h, { label: w.bots, value: n, low: 0, high: most, less: w.less, more: w.more, onChange: (n) => act({ t: "bots", n, level }) }),
-    n > 0 && h.div.class("tabs").attrs({ role: "group", "aria-label": w.botLevel }).children(
+    // Always here, also without bots: if it came with the first one, everything below would move under the next tap.
+    h.div.class("tabs").attrs({ role: "group", "aria-label": w.botLevel }).children(
       w.botLevels.map((name, i) =>
-        PlainButton(h, { onPress: act({ t: "bots", n, level: i }) }).key(String(i))
-          .class("tab", level === i && "on").attr("aria-pressed", level === i ? "true" : "false").children(name)
+        PlainButton(h, { onPress: act({ t: "bots", n, level: i }), disabled: n === 0 }).key(String(i))
+          .class("tab", n > 0 && level === i && "on").attr("aria-pressed", n > 0 && level === i ? "true" : "false").children(name)
       )
     ),
-    n > 0 && h.p.class("muted").children(w.botsAbout)
+    h.p.class("muted").children(w.botsAbout)
+  )
+}
+
+/** Which cards the bottle has, as many kinds as they like. The last one stays on. */
+const moodChoice = (h: H, model: Model, snap: Snapshot) => {
+  const w = words(model.lang)
+  return h.div.class("options").attrs({ role: "group", "aria-label": w.bottle.cards }).children(
+    h.p.class("muted").children(w.bottle.cards),
+    h.div.class("chips", "whole").children(
+      MOODS.map((mood) => {
+        const on = snap.moods.includes(mood)
+        return PlainButton(h, { onPress: act({ t: "mood", mood, on: !on }), disabled: on && snap.moods.length === 1 }).key(mood)
+          .class("chip", on && "on").attr("aria-pressed", on ? "true" : "false").children(w.bottle.moods[mood])
+      })
+    )
   )
 }
 
@@ -440,6 +453,7 @@ const lobby = AppDef.fragment((h, model: Model, snap: Snapshot) => {
       )
       : null,
     host && boardOf(model.game) !== null && diceChoice(h, model, snap),
+    host && model.game === "bottle" && moodChoice(h, model, snap),
     host && levels(h, model, snap),
     !host && h.p.class("lead").children(w.hostChoosing(nameIn(snap, snap.host))),
     model.mods !== null && !isOriginal(model.mods) && h.p.class("muted").children(w.withRules(model.mods.name)),
@@ -792,6 +806,7 @@ const people = AppDef.fragment((h, model: Model, snap: Snapshot) => {
         )
       )
     ),
+    host && snap.game?.kind === "bottle" && moodChoice(h, model, snap),
     host && snap.game !== null && levels(h, model, snap),
     (snap.game?.kind === "kart" || snap.game?.kind === "blades") &&
       Toggle(h, w.music, model.music ?? host, (on) => Message.ToggledMusic({ on })),
@@ -1193,7 +1208,7 @@ const AppNoDeps = AppDef.make({
     OpenedRules: ($) => {
       const mods = $.model.mods ?? ORIGINAL
       const id = $.model.variants.find((v) => sameMods(v.mods, mods))?.id ?? null
-      return $.evolve({ editing: (): Editing => ({ id, mods, n: 0, cell: null, card: null }) })
+      return $.evolve({ editing: (): Editing => ({ id, mods, n: 0, cell: null, card: null, own: null }) })
     },
     ClosedRules: ($) => $.combine(settleRules, ($) => $.evolve({ editing: () => null })),
     ChoseRules: ($, { id }) => {
@@ -1239,6 +1254,30 @@ const AppNoDeps = AppDef.make({
       if (!editing) return $.model
       const { uno } = editing.mods
       return $.combine(changeRules({ ...editing.mods, uno: { ...uno, cards: uno.cards.filter((_, k) => k !== i) } }))
+    },
+    OpenedOwn: ($, { i }) =>
+      $.evolve({
+        editing: (e): Editing | null => {
+          const cards = e?.mods.bottle?.cards ?? []
+          // A new one starts as the kind they wrote last.
+          return e && { ...e, own: i === null ? null : { i, draft: cards[i] ?? { dare: cards.at(-1)?.dare ?? false, text: "" } } }
+        }
+      }),
+    EditedOwn: ($, { draft }) => $.evolve({ editing: (e): Editing | null => e && e.own && { ...e, own: { ...e.own, draft } } }),
+    SavedOwn: ($) => {
+      const { editing } = $.model
+      if (!editing?.own) return $.model
+      const { draft, i } = editing.own
+      const bottle = editing.mods.bottle ?? BOTTLE_RULES
+      const cards = [...bottle.cards ?? []]
+      cards[i] = draft
+      return $.combine(changeRules({ ...editing.mods, bottle: { ...bottle, cards } }, { own: null }))
+    },
+    RemovedOwn: ($, { i }) => {
+      const { editing } = $.model
+      if (!editing) return $.model
+      const bottle = editing.mods.bottle ?? BOTTLE_RULES
+      return $.combine(changeRules({ ...editing.mods, bottle: { ...bottle, cards: (bottle.cards ?? []).filter((_, k) => k !== i) } }))
     },
     LostConnection: ($) => $.evolve({ lost: true, sending: false }),
     Refused: ($, { message, fatal }) => {

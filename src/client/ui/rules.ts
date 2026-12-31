@@ -1,11 +1,11 @@
 import type { Html } from "effect/ui/html"
 import type { BoardId } from "../../shared/boards.ts"
 import { type Words, words } from "../../shared/i18n.ts"
-import { AFTER, BATTLE_SIPS, BLADE_RULES, BOTTLE_RULES, type CardRule, isOriginal, KART_RULES, MAX_CARD_RULES, MAX_SIPS, type Mods, TEXT_LENGTH, UNO_SIPS, UNO_WHO, WHO } from "../../shared/mods.ts"
+import { AFTER, BATTLE_SIPS, BLADE_RULES, BOTTLE_RULES, type CardRule, isOriginal, KART_RULES, MAX_CARD_RULES, MAX_OWN_CARDS, MAX_SIPS, type Mods, OWN_CARD_LENGTH, type OwnCard, TEXT_LENGTH, UNO_SIPS, UNO_WHO, WHO } from "../../shared/mods.ts"
 import type { GameId } from "../../shared/protocol.ts"
 import { type Editing, Message, type Model } from "../model.ts"
 import { faceName, faceOf } from "./cards.ts"
-import { Button, Chips, Icon, Input, PlainButton, Stepper, Toggle } from "./kit.ts"
+import { Button, Chips, FocusHere, Icon, Input, PlainButton, Stepper, Toggle } from "./kit.ts"
 
 // The host's panel for house rules. Everything changed here is saved by itself, under a name.
 
@@ -150,12 +150,50 @@ const bladeRules = (h: H, model: Model, { mods }: Editing) => {
   )
 }
 
+const ownForm = (h: H, model: Model, editing: Editing) => {
+  const w = words(model.lang)
+  const { draft } = editing.own!
+  const put = (part: Partial<OwnCard>) => Message.EditedOwn({ draft: { ...draft, ...part } })
+  return h.section.key("own").class("dock").children(
+    h.div.class("tabs", "two").attrs({ role: "group", "aria-label": w.bottle.yours }).children(
+      [w.bottle.truth, w.bottle.dare].map((name, i) =>
+        PlainButton(h, { onPress: put({ dare: i === 1 }) }).key(String(i)).class("tab", draft.dare === (i === 1) && "on")
+          .attr("aria-pressed", draft.dare === (i === 1) ? "true" : "false").children(name)
+      )
+    ),
+    h.label.class("field").children(
+      w.bottle.text,
+      Input(h, draft.text, (text) => put({ text })).attrs({ maxlength: String(OWN_CARD_LENGTH), autocomplete: "off", enterkeyhint: "done" }).onMount(FocusHere())
+    ),
+    h.div.class("row", "foot").children(
+      Button(h, { onPress: Message.OpenedOwn({ i: null }), variant: "secondary" }).class("grow").children(w.cancel),
+      Button(h, { onPress: Message.SavedOwn(), disabled: draft.text.trim() === "" }).class("grow").children(w.done)
+    )
+  )
+}
+
 const bottleRules = (h: H, model: Model, { mods }: Editing) => {
   const w = words(model.lang)
   const bottle = mods.bottle ?? BOTTLE_RULES
-  return h.div.key("how").class("settings").children(
-    sips(h, w, w.bottle.rules.sips, bottle.sips, (sips) => edited({ ...mods, bottle: { sips } }))
-  )
+  const cards = bottle.cards ?? []
+  return [
+    h.div.key("cards").class("settings").children(
+      h.p.class("muted").children(w.bottle.yours),
+      cards.map((c, i) =>
+        h.div.key(String(i)).class("setting").children(
+          PlainButton(h, { onPress: Message.OpenedOwn({ i }) }).class("setting-open", "grow")
+            .children(h.span(c.text), h.span.class("muted").children(c.dare ? w.bottle.dare : w.bottle.truth)),
+          Button(h, { onPress: Message.RemovedOwn({ i }), variant: "ghost", size: "icon" }).attr("aria-label", `${w.bottle.remove}: ${c.text}`).children(Icon(h, "x"))
+        )
+      ),
+      cards.length < MAX_OWN_CARDS &&
+        Button(h, { onPress: Message.OpenedOwn({ i: cards.length }), variant: "secondary" }).class("full").children(w.bottle.add),
+      cards.length > 0 && h.p.class("muted").children(w.bottle.about)
+    ),
+    h.div.key("how").class("settings").children(
+      sips(h, w, w.bottle.rules.sips, bottle.sips, (sips) => edited({ ...mods, bottle: { ...bottle, sips } }))
+    )
+  ]
 }
 
 export const rulesDock = (h: H, model: Model, editing: Editing) => {
@@ -163,6 +201,7 @@ export const rulesDock = (h: H, model: Model, editing: Editing) => {
   const board = boardOf(model.game)
   if (editing.cell !== null && board !== null) return cellForm(h, model, editing, board)
   if (editing.card !== null) return cardForm(h, model, editing)
+  if (editing.own !== null) return ownForm(h, model, editing)
   const mine = !isOriginal(editing.mods) || editing.id !== null
   return h.section.key("rules").class("dock").children(
     model.variants.length > 0 && h.div.class("chips").attrs({ role: "group", "aria-label": w.rules }).children(

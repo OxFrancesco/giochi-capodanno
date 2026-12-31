@@ -6,6 +6,7 @@ import { Racers } from "../game/racers.ts"
 import { begin, type Entry, RECORD_VERSION, type Recording, type Step, take, winners } from "../game/replay.ts"
 import * as Rooms from "../game/room.ts"
 import { cleanKept, Kept, NOTHING } from "../shared/account.ts"
+import { FIRST_MOODS } from "../shared/bottle.ts"
 import { said } from "../shared/i18n.ts"
 import { type Action, cleanLive, ClientMessage, type Join, type Live, PROTOCOL, type ServerMessage } from "../shared/protocol.ts"
 import { type AuthEnv, handleAuth, json, sessionOf } from "./auth.ts"
@@ -242,6 +243,8 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
   private step(room: Rooms.Room, step: Step) {
     const { kv } = this.ctx.storage
     const starts = "a" in step && step.a.t === "start" ? step.a.game : null
+    // A room from before moods gets them with its next game. The one already being recorded plays out as it began.
+    if (starts !== null) room.moods ??= [...FIRST_MOODS]
     const before = starts === null ? null : begin(room)
     const { rng } = room
     try {

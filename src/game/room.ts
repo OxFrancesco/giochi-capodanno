@@ -1,3 +1,4 @@
+import { FIRST_MOODS, type Mood, MOODS } from "../shared/bottle.ts"
 import type { Action, Alert, GameId, Snapshot } from "../shared/protocol.ts"
 import { BOT_NAMES, type Said, said } from "../shared/i18n.ts"
 import { cleanMods, type Mods, ORIGINAL } from "../shared/mods.ts"
@@ -44,6 +45,8 @@ export interface Room {
   level?: number
   /** What the host chose. Without a choice it depends on how many people there are. */
   dice?: number
+  /** Which cards the bottle has. Missing in rooms and recordings from before there was a choice. */
+  moods?: Array<Mood>
   alerts: Array<{ -readonly [K in keyof Alert]: Alert[K] }>
   log: Array<{ id: number; text: Said | Array<Said>; roll: number }>
   touched: number
@@ -95,6 +98,7 @@ export const makeRoom = (code: string, now: number): Room => ({
   host: "",
   players: [],
   game: null,
+  moods: [...FIRST_MOODS],
   alerts: [],
   log: [],
   touched: now
@@ -296,6 +300,7 @@ export const currentTurn = (room: Room): string | null => {
   return g.turn
 }
 
+export const moodsOf = (room: Room): ReadonlyArray<Mood> => room.moods ?? FIRST_MOODS
 export const diceOf = (room: Room) => room.dice ?? (room.players.length > BIG_TABLE ? 2 : 1)
 
 const start = (room: Room, game: GameId) => {
@@ -340,6 +345,13 @@ export const act = (room: Room, by: string, a: Action): void => {
       if (a.dice !== 1 && a.dice !== 2) refuse("badValue")
       room.dice = a.dice
       return
+    case "mood": {
+      if (!host) refuse("hostOnly")
+      const moods = MOODS.filter((m) => m === a.mood ? a.on : moodsOf(room).includes(m))
+      // The bottle always needs something to ask.
+      if (moods.length > 0) room.moods = moods
+      return
+    }
     case "bots":
       if (!host) refuse("hostOnly")
       if (!Number.isInteger(a.n) || a.n < 0 || !Number.isInteger(a.level) || a.level < 0 || a.level >= BOT_LEVELS) refuse("badValue")
@@ -386,6 +398,7 @@ export const view = (room: Room, you: string | null, now = Date.now()): Snapshot
   host: room.host,
   level: room.level ?? 0,
   dice: diceOf(room),
+  moods: moodsOf(room),
   rules: room.rules ?? 0,
   notice: room.notice ?? null,
   players: room.players.map(({ bot, id, name, color, online, drinks, style }) => ({

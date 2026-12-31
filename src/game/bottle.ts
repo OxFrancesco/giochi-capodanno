@@ -1,8 +1,8 @@
-import { DARES, TRUTHS } from "../shared/bottle.ts"
+import { cardsFor } from "../shared/bottle.ts"
 import { said } from "../shared/i18n.ts"
 import { BOTTLE_RULES } from "../shared/mods.ts"
 import type { Action, BottleView } from "../shared/protocol.ts"
-import { drink, int, isBot, log, modsOf, nameOf, player, refuse, type Room } from "./room.ts"
+import { clock, drink, int, isBot, log, modsOf, nameOf, player, refuse, type Room } from "./room.ts"
 
 /** Truth or dare with a bottle. Nobody wins, so it goes on until the host changes game. */
 export interface State {
@@ -13,9 +13,10 @@ export interface State {
   /** `spin`: waiting for the bottle to be spun. `choose`: it points at someone. `card`: they have something to do. */
   phase: "spin" | "choose" | "card"
   spin: { n: number; by: string; to: string } | null
-  card: { dare: boolean; i: number } | null
-  /** What already came up. A list starts over once all of it has. */
-  used: { truths: Array<number>; dares: Array<number> }
+  /** `text` when somebody at the table wrote it. */
+  card: { dare: boolean; i: number; text?: string } | null
+  /** What already came up: the number of a card of the game, the words of one of theirs. Everything comes up once before anything comes back. */
+  used: { truths: Array<number | string>; dares: Array<number | string> }
 }
 
 export const start = (ids: ReadonlyArray<string>, first: string): State => ({
@@ -39,14 +40,27 @@ const around = (room: Room, g: State): Array<string> => {
   return people.length > 0 ? people : bots.length > 0 ? bots : others
 }
 
-const draw = (g: State, dare: boolean) => {
-  const size = (dare ? DARES : TRUTHS).length
+/** How often a card of theirs comes up while there are new ones: one time in this many. */
+const THEIRS = 3
+
+const draw = (room: Room, g: State, dare: boolean) => {
   const key = dare ? "dares" : "truths"
-  if (g.used[key].length >= size) g.used[key] = []
-  const left = Array.from({ length: size }, (_, i) => i).filter((i) => !g.used[key].includes(i))
-  const i = left[int(left.length)]
-  g.used[key].push(i)
-  g.card = { dare, i }
+  const left = <A extends number | string>(cards: ReadonlyArray<A>) => cards.filter((c) => !g.used[key].includes(c))
+  const all = cardsFor(dare, room.moods, clock.now())
+  const written = (modsOf(room).bottle?.cards ?? []).filter((c) => c.dare === dare).map((c) => c.text)
+  if (left(all).length + left(written).length === 0) g.used[key] = []
+  const game = left(all)
+  const theirs = left(written)
+  const mine = theirs.length > 0 && (game.length === 0 || int(THEIRS) === 0)
+  if (mine) {
+    const text = theirs[int(theirs.length)]
+    g.used[key].push(text)
+    g.card = { dare, i: -1, text }
+  } else {
+    const i = game[int(game.length)]
+    g.used[key].push(i)
+    g.card = { dare, i }
+  }
   g.phase = "card"
 }
 
@@ -65,7 +79,7 @@ export const act = (room: Room, g: State, by: string, a: Action) => {
     g.phase = "choose"
     return
   }
-  if (g.phase === "choose" && (a.t === "truth" || a.t === "dare")) return draw(g, a.t === "dare")
+  if (g.phase === "choose" && (a.t === "truth" || a.t === "dare")) return draw(room, g, a.t === "dare")
   if (g.phase === "card" && a.t === "done") return next(g, by)
   if (g.phase === "card" && a.t === "refuse") {
     drink(room, [by], (modsOf(room).bottle ?? BOTTLE_RULES).sips, said("passed"))

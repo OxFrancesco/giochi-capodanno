@@ -1,3 +1,5 @@
+import { Effect } from "effect"
+import { Component, Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import { Button as ButtonPart, Input as InputPart, Switch as SwitchPart } from "effect/ui/kit"
 import { encode } from "uqr"
@@ -21,6 +23,9 @@ export const PlainButton = <M>(h: Html.H<M>, options: { readonly onPress?: M | u
 
 export const Input = <M>(h: Html.H<M>, value: string, onUpdate: (value: string) => M) =>
   InputPart(h, { props: { value }, onUpdate: ({ value }) => onUpdate(value) }).class("input")
+
+/** The keyboard opens by itself on the first thing to write. */
+export const FocusHere = Mount.make("FocusHere", {}, (element: HTMLElement) => Effect.sync(() => (element.focus(), Component.noop)))
 
 /** One setting per line: what it is on the left, on or off on the right. */
 export const Toggle = <M>(h: Html.H<M>, label: string, checked: boolean, onToggle: (checked: boolean) => M) =>
