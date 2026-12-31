@@ -80,10 +80,10 @@ pub fn cue_parts(c: engine.Cue) -> Vec<Part> {
         .HitSpill => [Part { id: 200, takes: 2, gain: 0.7, pitch: 0.9 }, Part { id: 360, takes: 2, gain: 0.8 }],
         .HitBubble => [Part { id: 490, takes: 3, gain: 1.0 }, Part { id: 360, takes: 2, at: 0.03, gain: 0.5, pitch: 1.2 }],
         .HitStorm => [Part { id: 510, gain: 0.65 }, Part { id: 500, gain: 0.7, pitch: 1.15 }],
-        .Warning => [Part { id: 520, gain: 0.6, loose: 0.0 }],
+        .Warning => [Part { id: 520, gain: 0.8, loose: 0.0 }],
         .Lap => [Part { id: 620, gain: 0.75, loose: 0.0 }],
         .LastLap => [
-            Part { id: 620, gain: 0.8, loose: 0.0 }, Part { id: 620, at: 0.28, gain: 0.8, loose: 0.0 }, Part { id: 620, at: 0.56, gain: 0.8, loose: 0.0 }
+            Part { id: 620, gain: 1.05, loose: 0.0 }, Part { id: 620, at: 0.28, gain: 1.05, loose: 0.0 }, Part { id: 620, at: 0.56, gain: 1.05, loose: 0.0 }
             Part { id: 670, at: 0.95, gain: 1.0, loose: 0.0 }
         ],
         .Finish => [Part { id: 640, gain: 0.55, loose: 0.0 }, Part { id: 660, at: 0.3, gain: 0.8, loose: 0.0 }],

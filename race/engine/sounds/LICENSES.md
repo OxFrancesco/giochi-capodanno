@@ -11,7 +11,7 @@ The files from Freesound are its 192 kbit/s previews, because the original needs
 | accent | Cheers, Champagne Flute #1 | Joseph Sardin | https://bigsoundbank.com/cheers-champagne-flute-1-s1335.html | CC0 1.0 | 2026-12-31 |
 | arrived | You lose... Thanks for participating !! (Komiku Incredible Kart Game) | Komiku | https://archive.org/details/komiku-incredible-kart-game | CC0 1.0 | 2026-12-31 |
 | back | back_002 (Interface Sounds) | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 | 2026-12-31 |
-| bang | cannon.mp3 | Kneeling | https://freesound.org/people/Kneeling/sounds/448002/ | CC0 1.0 | 2026-12-31 |
+| bang | Balloon Pop / Christmas cracker / Confetti Cannon | Breviceps | https://freesound.org/people/Breviceps/sounds/458398/ | CC0 1.0 | 2026-12-31 |
 | bonk | Mokugyo.wav | jonopodmore | https://freesound.org/people/jonopodmore/sounds/607215/ | CC0 1.0 | 2026-12-31 |
 | box | Ice cubes in a glass #1 | Joseph Sardin | https://bigsoundbank.com/ice-cubes-in-a-glass-1-s2123.html | CC0 1.0 | 2026-12-31 |
 | box | Ice cubes in a glass #3 | Joseph Sardin | https://bigsoundbank.com/ice-cubes-in-a-glass-3-s2125.html | CC0 1.0 | 2026-12-31 |
@@ -32,7 +32,7 @@ The files from Freesound are its 192 kbit/s previews, because the original needs
 | grass | Rustling leaves | Kinoton | https://freesound.org/people/Kinoton/sounds/347557/ | CC0 1.0 | 2026-12-31 |
 | gravel | Bike on gravel (MTB) #2 | Joseph Sardin | https://bigsoundbank.com/bike-on-gravel-mtb-2-s1285.html | CC0 1.0 | 2026-12-31 |
 | hop | spring_07 (100 CC0 SFX) | rubberduck | https://opengameart.org/content/100-cc0-sfx | CC0 1.0 | 2026-12-31 |
-| ice, skid, snow | Snowboard_Slide_Loop_Mono_01.wav | Nox_Sound | https://freesound.org/people/Nox_Sound/sounds/612665/ | CC0 1.0 | 2026-12-31 |
+| ice, snow | Snowboard_Slide_Loop_Mono_01.wav | Nox_Sound | https://freesound.org/people/Nox_Sound/sounds/612665/ | CC0 1.0 | 2026-12-31 |
 | join | open_002 (Interface Sounds) | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 | 2026-12-31 |
 | kart | hit_04 (100 CC0 SFX) | rubberduck | https://opengameart.org/content/100-cc0-sfx | CC0 1.0 | 2026-12-31 |
 | landing | sfx100v2_wood_hit_01 (100 CC0 SFX #2) | rubberduck | https://opengameart.org/content/100-cc0-sfx-2 | CC0 1.0 | 2026-12-31 |
@@ -41,12 +41,15 @@ The files from Freesound are its 192 kbit/s previews, because the original needs
 | last lap | jingles_STEEL14 (85 Short music jingles) | Kenney | https://opengameart.org/content/85-short-music-jingles | CC0 1.0 | 2026-12-31 |
 | light | bong_001 (Interface Sounds) | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 | 2026-12-31 |
 | pop | Bubbles Burst | Joseph Sardin | https://bigsoundbank.com/bubbles-burst-s1074.html | CC0 1.0 | 2026-12-31 |
-| rail | bfh1_metal_hit_04 (75 CC0 breaking / falling / hit sfx) | rubberduck | https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | CC0 1.0 | 2026-12-31 |
+| rail | Topf 1.wav | soundjoao | https://freesound.org/people/soundjoao/sounds/329963/ | CC0 1.0 | 2026-12-31 |
 | ready | confirmation_001 (Interface Sounds) | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 | 2026-12-31 |
 | roll | switch_002 (Interface Sounds) | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 | 2026-12-31 |
-| shock | Electric shock | Joseph Sardin | https://bigsoundbank.com/electric-shock-s0134.html | CC0 1.0 | 2026-12-31 |
-| shot | GUNArtl_69thFieldArtilleryGun01_InMotionAudio_FREESampleSunday.wav | InMotionAudio | https://freesound.org/people/InMotionAudio/sounds/702245/ | CC0 1.0 | 2026-12-31 |
+| shock | Taser/High Voltage discharge | The_Chemical_Workshop | https://freesound.org/people/The_Chemical_Workshop/sounds/403252/ | CC0 1.0 | 2026-12-31 |
+| shot | partypopper.flac | Streety | https://freesound.org/people/Streety/sounds/26349/ | CC0 1.0 | 2026-12-31 |
+| skid | Screeching Tires #1 | Dorian CLAIR | https://bigsoundbank.com/screeching-tires-1-s2368.html | CC0 1.0 | 2026-12-31 |
+| skid | Screeching tires #2 | Dorian CLAIR | https://bigsoundbank.com/screeching-tires-2-s2369.html | CC0 1.0 | 2026-12-31 |
 | skid | Screeching Tires #3 | Dorian CLAIR | https://bigsoundbank.com/screeching-tires-3-s2370.html | CC0 1.0 | 2026-12-31 |
+| skid | Screeching Tires #4 | Dorian CLAIR | https://bigsoundbank.com/screeching-tires-4-s2371.html | CC0 1.0 | 2026-12-31 |
 | small splash | splash_10 (40 CC0 water / splash / slime SFX) | rubberduck | https://opengameart.org/content/40-cc0-water-splash-slime-sfx | CC0 1.0 | 2026-12-31 |
 | sparks | Fizzy Drink.wav | Rehanjo | https://freesound.org/people/Rehanjo/sounds/593601/ | CC0 1.0 | 2026-12-31 |
 | splash | splash_04 (40 CC0 water / splash / slime SFX) | rubberduck | https://opengameart.org/content/40-cc0-water-splash-slime-sfx | CC0 1.0 | 2026-12-31 |
@@ -55,8 +58,7 @@ The files from Freesound are its 192 kbit/s previews, because the original needs
 | stone | bfh1_hit_06 (75 CC0 breaking / falling / hit sfx) | rubberduck | https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | CC0 1.0 | 2026-12-31 |
 | tap | click_002 (Interface Sounds) | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 | 2026-12-31 |
 | thunder | sfx100v2_thunder_01 (100 CC0 SFX #2) | rubberduck | https://opengameart.org/content/100-cc0-sfx-2 | CC0 1.0 | 2026-12-31 |
-| tile | wood_slam_02 (100 CC0 metal and wood SFX) | rubberduck | https://opengameart.org/content/100-cc0-metal-and-wood-sfx | CC0 1.0 | 2026-12-31 |
-| tile | wood_slam_03 (100 CC0 metal and wood SFX) | rubberduck | https://opengameart.org/content/100-cc0-metal-and-wood-sfx | CC0 1.0 | 2026-12-31 |
+| tile | Woodblock-soft.wav | hollandm | https://freesound.org/people/hollandm/sounds/692828/ | CC0 1.0 | 2026-12-31 |
 | toggle | toggle_002 (Interface Sounds) | Kenney | https://opengameart.org/content/interface-sounds | CC0 1.0 | 2026-12-31 |
 | warning | Bicycle Bell #3 | Joseph Sardin | https://bigsoundbank.com/bicycle-bell-3-s0974.html | CC0 1.0 | 2026-12-31 |
 | well | Wine Glass Ringing/Singing | BJCurlee | https://freesound.org/people/BJCurlee/sounds/396293/ | CC0 1.0 | 2026-12-31 |

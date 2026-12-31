@@ -28,8 +28,8 @@ def noise_loop(x,fade,want):
     w=int(.3*SR); e=np.sqrt(np.maximum(smooth(x*x,w),1e-12)); x=x*np.median(e)/np.maximum(e,np.median(e)*.25)
     z=x[F:F+L].copy(); t=np.linspace(0,np.pi/2,F); z[-F:]=z[-F:]*np.cos(t)+x[:F]*np.sin(t); return z
 def present(x):
-    """what a phone can play of an engine: a broad lift around 800 Hz, wide enough not to whistle"""
-    X=np.fft.rfft(x); f=np.fft.rfftfreq(len(x),1/SR)+1e-6; return np.fft.irfft(X*10**(8/20*np.exp(-(np.log2(f/800)/1.1)**2)),len(x))
+    """what a phone can play of an engine: a broad lift around 750 Hz, wide enough not to whistle"""
+    X=np.fft.rfft(x); f=np.fft.rfftfreq(len(x),1/SR)+1e-6; return np.fft.irfft(X*10**(7/20*np.exp(-(np.log2(f/750)/1.1)**2)),len(x))
 def even(x):
     """a noise without pulse: in every band the loudness stays where it is on average"""
     n=1024; h=256; w=np.hanning(n+1)[:n]; p=np.pad(x,n,'reflect'); k=(len(p)-n)//h+1; F=np.array([np.fft.rfft(p[i*h:i*h+n]*w) for i in range(k)]); e=np.geomspace(2,n//2+1,15).astype(int); e[0]=0; G=np.ones(F.shape)

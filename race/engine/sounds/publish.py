@@ -41,7 +41,7 @@ for g,t in NAMES.items():
         if gr!=g: continue
         c=[(put(CUT+f'{i}-{"abcde"[k]}.wav',f'{i}-{"abcde"[k]}'),source(q[0])[0]+(' over '+source(q[3]['under'][0])[0] if 'under' in q[3] else '')) for k,q in enumerate([takes[0]]+alts+MORE.get(i,[]))]; r.append((name[0].upper()+name[1:],c,'ABCDE'.index(CHOSEN.get(i,'A'))))
     groups.append((t,r))
-groups.append(('Music',[(name.capitalize(),[(put(MUS+f'music-{n}-{k}.m4a',f'music-{n}-{"abc"[k]}'),source(t[0])[0].split(' (')[0]) for k,t in enumerate(c)],PICK[n]) for n,(name,c) in SONGS.items()]))
+groups.append(('Music',[(name.capitalize(),[(put(MUS+f'music-{n}-{k}.m4a',f'music-{n}-{"abcde"[k]}'),source(t[0])[0].split(' (')[0]+(', without the break' if len(t)>5 and 'cut' in t[5] else '')) for k,t in enumerate(c)],PICK[n]) for n,(name,c) in SONGS.items()]))
 e=html.escape; b=''
 for t,r in groups:
     b+=f'<section><h2>{e(t)}</h2>'

@@ -11,7 +11,8 @@ SR=44100
 K='arch/kart/'; P='arch/poupi/'; X='arch/helice/Komiku - Helice Awesome Dance Adventure !! - '
 # song: (name, [(file, beats a minute, seconds where the loop may start at the earliest, shortest and longest loop)]).
 # After that: turn starts the loop that many bars later, where the piece is in full swing; cut leaves out some bars from a second on, a
-# break without drums; lift evens the thin parts out.
+# break without drums; lift evens the thin parts out; bright raises everything
+# over 300 Hz by so many decibels, for a piece that a phone speaker would lose.
 # The same number twice means that the whole recording is a loop of that many bars.
 SONGS={
  0:('lobby',[(K+'Choose your kart !.mp3',138,0,24,24),('ogam/bossa-nova',129,0,40,59.5,dict(turn=6)),(K+'Baseball music while waiting for online partners.mp3',103.4,0,40,61)]),
@@ -19,7 +20,7 @@ SONGS={
  2:('volcano',[(K+'Flamenco Circuit.mp3',130,0,60,95,dict(turn=22,lift=1)),('ogam/krakatoa',120,0,36,36),(K+'Metal Circuit.mp3',130,0,60,95)]),
  3:('glacier',[('ogam/black-diamond',143,10,60,95),(X+'27 To be a penguin and be chased by a penguin eater.flac',140,0,50,84),('ogam/icy-heights',120,0,24,41)]),
  4:('skyline',[('arch/robot/Loyalty Freak Music - ROBOT DANCE ! - 02 High Technologic Beat Explosion.flac',139.9,25,60,95),('ogam/midnight-cruiser',101,10,60,95),('arch/roller/Loyalty Freak Music - ROLLER DISCO DANCE DANCE - 02 Dance Robot ACTIVATE.flac',120,10,60,95)]),
- 5:('orbita',[(P+'Komiku-PoupisIncredibleAdventures-33SpaceMtv.flac',90,10,60,95),(P+'Komiku_-_24_-_Time_to_go_to_space_now_.mp3',120,5,40,74),('ogam/magic-space',140,0,30,54.5),(P+'Komiku_-_24_-_Time_to_go_to_space_now_.mp3',120,0,56,64,dict(cut=(32,8)))]),
+ 5:('orbita',[(P+'Komiku-PoupisIncredibleAdventures-33SpaceMtv.flac',90,10,60,95),(P+'Komiku_-_24_-_Time_to_go_to_space_now_.mp3',120,5,40,74),('ogam/magic-space',140,0,30,54.5),(P+'Komiku_-_24_-_Time_to_go_to_space_now_.mp3',120,0,56,64,dict(cut=(32,8),bright=5))]),
 }
 # Which one is in the game, 0 for the first. The order above never changes: it is A, B and C on the audition page.
 PICK={0:1,1:1,2:0,3:0,4:1,5:3}
@@ -58,12 +59,12 @@ def without(x,bpm,at,bars):
     q,a,d=best; F=int(.02*SR); t=np.linspace(0,1,F)[:,None]; print('    cut at %.2f, %.3f s, alike %.2f'%(a/SR,d/SR,q)); return np.concatenate([x[:a-F],x[a-F:a]*(1-t)+x[a+d-F:a+d]*t,x[a+d:]])
 def lifted(z):
     """brings the middle and the top up where a piece is thin, slowly, at most 6 decibels"""
-    n=4096; h=1024; w=np.hanning(n+1)[:n]; k=len(z)//h; f=np.fft.rfftfreq(n,1/SR); y=np.zeros((len(z)+2*n,2)); ii=[np.arange(i*h,i*h+n)%len(z) for i in range(k)]; F=[np.fft.rfft(z[i]*w[:,None],axis=0) for i in ii]; B=[(350,1200),(1200,3000),(3000,9000)]; G=[]
+    n=4096; h=1024; w=np.hanning(n+1)[:n]; k=len(z)//h; f=np.fft.rfftfreq(n,1/SR); y=np.zeros((len(z)+2*n,2)); ii=[np.arange(i*h,i*h+n)%len(z) for i in range(k)]; F=[np.fft.rfft(z[i]*w[:,None],axis=0).astype(np.complex64) for i in ii]; B=[(350,1200),(1200,3000),(3000,9000)]; G=[]
     for a,b in B:
         e=np.array([10*np.log10((np.abs(v[(f>=a)&(f<b)])**2).mean()+1e-9) for v in F]); W=int(3*SR/h); e=np.convolve(np.concatenate([e[-W:],e,e[:W]]),np.hanning(2*W+1)/np.hanning(2*W+1).sum(),'same')[W:-W]; G.append(np.clip(.75*(np.percentile(e,75)-e),0,6))
     for i in range(k):
-        g=np.interp(np.log(f+1),np.log([1,250,650,1900,5000,20000]),[0,0,G[0][i],G[1][i],G[2][i],G[2][i]*.5]); q=np.fft.irfft(F[i]*10**(g/20)[:,None],n,axis=0)*w[:,None]; np.add.at(y,(ii[i],slice(None)),q)
-    return y[:len(z)]/1.5
+        g=np.interp(np.log(f+1),np.log([1,250,650,1900,5000,20000]),[0,0,G[0][i],G[1][i],G[2][i],G[2][i]*.5]); q=np.fft.irfft(F[i]*10**(g/20)[:,None],n,axis=0)*w[:,None]; y[i*h:i*h+n]+=q
+    y[:2*n]+=y[len(z):]; return y[:len(z)]/1.5
 def make(D,p,bpm,first,lo,hi,o={}):
     x=load(path(D,p),SR,2)
     if 'cut' in o: x=without(x,bpm,*o['cut'])
@@ -73,6 +74,7 @@ def make(D,p,bpm,first,lo,hi,o={}):
     if F>1000: t=np.linspace(0,np.pi/2,F)[:,None]; u=x[a+d-F:a+d]; v=x[a-F:a]; c=max(0,(u*v).sum()/np.sqrt((u*u).sum()*(v*v).sum()+1e-9)); z[-F:]=(u*np.cos(t)+v*np.sin(t))/np.sqrt(1+c*np.sin(2*t))
     if whole: r=np.linspace(0,1,220)[:,None]; z[-220:]=z[-220:]*(1-r)+z[0]*r
     if o.get('lift'): z=lifted(z)
+    if 'bright' in o: X=np.fft.rfft(z,axis=0); f=np.fft.rfftfreq(len(z),1/SR)+1e-6; z=np.fft.irfft(X*10**(o['bright']/20/(1+(300/f)**4))[:,None],len(z),axis=0)
     if 'turn' in o: z=np.roll(z,-int(round(o['turn']*240/bpm*SR)),0)
     y=np.concatenate([z,z[:int(.6*SR)]]); g=10**((-16-lufs(y))/20); y*=g; pk=np.abs(y).max()
     if pk>.94: y=np.where(np.abs(y)>.7,np.sign(y)*(.7+.24*np.tanh((np.abs(y)-.7)/.24)),y)
