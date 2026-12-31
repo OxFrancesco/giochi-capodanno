@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import { BrowserHost } from "effect/ui/html"
 import { pickLang, words } from "../shared/i18n.ts"
 import { App } from "./App.ts"
-import { keep, kept } from "./keep.ts"
+import { kept } from "./keep.ts"
 import { tunes } from "./motion/sound.ts"
 import { memory } from "./net.ts"
 import { beTv, isTv } from "./tv.ts"
@@ -19,7 +19,8 @@ const mine = kept()
 const asked = search.has("lang") ? pickLang(search.get("lang")) : null
 const lang = (tv ? asked ?? mine.lang : mine.lang ?? asked) ?? pickLang(navigator.language)
 if (asked !== null && !tv) {
-  if (mine.lang === null) keep({ lang })
+  // Only on this phone: `keep` would also send its house rules over the account's.
+  if (mine.lang === null) memory.set("lang", JSON.stringify(lang))
   search.delete("lang")
   history.replaceState(null, "", `${location.pathname}${search.size > 0 ? `?${search}` : ""}`)
 }

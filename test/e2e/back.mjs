@@ -138,6 +138,22 @@ const missed = async () => {
   check("a page opened again doesn't bring back old drinks", !await button(giulia, it.drunk).isVisible())
 }
 
+/** Some browsers don't let a page keep anything. The seat still has to survive a lost connection. */
+const forgetful = async () => {
+  const ctx = await context()
+  await ctx.addInitScript(() => (Storage.prototype.getItem = Storage.prototype.setItem = () => { throw new Error("blocked") }))
+  const marco = await ctx.newPage()
+  marco.setDefaultTimeout(8000)
+  let live = null
+  await marco.routeWebSocket(/\/ws/, (ws) => (live = ws, ws.connectToServer()))
+  await marco.goto(base)
+  await create(marco, "Marco")
+  for (let i = 0; i < 2; i++) await live.close(), await wait(1500)
+  await button(marco, it.players).click()
+  const seats = await marco.locator(".people li").allInnerTexts()
+  check("a phone that can't keep anything has the same seat after two drops", seats.length === 1 && seats[0].includes(it.leads), seats)
+}
+
 // ---------- the language ----------
 const speaks = async (p, w) => await sees(p.getByText(w.lead)) && (await wait(900), await p.getByText(w.lead).isVisible()) && await p.evaluate(() => document.documentElement.lang) === (w === it ? "it" : "en")
 const link = async () => {
@@ -175,7 +191,7 @@ const account = async () => {
   check("the first phone stays Italian", await speaks(phone, it))
 }
 // Apart from each other, so all at once.
-const parts = [...(part === "lang" ? [] : [left, away, alone, missed]), ...(part === "host" ? [] : [link, account])]
+const parts = [...(part === "lang" ? [] : [left, away, alone, missed, forgetful]), ...(part === "host" ? [] : [link, account])]
 await Promise.all(parts.map((run) => run().catch((e) => check(run.name, false, String(e.message).split("\n").slice(0, 3).join(" ")))))
 await browser.close()
 console.log(bad === 0 ? "back: all good" : `back: ${bad} wrong`)

@@ -52,6 +52,8 @@ export class Net extends Context.Service<Net, {
       },
       open: (session, on) => {
         let { code } = session
+        // Also here, for browsers that don't let a page keep anything.
+        let key: string | null = null
         let tries = 0
         let closed = false
         let retry: ReturnType<typeof setTimeout> | undefined
@@ -64,7 +66,7 @@ export class Net extends Context.Service<Net, {
           const ws = socket = new WebSocket(`${location.origin.replace("http", "ws")}/ws${code === null ? "" : `/${code}`}?v=${PROTOCOL}`)
           ws.onopen = () => {
             heard = Date.now()
-            const token = code === null || session.tv ? null : memory.get(code) ?? memory.get(`left:${code}`)
+            const token = code === null || session.tv ? null : key ?? memory.get(code) ?? memory.get(`left:${code}`)
             ws.send(JSON.stringify({ t: "join", code, name: session.name, token, tv: session.tv, look: savedLook() }))
           }
           ws.onmessage = (e) => {
@@ -80,6 +82,7 @@ export class Net extends Context.Service<Net, {
               fast.plug(ws)
               code = message.code
               if (!session.tv) {
+                key = message.token
                 memory.set(code, message.token)
                 memory.set(`left:${code}`, null)
               }

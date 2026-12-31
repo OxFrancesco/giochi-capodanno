@@ -58,6 +58,8 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
     const last = this.entries.at(-1)
     if (last && last.ended === null) this.written = [...kv.list({ prefix: `e:${last.n}:` })].length
     if (this.room) this.room.rng ??= seed()
+    // Rooms from before owners existed.
+    if (this.room && this.room.host !== "") this.room.owner ??= this.room.host
     // A new version drops the sockets without telling the room, so count who is really here.
     const here = new Set(ctx.getWebSockets().map((ws) => seatOf(ws).you))
     for (const p of this.room?.players ?? []) if (p.online && p.bot === undefined && !here.has(p.id)) this.presence(p, false)
@@ -102,6 +104,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
       // Always answer: the phone locks its controls until it hears back.
       if (!allowed(this.pace, ws, 20, 10)) return send(ws, { t: "error", message: said("slower"), fatal: false })
       if (seat.old) {
+        this.release(raw)
         return send(ws, { t: "error", message: "C'è una versione nuova, ricarica la pagina. New version, reload the page.", fatal: true })
       }
       // House rules are the longest thing a phone sends, and 130 squares fit well within this.
@@ -115,6 +118,17 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
       console.error("bad message", String(error).slice(0, 300))
       send(ws, { t: "error", message: said("wentWrong"), fatal: false })
     }
+  }
+
+  /** An old page forgets its key when it is told to load again, so its seat waits for the name. */
+  private release(raw: string | ArrayBuffer) {
+    const { room } = this
+    if (!room || typeof raw !== "string" || raw.length > 64_000) return
+    const { token } = JSON.parse(raw) as { token?: unknown }
+    const p = typeof token === "string" && token !== "" ? room.players.find((x) => x.bot === undefined && x.token === token) : undefined
+    if (!p || p.online) return
+    p.open = true
+    this.ctx.storage.kv.put("room", room)
   }
 
   /** Many times a second, so it is never kept and never answered. What comes too fast is dropped. */
@@ -228,8 +242,6 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
   private step(room: Rooms.Room, step: Step) {
     const { kv } = this.ctx.storage
     const starts = "a" in step && step.a.t === "start" ? step.a.game : null
-    // Rooms from before owners existed get one here, where a recording begins.
-    if (starts !== null && room.host !== "") room.owner ??= room.host
     const before = starts === null ? null : begin(room)
     const { rng } = room
     try {
@@ -309,6 +321,7 @@ export class RoomServer extends DurableObject<Cloudflare.Env> {
         if (you.token !== m.token) you.token = crypto.randomUUID()
         if (!you.online) this.presence(you, true)
       }
+      delete you.open
     }
     sit(ws, { code: room.code, joined: true, you: you?.id ?? null })
     send(ws, { t: "welcome", code: room.code, you: you?.id ?? "", token: you?.token ?? "" })
