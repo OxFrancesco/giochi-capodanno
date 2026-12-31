@@ -57,12 +57,13 @@ priv fn ground_at(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], w: m
     // the inner wall of a hollow one lies at the radius, because that is where its road runs
     let wall = if inside { p.radius + 0.9 - rise.abs() * p.radius * 0.3 } else if p.hollow { p.radius + 0.9 + thick_of(p) + rise * p.radius } else { p.radius * (1.0 + rise) }
     let at = w.scale(wall)
-    if p.hollow { return at }
+    // Both walls of a hollow one give way outwards, so its road always has room.
     let down: f32 = 0.0
     for q in near {
         let d = at.sub(q.at)
         let h = d.dot(q.up)
-        if h < -9.0 || h > 9.0 { continue }
+        // In a hollow one, a wall high over the road is the other side of the opening, and stays where it is.
+        if h < -9.0 || h > (if p.hollow { 2.5 } else { 9.0 }) { continue }
         let flat = d.sub(q.up.scale(h)).length()
         // under the whole ribbon the ground stays more than a metre below the deck, and rises again beside it
         let room = std.f32.smoothstep(q.half + 1.5, q.half + 9.0, flat)
@@ -70,13 +71,13 @@ priv fn ground_at(p: PlanetPlan, s: Soil, n: noise.Noise, near: [RoadSpot], w: m
         if room < 1.0 && h > most { down = std.f32.max(down, h - most) }
     }
     if down == 0.0 { return at }
-    if inside { at.add(w.scale(down)) } else { at.sub(w.scale(down)) }
+    if inside || p.hollow { at.add(w.scale(down)) } else { at.sub(w.scale(down)) }
 }
 
 priv fn thick_of(p: PlanetPlan) -> f32 { std.f32.clamp(p.radius * 0.09, 1.2, 6.0) }
 
 /// Half the opening of a hollow planet, in radians from the axis.
-pub const HOLE: f32 = 0.62
+pub const HOLE: f32 = 1.05
 
 
 /// The spots that could touch this planet, seen from its middle.
