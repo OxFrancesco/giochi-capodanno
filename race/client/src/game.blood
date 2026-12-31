@@ -69,6 +69,10 @@ pub struct Game {
     pub stage: Vec<Stage>
     /// Frames with the loading line still to show before the course is built, so the line is really seen.
     pub hold: u8 = 2
+    /// 1 while the course is still dark, 0 when it can be seen. `dressed` when its pack came, `waited` for how long, in seconds.
+    pub veil: f32 = 1.0
+    pub dressed: bool = false
+    pub waited: f32 = 0.0
 
     // the room. `alone` is a race without a server
     pub alone: bool = true
@@ -265,6 +269,9 @@ priv fn Game.build_if_needed(mut g: Game) -> bool needs { engine.Host } {
     g.stage.clear()
     g.sparks.clear()
     g.stage.push(Stage.build(mut g.r, index))
+    g.veil = 1.0
+    g.dressed = false
+    g.waited = 0.0
     let path = match index { 0 => "packs/lagoon.pack", 1 => "packs/volcano.pack", 2 => "packs/glacier.pack", _ => "packs/skyline.pack" }
     engine.Host.host_fetch(10 + index.to_u32(), path)
     g.hold = 2
@@ -276,8 +283,10 @@ priv fn Game.build_if_needed(mut g: Game) -> bool needs { engine.Host } {
 }
 
 pub fn Game.asset(mut g: Game, id: u32, data: [u8]) needs { engine.Host } {
-    if data.len() == 0 { return }
     if id >= 10 && (g.stage.len() == 0 || g.stage[0].index.to_u32() != id - 10) { return }
+    // Also when it did not come: then the course is shown plain.
+    if id >= 10 { g.dressed = true }
+    if data.len() == 0 { return }
     g.r.load(data) catch { engine.BadPack { .. } => engine.Host.host_log("a pack is damaged") }
     if id == 1 { try { g.take_fonts(data)? } catch { engine.BadPack { .. } => () } }
 }
@@ -340,6 +349,12 @@ pub fn Game.frame(mut g: Game, ms: f64) needs { engine.Host } {
     if g.ui.buzz > 0 {
         engine.Host.host_buzz(g.ui.buzz)
         g.ui.buzz = 0
+    }
+    // Dark until the pictures of the course are there, so nobody sees a white land. Never for long.
+    if g.veil > 0.0 {
+        g.waited += g.dt
+        if g.dressed && engine.Host.gl_pictures() == 0 || g.waited > 5.0 { g.veil = std.f32.max(g.veil - g.dt * 3.0, 0.0) }
+        g.f.wash = math.Vec4.new(0.006, 0.007, 0.009, std.f32.max(g.f.wash.w, smooth(g.veil)))
     }
     g.r.draw(mut g.f)
 }

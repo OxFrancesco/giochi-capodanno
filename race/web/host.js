@@ -32,6 +32,7 @@ const buffers = table(), textures = table(), framebuffers = table(), renderbuffe
 const uniforms = []
 
 function drawing(gl) {
+  let decoding = 0
   const shader = (kind, p, n) => { const s = gl.createShader(kind); gl.shaderSource(s, text(p, n)); gl.compileShader(s); return s }
   return {
     gl_program(vp, vn, fp, fn) {
@@ -81,11 +82,14 @@ function drawing(gl) {
     gl_tex_sub_floats: (target, level, w, h, format, p, n) => gl.texSubImage2D(target, level, 0, 0, w, h, format, gl.FLOAT, floats(p, n)),
     gl_tex_set: (target, name, value) => gl.texParameteri(target, name, value),
     gl_mipmap: target => gl.generateMipmap(target),
+    gl_pictures: () => decoding,
     async gl_tex_file(i, srgb, p, n) {
       const o = textures.all[i], file = new Blob([bytes(p, n).slice()])
+      decoding++
       gl.bindTexture(gl.TEXTURE_2D, o)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 255]))
       const image = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }).catch(e => console.error('a picture did not load:', e))
+      decoding--
       if (!image || textures.all[i] !== o) return void image?.close()
       gl.activeTexture(gl.TEXTURE0)
       gl.bindTexture(gl.TEXTURE_2D, o)

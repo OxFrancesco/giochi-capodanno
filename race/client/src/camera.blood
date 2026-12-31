@@ -101,8 +101,9 @@ pub fn Eye.tour(mut e: Eye, c: rules.Course, part: f32, dt: f32) {
     let here = c.spot(s)
     let next = c.spot(s + 55.0)
     let out = if n == 1.0 { -1.0 } else { 1.0 }
-    let at = here.at.add(here.right.scale(out * (here.half + 9.0 - in_shot * 5.0)))
-    at.y += 11.0 - in_shot * 4.0
+    // Over the road, where no house can stand in front of the lens.
+    let at = here.at.add(here.right.scale(out * here.half * (0.75 - in_shot * 0.5)))
+    at.y += 7.5 - in_shot * 3.0
     let look = next.at
     look.y += 1.5
     e.show(clear_of(c, at, here.at), look, 1.0, dt)

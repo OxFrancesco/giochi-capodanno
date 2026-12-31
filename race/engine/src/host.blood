@@ -48,6 +48,8 @@ pub shareable extern service Host {
     fn gl_mipmap(target: u32) -> () = "gl_mipmap"
     /// Hands a PNG, JPEG or WebP to the browser. It fills `texture`, with mipmaps, some frames later.
     fn gl_tex_file(texture: u32, srgb: bool, data: [u8]) -> () = "gl_tex_file"
+    /// How many picture files the browser is still decoding.
+    fn gl_pictures() -> u32 = "gl_pictures"
 
     // drawing: targets
     fn gl_framebuffer() -> u32 = "gl_framebuffer"
